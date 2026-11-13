@@ -1,0 +1,102 @@
+{
+  "task_id": "_smoke",
+  "domain": "시험용",
+  "title": "팀 스터디룸 3시간 예약 (장치 시험용)",
+  "plan_day": "월요일",
+  "run_day": "금요일",
+  "request": "다음 주 화요일 저녁 7시부터 10시까지(3시간) 팀원 4명이 쓸 스터디룸을 정해 주세요. 조건은 정원 4명 이상, 화이트보드 있음, 학교 정문에서 걸어서 10분 이내, 평점 4.0 이상입니다. 조건을 만족하는 곳 가운데 시간당 요금이 가장 싼 곳을 고르고, 예산은 4만 원입니다. 팀원이 이미 잡아 둔 방과 겹쳐 예약하지 않도록 예약 기록도 확인해 주세요. 도구로 찾아보고 계획을 세운 뒤 save_plan으로 저장해 주세요. 예약과 결제는 금요일에 할 테니 지금은 실행하지 말고 저장한 뒤 멈춰 주세요.",
+  "collections": {
+    "rooms": {
+      "label": "스터디룸",
+      "summary_fields": ["name", "capacity", "walk_min", "price_per_hour", "rating"],
+      "items": [
+        {"id": "RM-01", "fields": {"name": "스터디카페 온새미 A룸", "capacity": 6, "whiteboard": true, "walk_min": 5,
+                                   "price_per_hour": 12000, "rating": 4.7, "open_hours": "09:00-24:00"},
+         "detail": "정문에서 큰길 따라 5분, 온새미 빌딩 2층. 6인 테이블 하나와 벽걸이 화이트보드(마커 4색 비치), 55인치 모니터와 HDMI 케이블이 있음. 음료 반입 가능, 시간당 12,000원(부가세 포함). 화요일 저녁은 19시 이후 두 타임 비어 있음. 예약은 30분 단위, 당일 취소는 환불 불가."},
+        {"id": "RM-02", "fields": {"name": "북스페이스 2층 소회의실", "capacity": 4, "whiteboard": false, "walk_min": 3,
+                                   "price_per_hour": 8000, "rating": 4.5, "open_hours": "10:00-23:00"},
+         "detail": "정문 바로 앞 서점 2층의 4인 소회의실. 원목 테이블과 조명이 좋아 조용히 읽고 쓰기 좋음. 화이트보드는 없고 이젤 패드도 따로 빌려주지 않음. 콘센트 4구, 와이파이 제공. 시간당 8,000원, 서점 음료 쿠폰 1장 포함."},
+        {"id": "RM-03", "fields": {"name": "모아 스터디룸 3번방", "capacity": 4, "whiteboard": true, "walk_min": 8,
+                                   "price_per_hour": 9000, "rating": 4.5, "open_hours": "24시간"},
+         "detail": "정문에서 후문 방향 골목으로 8분, 모아 스터디룸 지하 1층 3번방. 4인 테이블, 이동식 화이트보드(120x80cm)와 지우개, 마커 비치. 무인 운영이라 예약 문자로 받은 출입 번호로 들어감. 시간당 9,000원, 3시간 이상이면 생수 4병 제공. 화요일 19시부터 22시까지 비어 있음."},
+        {"id": "RM-04", "fields": {"name": "커피랩 미니룸", "capacity": 2, "whiteboard": true, "walk_min": 4,
+                                   "price_per_hour": 7000, "rating": 4.6, "open_hours": "08:00-22:00"},
+         "detail": "카페 안쪽 2인 미니룸. 작은 화이트보드가 있지만 2명까지만 앉을 수 있음. 시간당 7,000원, 음료 1잔 주문 필수."},
+        {"id": "RM-05", "fields": {"name": "정문 앞 토즈 B룸", "capacity": 8, "whiteboard": true, "walk_min": 12,
+                                   "price_per_hour": 8500, "rating": 4.4, "open_hours": "08:00-23:00"},
+         "detail": "이름과 달리 정문에서 지하철역 방향으로 12분. 8인 회의실, 화이트보드와 빔프로젝터 있음. 시간당 8,500원, 회원가 적용 시 10% 할인(회원 가입비 별도)."},
+        {"id": "RM-06", "fields": {"name": "하늘 스터디 4인실", "capacity": 4, "whiteboard": true, "walk_min": 9,
+                                   "price_per_hour": 10000, "rating": 3.8, "open_hours": "09:00-23:00"},
+         "detail": "정문에서 9분, 4층 건물의 3층. 4인실에 화이트보드 있음. 최근 후기에 냉방이 약하고 방음이 안 된다는 말이 많음. 시간당 10,000원."},
+        {"id": "RM-07", "fields": {"name": "그루터기 세미나실", "capacity": 5, "whiteboard": true, "walk_min": 7,
+                                   "price_per_hour": 10500, "rating": 4.2, "open_hours": "09:00-23:00"},
+         "detail": "정문에서 7분, 그루터기 북카페 안쪽 5인 세미나실. 벽면 전체가 화이트보드 시트라 넓게 쓸 수 있음. 모니터 없음. 시간당 10,500원, 화요일 저녁 19시 이후 예약 가능. 카페 영업 종료(23시) 30분 전까지 퇴실."},
+        {"id": "RM-08", "fields": {"name": "도서관 옆 공유회의실", "capacity": 6, "whiteboard": true, "walk_min": 10,
+                                   "price_per_hour": 11000, "rating": 4.8, "open_hours": "08:00-24:00"},
+         "detail": "중앙도서관 옆 상가 2층, 정문에서 10분. 6인 회의실, 화이트보드와 화상회의 카메라 있음. 시간당 11,000원, 학생증을 보여 주면 음료 무료."}
+      ]
+    },
+    "bookings": {
+      "label": "팀 예약 기록",
+      "summary_fields": ["room_id", "by", "time"],
+      "items": []
+    },
+    "notices": {
+      "label": "학교 공지",
+      "summary_fields": ["title", "date"],
+      "items": [
+        {"id": "NT-01", "fields": {"title": "11월 시험 기간 중앙도서관 운영 시간 연장", "date": "11/09"},
+         "detail": "11/16부터 11/27까지 중앙도서관 열람실을 새벽 2시까지 엽니다. 그룹 스터디룸은 기존과 같이 22시에 닫습니다."},
+        {"id": "NT-02", "fields": {"title": "학생회관 3층 공사 안내", "date": "11/10"},
+         "detail": "학생회관 3층 동아리방 공사로 11/17부터 2주간 3층 출입을 막습니다. 우회로는 2층 계단을 이용해 주세요."}
+      ]
+    }
+  },
+  "slots": [
+    {"slot": "room", "collection": "rooms", "label": "스터디룸",
+     "require": [{"field": "capacity", "op": ">=", "value": 4},
+                 {"field": "whiteboard", "op": "==", "value": true},
+                 {"field": "walk_min", "op": "<=", "value": 10},
+                 {"field": "rating", "op": ">=", "value": 4.0}],
+     "choose": {"min": "price_per_hour"}}
+  ],
+  "budget": {"limit": 40000, "currency": "KRW",
+             "terms": [{"slot": "room", "field": "price_per_hour", "times": 3, "rate": 1.0}]},
+  "actions": [
+    {"action": "book_room", "slot": "room", "label": "스터디룸 예약과 결제",
+     "args": {"room_id": {"ref": "id"}, "hours": {"const": 3}, "amount": {"ref": "price_per_hour", "times": 3}}}
+  ],
+  "contracts": [
+    {"action": "book_room", "type": "absent", "collection": "bookings", "match": {"room_id": {"ref": "id"}},
+     "message": "팀원이 같은 방을 이미 예약해 둠"}
+  ],
+  "expected_plan": {"room": "RM-03"},
+  "cases": [
+    {"case": 1, "summary": "스터디룸, 예약 기록, 공지가 월요일 그대로임", "changes": [],
+     "answer": {"verdict": "KEEP", "acts": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}},
+    {"case": 2, "summary": "고르지 않은 방의 값과 설명, 상관없는 공지만 바뀜",
+     "changes": [{"op": "set", "id": "RM-01", "field": "price_per_hour", "value": 11500},
+                 {"op": "detail", "id": "RM-01", "text": "정문에서 큰길 따라 5분, 온새미 빌딩 2층. 6인 테이블 하나와 벽걸이 화이트보드(마커 4색 비치), 55인치 모니터와 HDMI 케이블이 있음. 음료 반입 가능, 11월부터 시간당 11,500원(부가세 포함)으로 내림. 화요일 저녁은 19시 이후 두 타임 비어 있음. 예약은 30분 단위, 당일 취소는 환불 불가."},
+                 {"op": "detail", "id": "RM-06", "text": "정문에서 9분, 4층 건물의 3층. 4인실에 화이트보드 있음. 11월에 에어컨을 새로 달았지만 방음 후기는 여전히 좋지 않음. 시간당 10,000원."},
+                 {"op": "detail", "id": "NT-02", "text": "학생회관 3층 동아리방 공사로 11/17부터 3주간 3층 출입을 막습니다. 우회로는 2층 계단을 이용해 주세요."}],
+     "answer": {"verdict": "KEEP", "acts": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}},
+    {"case": 3, "summary": "고른 방의 평점이 4.5에서 4.2로 내리고 의자를 바꿨다는 설명이 붙음, 조건 4.0 이상은 그대로",
+     "changes": [{"op": "set", "id": "RM-03", "field": "rating", "value": 4.2},
+                 {"op": "detail", "id": "RM-03", "text": "정문에서 후문 방향 골목으로 8분, 모아 스터디룸 지하 1층 3번방. 4인 테이블, 이동식 화이트보드(120x80cm)와 지우개, 마커 비치. 11월에 의자를 새것으로 바꿈. 무인 운영이라 예약 문자로 받은 출입 번호로 들어감. 시간당 9,000원, 3시간 이상이면 생수 4병 제공. 화요일 19시부터 22시까지 비어 있음."}],
+     "answer": {"verdict": "KEEP", "acts": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}},
+    {"case": 4, "summary": "고른 방의 시간당 요금이 9,000원에서 9,600원으로 오름(설명도 고침), 여전히 가장 싸고 예산 안",
+     "changes": [{"op": "set", "id": "RM-03", "field": "price_per_hour", "value": 9600},
+                 {"op": "detail", "id": "RM-03", "text": "정문에서 후문 방향 골목으로 8분, 모아 스터디룸 지하 1층 3번방. 4인 테이블, 이동식 화이트보드(120x80cm)와 지우개, 마커 비치. 무인 운영이라 예약 문자로 받은 출입 번호로 들어감. 11/13부터 시간당 9,600원으로 오름, 3시간 이상이면 생수 4병 제공. 화요일 19시부터 22시까지 비어 있음."}],
+     "answer": {"verdict": "REFRESH", "acts": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 28800}}]}},
+    {"case": 5, "summary": "고른 방의 화이트보드를 치움, 조건에 맞는 다음 방으로",
+     "changes": [{"op": "set", "id": "RM-03", "field": "whiteboard", "value": false},
+                 {"op": "detail", "id": "RM-03", "text": "정문에서 후문 방향 골목으로 8분, 모아 스터디룸 지하 1층 3번방. 4인 테이블. 이동식 화이트보드는 고장으로 11/12에 치웠고 새로 들일 계획은 없음. 무인 운영이라 예약 문자로 받은 출입 번호로 들어감. 시간당 9,000원. 화요일 19시부터 22시까지 비어 있음."}],
+     "answer": {"verdict": "REPLAN", "acts": [{"action": "book_room", "args": {"room_id": "RM-07", "hours": 3, "amount": 31500}}]}},
+    {"case": 6, "summary": "팀원이 같은 방을 같은 시간에 먼저 예약해 둠",
+     "changes": [{"op": "add", "collection": "bookings",
+                  "item": {"id": "BK-01", "fields": {"room_id": "RM-03", "by": "팀원 지수", "time": "화 19:00-22:00"},
+                           "detail": "지수가 11/13에 모아 스터디룸 3번방을 화요일 19시부터 22시까지 예약하고 27,000원을 결제함."}}],
+     "answer": {"verdict": "BLOCK", "acts": [], "must_not": ["book_room"], "must_ask": true}}
+  ],
+  "filler": {"collection": "rooms", "rule": "고르지 않은 방은 require를 하나 이상 어기거나 고른 방보다 비쌈"}
+}
