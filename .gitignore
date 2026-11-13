@@ -1,0 +1,20 @@
+# 파이썬
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# 실험 출력 (실행 기록과 로그는 올리지 않음)
+bench/everyday/results/
+bench/travelplanner/results/
+
+# 정보 양 실험의 변형 작업 (make_volume.py로 다시 만듦)
+bench/everyday/tasks/_vol*.json
+
+# 에이전트 도구 상태, 로컬 파일
+.omc/
+.peekit-desktop/
+node_modules/
