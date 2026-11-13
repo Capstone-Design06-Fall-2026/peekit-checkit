@@ -1,0 +1,12 @@
+{
+  "name": "peekit",
+  "version": "0.1.0",
+  "description": "피킷: 터미널 Claude Code 입력창 위에 사는 픽셀 캐릭터 UI. 검증 서버는 MCP 약속(CONTRACT.md)으로 붙는다.",
+  "types": "./types/index.d.ts",
+  "mcpServers": {
+    "peekit": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/../.venv/bin/python",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/core/fake_core.py"]
+    }
+  }
+}

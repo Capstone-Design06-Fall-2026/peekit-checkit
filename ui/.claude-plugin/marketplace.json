@@ -1,0 +1,5 @@
+{
+  "name": "peekit-local",
+  "owner": { "name": "peekit-checkit" },
+  "plugins": [{ "name": "peekit", "source": "./" }]
+}

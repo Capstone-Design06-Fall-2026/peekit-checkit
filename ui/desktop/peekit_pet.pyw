@@ -1,0 +1,559 @@
+"""바탕화면 피킷: 윈도우 바탕화면에 둥둥 떠다니는 피킷.
+
+- 마우스를 올리면 웃고, 누르면 말풍선이 뜬다: "피킷을 사용하실건가요?" [예] [아니요]
+- 예를 누르면 Claude Code 확장(peekit)이 연결하고 사용하기를 켠다. 입력창 위 띠에 피킷이 뜬다.
+- 확장에서 판정이 나오면 표정이 바뀌고 말풍선으로 알려 준다.
+- 끌어서 옮기고, 오른쪽 클릭으로 끈다.
+
+확장과는 레포 안 .peekit-desktop 폴더의 파일로 이야기한다.
+  state.json   확장이 1초마다 쓰는 지금 상태      sprites.json 확장이 쓰는 피킷 그림
+  request.json 이 프로그램이 쓰는 부탁 (use, stop)
+윈도우 파이썬(tkinter)으로 돈다. 확장의 /peekit 바탕화면 명령이 이 파일을 켠다.
+"""
+
+import ctypes
+import json
+import logging
+import math
+import os
+import shutil
+import sys
+import tempfile
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BRIDGE = HERE.parent.parent / '.peekit-desktop'
+FONT_FILE = HERE / 'fonts' / 'Jua-Regular.ttf'
+
+KEY = '#ff00fe'  # 투명하게 빼는 색. 그림에 쓰지 않는 색
+WHITE, BLACK, BURGUNDY, BURGUNDY_HI, GREY = '#ffffff', '#1f1f1f', '#800020', '#a3203d', '#6b6b6b'
+BURGUNDY_DARK = '#4d0013'
+# T1 코인 팡: 금화와 아낀 달러 배지
+COIN, COIN_EDGE, BADGE_BG, BADGE_FG = '#f2c230', '#b8860b', '#3b2a20', '#ffe08a'
+# 이번 주 한도 게이지 (확장과 같은 색): 테두리, 사용량, 절약량 줄무늬 두 색, 잔여량, 절약량 글자
+BAR_INK, BAR_USED, BAR_SAVED, BAR_SAVED_LIGHT, BAR_LEFT, BAR_SAVED_TEXT = '#3b2a20', '#8f7d6c', '#f2c230', '#ffe08a', '#fffaf3', '#8a6d00'
+# 게이지 칸 길이 (확장과 같은 예시: 사용량 40%, 절약량 22%)
+BAR_USED_PCT, BAR_SAVED_PCT = 40, 22
+# 창 높이. 예전(330)에 옮겨 둔 자리는 바닥이 그대로 오게 맞춘다
+OLD_H, PET_H = 330, 390
+STALE_MS = 6000  # 확장 소식이 이만큼 없으면 꺼진 것으로 본다
+WAIT_S = 25  # 예를 누른 뒤 이만큼 기다려도 안 켜지면 알려 준다
+OPEN_WAIT_S = 100  # Claude Code 창을 새로 열 때는 켜지는 데 20초쯤 걸려서 더 기다린다
+AWAKE_S = 40  # 눌러서 깨우면 이만큼 눈을 뜨고 있다
+# VS Code의 Claude Code 확장이 받는 링크: 대화창을 연다
+VSCODE_OPEN = 'vscode://anthropic.claude-code/open'
+
+LINES = {
+    'ask': '피킷을 사용하실건가요?',
+    'offline': 'Claude Code에서 피킷 확장을 켜면 연결할 수 있어요',
+    'wait': '연결하는 중이에요…',
+    'opening': 'VS Code에서 Claude Code 창을 여는 중이에요. 켜지면 바로 연결할게요',
+    'timeout': 'Claude Code 창을 한 번 확인해 주세요',
+    'done': '연결됐어요! 입력창 위를 봐 주세요',
+    'stopped': '그만 쓸게요. 다시 부르면 올게요',
+}
+
+log = logging.getLogger('peekit-pet')
+
+
+def setup_log() -> None:
+    try:
+        BRIDGE.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(filename=str(BRIDGE / 'pet.log'), level=logging.INFO,
+                            format='%(asctime)s %(levelname)s %(message)s')
+    except OSError:
+        pass
+
+
+def single_instance() -> bool:
+    """이미 떠 있으면 하나만 남긴다."""
+    if sys.platform != 'win32':
+        return True
+    k32 = ctypes.windll.kernel32
+    k32.CreateMutexW(None, False, 'PeekItDesktopPet')
+    return k32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+
+
+def dpi_aware() -> None:
+    if sys.platform == 'win32':
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:  # noqa: BLE001 (오래된 윈도우)
+            pass
+
+
+def load_font() -> None:
+    """주아체를 이 프로그램 안에서만 쓰게 올린다 (윈도우에 설치하지 않음)."""
+    if sys.platform != 'win32' or not FONT_FILE.exists():
+        return
+    try:
+        local = Path(tempfile.gettempdir()) / 'peekit' / FONT_FILE.name
+        local.parent.mkdir(parents=True, exist_ok=True)
+        if not local.exists() or local.stat().st_size != FONT_FILE.stat().st_size:
+            shutil.copyfile(FONT_FILE, local)
+        ctypes.windll.gdi32.AddFontResourceExW(str(local), 0x10, 0)  # FR_PRIVATE
+    except Exception as err:  # noqa: BLE001
+        log.warning('font: %s', err)
+
+
+def read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def now_ms() -> float:
+    return time.time() * 1000
+
+
+class Pet:
+    def __init__(self) -> None:
+        self.root = tk.Tk()
+        self.root.title('피킷')
+        self.root.overrideredirect(True)
+        self.root.attributes('-topmost', True)
+        self.root.configure(bg=KEY)
+        try:
+            self.root.attributes('-transparentcolor', KEY)
+        except tk.TclError:
+            pass
+        self.k = self.root.winfo_fpixels('1i') / 96.0
+        self.px = max(3, round(5 * self.k))
+        self.w, self.h = round(470 * self.k), round(PET_H * self.k)
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        x, y = sw - self.w - round(30 * self.k), sh - self.h - round(70 * self.k)
+        # 지난번에 옮겨 둔 자리 (화면 밖이면 버린다)
+        pos = read_json(BRIDGE / 'pet_pos.json')
+        if isinstance(pos, dict) and isinstance(pos.get('x'), int) and isinstance(pos.get('y'), int):
+            # 창 높이가 바뀌어도 피킷(창 바닥)은 옮겨 둔 자리에 남게
+            old_h = pos['h'] if isinstance(pos.get('h'), int) else round(OLD_H * self.k)
+            py = max(0, pos['y'] + old_h - self.h)
+            if -self.w // 2 < pos['x'] < sw - self.w // 2 and py < sh - self.h // 3:
+                x, y = pos['x'], py
+        self.root.geometry(f'{self.w}x{self.h}+{x}+{y}')
+        self.c = tk.Canvas(self.root, width=self.w, height=self.h, bg=KEY, highlightthickness=0, bd=0)
+        self.c.pack()
+
+        family = 'Jua' if 'Jua' in tkfont.families(self.root) else 'Malgun Gothic'
+        self.f_text = tkfont.Font(root=self.root, family=family, size=14)
+        self.f_btn = tkfont.Font(root=self.root, family=family, size=13)
+        self.f_small = tkfont.Font(root=self.root, family=family, size=10)
+        self.f_small_b = tkfont.Font(root=self.root, family=family, size=10, weight='bold')
+        log.info('start, font=%s, scale=%.2f, bridge=%s', family, self.k, BRIDGE)
+
+        self.sprites: dict = {}
+        self.sprites_mtime = 0.0
+        self.state: dict | None = None
+        self.hover = False
+        self.bubble: str | None = None  # ask, offline, wait, timeout, done, on, said, stopped
+        self.bubble_until = 0.0
+        self.said = ''
+        self.wait_since = 0.0
+        self.wait_for = WAIT_S
+        self.awake_until = 0.0
+        self.last_verdict = ''
+        self.first_poll = True
+        self.last_tokens = 0
+        self.last_usd = 0.0
+        self.coin_text = ''
+        self.drag: tuple[int, int, int, int] | None = None
+        self.moved = False
+        self.t0 = time.time()
+
+        # 그림은 50ms마다 새로 그린다. 그래서 칸(그림 조각)에 건 클릭은 누르는 사이에 조각이 바뀌면 사라진다.
+        # 누르기, 끌기, 놓기, 마우스 올림을 모두 캔버스에서 받고, 그 자리에 무엇이 있는지 직접 찾는다
+        self.pressed: tuple[str, str] | None = None
+        self.c.bind('<ButtonPress-1>', self.on_press)
+        self.c.bind('<B1-Motion>', self.on_drag)
+        self.c.bind('<ButtonRelease-1>', self.on_release)
+        self.c.bind('<Motion>', self.on_motion)
+        self.c.bind('<Leave>', lambda e: self.set_hover(False))
+        self.c.bind('<Button-3>', self.on_right)
+        self.menu = tk.Menu(self.root, tearoff=0)
+        self.menu.add_command(label='말풍선 닫기', command=self.close_bubble)
+        self.menu.add_command(label='피킷 끄기', command=self.quit)
+
+        self.poll()
+        self.frame()
+        self.beat()
+
+    # ---------- 확장과 주고받기 ----------
+    def write(self, name: str, data: dict) -> None:
+        try:
+            BRIDGE.mkdir(parents=True, exist_ok=True)
+            tmp = BRIDGE / (name + '.tmp')
+            tmp.write_text(json.dumps(data), encoding='utf-8')
+            os.replace(tmp, BRIDGE / name)
+        except OSError as err:
+            log.warning('write %s: %s', name, err)
+
+    def beat(self) -> None:
+        """떠 있다는 표시. 확장은 이게 6초 안에 있으면 피킷을 또 띄우지 않는다"""
+        self.write('pet.json', {'at': now_ms(), 'pid': os.getpid()})
+        self.root.after(2000, self.beat)
+
+    def quit(self) -> None:
+        """사람이 끄면 다음부터 저절로 안 뜬다 (확장 메뉴의 바탕화면 피킷으로 다시 켬)"""
+        self.write('pet_off.json', {'off': True, 'at': now_ms()})
+        self.root.destroy()
+
+    def online(self) -> bool:
+        s = self.state
+        return bool(s) and isinstance(s.get('at'), (int, float)) and now_ms() - s['at'] < STALE_MS
+
+    def watching(self) -> bool:
+        return self.online() and self.state.get('mode') in ('watching', 'checking')
+
+    def poll(self) -> None:
+        try:
+            self.state = read_json(BRIDGE / 'state.json')
+            sp = BRIDGE / 'sprites.json'
+            if sp.exists() and sp.stat().st_mtime != self.sprites_mtime:
+                data = read_json(sp)
+                if data and isinstance(data.get('moods'), dict):
+                    self.sprites = data['moods']
+                    self.sprites_mtime = sp.stat().st_mtime
+            self.after_poll()
+        except Exception as err:  # noqa: BLE001
+            log.warning('poll: %s', err)
+        self.root.after(400, self.poll)
+
+    def after_poll(self) -> None:
+        t = time.time()
+        if self.bubble in ('wait', 'opening'):
+            if self.watching():
+                self.show('done', 3.5)
+            elif t - self.wait_since > self.wait_for:
+                self.show('timeout')
+        v = (self.state or {}).get('verdict') if self.online() else None
+        key = f"{v.get('code')}:{v.get('title')}" if isinstance(v, dict) else ''
+        tokens, usd = self.saved_tokens(), self.saved_usd()
+        # 켜자마자 지난 판정을 외치지 않는다. 그 뒤로 판정이 새로 나오면 이번에 아낀 만큼만 알린다
+        if key and key != self.last_verdict and not self.first_poll and self.bubble not in ('ask', 'wait', 'opening'):
+            line = (self.state or {}).get('line') or ''
+            got = max(0, tokens - self.last_tokens)
+            self.said = f"{v.get('code')}  {v.get('title')}\n" + (f'{got:,} 토큰을 절약했어요!' if got else line)
+            gained = max(0.0, usd - self.last_usd)
+            self.coin_text = f'+${gained:.3f}' if 0 < gained < 1 else (f'+${gained:.2f}' if gained else '')
+            self.show('said', 6)
+        self.last_verdict = key
+        if self.online():
+            self.last_tokens, self.last_usd = tokens, usd
+            self.first_poll = False
+
+    def send(self, action: str) -> None:
+        self.write('request.json', {'id': uuid.uuid4().hex, 'action': action, 'at': now_ms()})
+        log.info('request %s', action)
+
+    # ---------- 말풍선 ----------
+    def show(self, kind: str, seconds: float = 0) -> None:
+        self.bubble = kind
+        self.bubble_until = time.time() + seconds if seconds else 0
+
+    def close_bubble(self) -> None:
+        self.bubble = None
+
+    def click(self) -> None:
+        # 누르면 깬다. Claude Code 창이 없어도 먼저 물어보고, 예를 누르면 창을 연다
+        self.awake_until = time.time() + AWAKE_S
+        if self.bubble:
+            self.close_bubble()
+        elif self.watching():
+            self.show('on')
+        else:
+            self.show('ask')
+
+    def buttons(self) -> list[tuple[str, str, str]]:
+        """(글자, 할 일, 모양) 모양: primary 버건디로 채움, secondary 버건디 테두리"""
+        b = self.bubble
+        if b == 'ask':
+            return [('예', 'use', 'primary'), ('아니요', 'close', 'secondary')]
+        if b in ('offline', 'timeout', 'opening'):
+            return [('알겠어요', 'close', 'secondary')]
+        if b == 'on':
+            return [('닫기', 'close', 'primary'), ('사용 중지', 'stop', 'secondary')]
+        return []
+
+    def saved_usd(self) -> float:
+        sv = (self.state or {}).get('savings') or {}
+        n = sv.get('usd') if isinstance(sv, dict) else 0
+        return float(n) if isinstance(n, (int, float)) and n > 0 else 0.0
+
+    def saved_tokens(self) -> int:
+        sv = (self.state or {}).get('savings') or {}
+        n = sv.get('tokens') if isinstance(sv, dict) else 0
+        return int(n) if isinstance(n, (int, float)) and n > 0 else 0
+
+    def text(self) -> str:
+        if self.bubble == 'on':
+            line = (self.state or {}).get('line') or '사용 중이에요'
+            tokens = self.saved_tokens()
+            return f'{line}\n지금까지 {tokens:,} 토큰을 절약했어요' if tokens else line
+        if self.bubble == 'said':
+            return self.said
+        return LINES.get(self.bubble or '', '')
+
+    def hit(self, x: int, y: int) -> tuple[str, str]:
+        """그 자리에 있는 것: ('btn', 할 일) / ('pet', '') / ('', '')"""
+        for i in reversed(self.c.find_overlapping(x, y, x, y)):
+            tags = self.c.gettags(i)
+            act = next((t[4:] for t in tags if t.startswith('act:')), None)
+            if act is not None:
+                return 'btn', act
+            if 'pet' in tags:
+                return 'pet', ''
+        return '', ''
+
+    def open_claude(self) -> None:
+        """Claude Code 창이 없으면 VS Code에 대화창을 연다 (VS Code의 Claude Code 확장이 받는 링크)"""
+        try:
+            os.startfile(VSCODE_OPEN)  # noqa: S606 (윈도우 전용, 정해 둔 링크만 연다)
+            log.info('opened %s', VSCODE_OPEN)
+        except (OSError, AttributeError) as err:
+            log.warning('open claude: %s', err)
+
+    def act(self, act: str) -> None:
+        self.awake_until = time.time() + AWAKE_S
+        if act == 'use':
+            self.send('use')
+            self.wait_since = time.time()
+            if self.online():
+                self.wait_for = WAIT_S
+                self.show('wait')
+            else:
+                self.wait_for = OPEN_WAIT_S
+                self.open_claude()
+                self.show('opening')
+        elif act == 'stop':
+            self.send('stop')
+            self.show('stopped', 3)
+        else:
+            self.close_bubble()
+
+    # ---------- 마우스 ----------
+    def set_hover(self, on: bool) -> None:
+        self.hover = on
+
+    def on_press(self, e) -> None:
+        self.pressed = self.hit(e.x, e.y)
+        if self.pressed[0] == 'pet':
+            self.drag = (e.x_root, e.y_root, self.root.winfo_x(), self.root.winfo_y())
+            self.moved = False
+
+    def on_drag(self, e) -> None:
+        if not self.drag:
+            return
+        x0, y0, wx, wy = self.drag
+        dx, dy = e.x_root - x0, e.y_root - y0
+        if abs(dx) + abs(dy) > 4:
+            self.moved = True
+        if self.moved:
+            self.root.geometry(f'+{wx + dx}+{wy + dy}')
+
+    def on_release(self, e) -> None:
+        kind, act = self.pressed or ('', '')
+        self.pressed = None
+        if kind == 'pet':
+            if self.drag and not self.moved:
+                self.click()
+            elif self.drag and self.moved:
+                self.write('pet_pos.json', {'x': self.root.winfo_x(), 'y': self.root.winfo_y(), 'h': self.h})
+        elif kind == 'btn' and self.hit(e.x, e.y) == ('btn', act):
+            # 누른 버튼 위에서 놓았을 때만 (닫기, 예, 아니요, 사용 중지)
+            self.act(act)
+        self.drag = None
+
+    def on_motion(self, e) -> None:
+        kind, _ = self.hit(e.x, e.y)
+        self.set_hover(kind == 'pet')
+        self.c.config(cursor='hand2' if kind == 'btn' else '')
+
+    def on_right(self, e) -> None:
+        if self.hit(e.x, e.y)[0] == 'pet':
+            self.on_menu(e)
+
+    def on_menu(self, e) -> None:
+        self.menu.tk_popup(e.x_root, e.y_root)
+
+    # ---------- 그리기 ----------
+    def mood(self) -> str:
+        if self.hover:
+            return 'smile'
+        if not self.online():
+            return 'idle' if time.time() < self.awake_until else 'sleep'
+        return str((self.state or {}).get('mood') or 'idle')
+
+    def pixels(self, x0: int, y0: int, cells, fill: str, ink: str, u: int, tags=()) -> None:
+        """칸 모양(cells: (x, y) 집합)을 u px 칸으로 그린다. 바깥과 닿는 칸은 ink, 안쪽은 fill"""
+        rows: dict[int, list[int]] = {}
+        for cx, cy in cells:
+            rows.setdefault(cy, []).append(cx)
+        for cy, xs in rows.items():
+            xs.sort()
+            i = 0
+            while i < len(xs):
+                cx = xs[i]
+                edge = lambda q: not ((q - 1, cy) in cells and (q + 1, cy) in cells and (q, cy - 1) in cells and (q, cy + 1) in cells)  # noqa: E731
+                kind = edge(cx)
+                n = 1
+                while i + n < len(xs) and xs[i + n] == cx + n and edge(cx + n) == kind:
+                    n += 1
+                self.c.create_rectangle(x0 + cx * u, y0 + cy * u, x0 + (cx + n) * u, y0 + (cy + 1) * u,
+                                        fill=ink if kind else fill, width=0, tags=tags)
+                i += n
+
+    @staticmethod
+    def box_cells(wu: int, hu: int, round2: bool = True) -> set:
+        """계단 모서리 네모. round2면 모서리 두 칸, 아니면 한 칸을 깎는다"""
+        cut = set()
+        for (a, b) in ([(0, 0), (0, 1), (1, 0)] if round2 else [(0, 0)]):
+            cut |= {(a, b), (wu - 1 - a, b), (a, hu - 1 - b), (wu - 1 - a, hu - 1 - b)}
+        return {(x, y) for x in range(wu) for y in range(hu) if (x, y) not in cut}
+
+    def draw_pet(self, ox: int, oy: int) -> tuple[int, int, int, int]:
+        sp = self.sprites.get(self.mood()) or self.sprites.get('idle')
+        p = self.px
+        if not sp:
+            r = round(40 * self.k)
+            self.c.create_rectangle(ox, oy, ox + 2 * r, oy + 2 * r, fill='#fff6e6', outline=BLACK, width=3, tags=('pet',))
+            self.c.create_text(ox + r, oy + r, text='피킷', font=self.f_btn, fill=BLACK, tags=('pet',))
+            return ox, oy, ox + 2 * r, oy + 2 * r
+        for x, y, n, col in sp['runs']:
+            self.c.create_rectangle(ox + x * p, oy + y * p, ox + (x + n) * p, oy + (y + 1) * p, fill=col, width=0, tags=('pet',))
+        # 그림 빈칸도 잡히게 투명 사각형 하나를 깐다 (누르기, 끌기, 마우스 올리기)
+        x1, y1 = ox + sp['cols'] * p, oy + sp['rows'] * p
+        self.c.create_rectangle(ox, oy, x1, y1, outline='', fill='', tags=('pet',))
+        return ox, oy, x1, y1
+
+    def gauge_h(self) -> int:
+        return round(58 * self.k)
+
+    def draw_gauge(self, x: int, y: int, w: int, u: int) -> None:
+        """이번 주 한도 게이지: 위에 이름, 픽셀 테두리 막대(사용량, 절약량 금색 줄무늬, 잔여량), 아래에 칸 이름"""
+        k = self.k
+        self.c.create_text(x, y, text='이번 주 한도', anchor='nw', font=self.f_small_b, fill=BAR_INK)
+        top = y + round(20 * k)
+        wu, hu = w // u, 6
+        self.pixels(x, top, self.box_cells(wu, hu, round2=False), BAR_LEFT, BAR_INK, u)
+        iw = wu - 2
+        used = round(iw * BAR_USED_PCT / 100)
+        saved = round(iw * BAR_SAVED_PCT / 100)
+        self.c.create_rectangle(x + u, top + u, x + (1 + used) * u, top + (hu - 1) * u, fill=BAR_USED, width=0)
+        # 금색 줄무늬: 두 칸 폭 사선. 같은 색이 이어지는 칸은 한 번에 그린다
+        for r in range(hu - 2):
+            c0 = 0
+            while c0 < saved:
+                light = ((c0 + r) // 2) % 2 == 0
+                n = 1
+                while c0 + n < saved and (((c0 + n + r) // 2) % 2 == 0) == light:
+                    n += 1
+                sx = x + (1 + used + c0) * u
+                self.c.create_rectangle(sx, top + (1 + r) * u, sx + n * u, top + (2 + r) * u,
+                                        fill=BAR_SAVED_LIGHT if light else BAR_SAVED, width=0)
+                c0 += n
+        ly = top + hu * u + round(4 * k)
+        mid = lambda a, n: x + (1 + a) * u + n * u / 2  # noqa: E731
+        self.c.create_text(mid(0, used), ly, text='사용량', anchor='n', font=self.f_small, fill=BAR_INK)
+        self.c.create_text(mid(used, saved), ly, text='절약량', anchor='n', font=self.f_small_b, fill=BAR_SAVED_TEXT)
+        self.c.create_text(mid(used + saved, iw - used - saved), ly, text='잔여량', anchor='n', font=self.f_small, fill=BAR_INK)
+
+    def draw_bubble(self, pet_box: tuple[int, int, int, int]) -> None:
+        """픽셀 말풍선: 피킷 머리 바로 위 왼쪽. 계단 꼬리가 아래로 피킷을 가리킨다"""
+        k = self.k
+        u = max(2, round(3 * k))
+        pad, gap, bh = round(16 * k), round(12 * k), round(42 * k)
+        bx1 = min(self.w - round(8 * k), pet_box[0] + round(120 * k))
+        bx0 = max(round(8 * k), bx1 - round(330 * k))
+        inner = bx1 - bx0 - 2 * pad
+        tid = self.c.create_text(0, 0, text=self.text(), anchor='nw', width=inner, font=self.f_text, fill=BLACK)
+        tb = self.c.bbox(tid)
+        coins = self.bubble == 'said' and bool(self.coin_text)
+        coin_h = round(34 * k) if coins else 0
+        text_h = tb[3] - tb[1] + coin_h
+        # 판정 소식과 사용 중 말풍선에는 아낀 토큰이 있으면 이번 주 한도 게이지를 붙인다
+        gauge = self.bubble in ('said', 'on') and self.saved_tokens() > 0
+        body_h = text_h + (gap + self.gauge_h() if gauge else 0)
+        btns = self.buttons()
+        height = pad + body_h + (gap + bh if btns else 0) + pad
+        tail_rows = 4
+        by1 = pet_box[1] - round(8 * k) - tail_rows * u
+        by0 = max(round(8 * k), by1 - height)
+        wu, hu = (bx1 - bx0) // u, max(8, -(-height // u))
+        cells = self.box_cells(wu, hu)
+        tx = wu - 30  # 꼬리 시작 칸 (오른쪽 끝에서 30칸 안쪽)
+        for j in range(tail_rows):
+            for x in range(tx + 2 * j, tx + 8):
+                cells.add((x, hu + j))
+        self.pixels(bx0, by0, cells, WHITE, BLACK, u)
+        self.c.coords(tid, bx0 + pad, by0 + pad + coin_h)
+        self.c.tag_raise(tid)
+        if coins:
+            # T1 코인 팡: 픽셀 금화 세 개가 차례로 튀고, 옆에 이번에 아낀 달러
+            coin = {(x, y) for y, row in enumerate(['..XX..', '.XXXX.', 'XXXXXX', 'XXXXXX', '.XXXX.', '..XX..'])
+                    for x, ch in enumerate(row) if ch == 'X'}
+            t = time.time() - self.t0
+            for i in range(3):
+                hop = -u if int((t * 3 + i) % 3) == 0 else 0
+                self.pixels(bx0 + pad + i * 8 * u, by0 + pad + u + hop, coin, COIN, COIN_EDGE, u)
+            badge_x = bx0 + pad + 26 * u
+            tw = self.f_btn.measure(self.coin_text)
+            self.c.create_rectangle(badge_x, by0 + pad, badge_x + tw + 4 * u, by0 + pad + 9 * u, fill=BADGE_BG, width=0)
+            self.c.create_text(badge_x + 2 * u, by0 + pad + 4.5 * u, text=self.coin_text, anchor='w', font=self.f_btn, fill=BADGE_FG)
+        if gauge:
+            self.draw_gauge(bx0 + pad, by0 + pad + text_h + gap, inner, u)
+        if not btns:
+            return
+        y = by0 + pad + body_h + gap
+        bw = (inner - gap * (len(btns) - 1)) // len(btns)
+        for i, (label, act, style) in enumerate(btns):
+            x0 = bx0 + pad + i * (bw + gap)
+            tags = ('btn', f'act:{act}')
+            bwu, bhu = bw // u, bh // u
+            primary = style == 'primary'
+            # 아래 한 줄은 그림자 (눌리는 버튼 느낌)
+            shade = {(x, bhu - 1) for x in range(1, bwu - 1)}
+            body = self.box_cells(bwu, bhu - 1, round2=False)
+            self.pixels(x0, y, shade, BURGUNDY_DARK, BURGUNDY_DARK, u, tags)
+            self.pixels(x0, y, body, BURGUNDY if primary else WHITE, BURGUNDY_DARK if primary else BURGUNDY, u, tags)
+            self.c.create_text(x0 + bwu * u / 2, y + (bhu - 1) * u / 2, text=label, font=self.f_btn,
+                               fill=WHITE if primary else BURGUNDY, tags=tags)
+
+    def frame(self) -> None:
+        try:
+            if self.bubble and self.bubble_until and time.time() > self.bubble_until:
+                self.close_bubble()
+            self.c.delete('all')
+            t = time.time() - self.t0
+            bob = round(4 * self.k * math.sin(t * 2.4))
+            sp = self.sprites.get('idle')
+            cols = sp['cols'] if sp else 16
+            rows = sp['rows'] if sp else 16
+            ox = self.w - cols * self.px - round(14 * self.k)
+            oy = self.h - rows * self.px - round(14 * self.k) + bob
+            box = self.draw_pet(ox, oy)
+            if self.bubble:
+                self.draw_bubble(box)
+        except Exception as err:  # noqa: BLE001
+            log.warning('frame: %s', err)
+        self.root.after(50, self.frame)
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+def main() -> None:
+    setup_log()
+    if not single_instance():
+        return
+    dpi_aware()
+    load_font()
+    Pet().run()
+
+
+if __name__ == '__main__':
+    main()
