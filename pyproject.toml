@@ -1,21 +1,33 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "peekit-checkit"
-version = "0.1.0"
+version = "0.3.1"
 description = "AI 에이전트의 실행 전 검증: 계획에 쓴 외부 정보 가운데 바뀐 것만 다시 확인한다"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["mcp==2.2.0"]
+
+[project.scripts]
+peekit-server = "peekit.core.server:main"
 
 [project.optional-dependencies]
 tokens = ["tiktoken>=0.7"]
-ui = ["mcp>=2.2"]
-dev = ["pytest>=8", "tiktoken>=0.7", "mcp>=2.2"]
+ui = ["mcp==2.2.0"]
+dev = ["pytest>=8", "tiktoken>=0.7"]
 
 [tool.setuptools]
-packages = ["checkit"]
+packages = ["checkit", "peekit", "peekit.core"]
+package-dir = {peekit = "ui"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+peekit = [
+    ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+    "hooks/*.py", "hooks/*.ts", "hooks/*.tsx", "hooks/hooks.json", "types/*.d.ts",
+    "desktop/*.pyw", "desktop/fonts/*.ttf", "desktop/fonts/OFL.txt",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -76,7 +76,8 @@ test('검증 서버 상태 해석: 모르는 값은 버리고 기본값을 채�
   expect(s?.verdict).toBe(null)
   expect(s?.actions).toEqual([])
   expect(s?.history).toEqual([])
-  const v = parseStatus({ ...STATUS, mode: 'watching', verdict: REPLAN })
+  const v = parseStatus({ ...STATUS, mode: 'watching', verdict: REPLAN, context: '공고 원문' })
+  expect(Object.keys(v ?? {})).not.toContain('context')
   expect(v?.verdict?.code).toBe('REPLAN')
   expect(moodOf({ link: 'on', status: v })).toBe('replan')
   expect(moodOf({ link: 'off', status: null })).toBe('sleep')
@@ -218,8 +219,21 @@ test('vscode 띠: 오른쪽 위 X로 피킷 상자를 숨김', async ($, on) => 
   await ui.unmount()
 })
 
-// 맨 끝에 둔다: 이 테스트 뒤로는 확장이 미리보기 데이터를 쓰는 상태로 남는다
-test('검증 서버를 못 찾으면 미리보기 데이터로 이어 감 (VS Code 창)', async ($, on) => {
+test('실제 서버가 연습을 지원하지 않으면 꾸미기에서 장면 선택을 숨김', async ($, on) => {
+  const state = { status: { ...STATUS, practice: false } as any }
+  fakeEngine(on, state)
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await ui.press({ key: 'call' })
+  await ui.press({ key: 'connect' })
+  await ui.press({ key: 'use' })
+  await ui.press({ key: 'menu' })
+  await ui.press({ key: 'decorate' })
+  expect(await ui.find({ type: 'Button', key: 'practice' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// 맨 끝에 둔다: 사용자가 누른 연습 화면을 확인한다.
+test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기를 엶 (VS Code 창)', async ($, on) => {
   on('mcp.connect', () => ({ value: { isConnected: false, reason: 'failed' } }))
   on('store.set', () => ({ value: undefined }))
   on('store.get', () => ({ value: undefined }))
@@ -230,11 +244,8 @@ test('검증 서버를 못 찾으면 미리보기 데이터로 이어 감 (VS Co
   const pane = await $.ui.mount(VS_PANE)
   await pane.press({ key: 'call' })
   await pane.press({ key: 'connect' })
-  expect(await said(pane)).toContain('연결됐어요! 이제 사용하기를 눌러 보세요')
-  await pane.press({ key: 'use' })
-  expect(await said(pane)).toContain('실행하기 직전에 바뀐 것만 확인할게요')
-  await pane.press({ key: 'menu' })
-  await pane.press({ key: 'decorate' })
+  expect(await said(pane)).toContain('피킷 서버를 켜지 못했어요')
+  expect(await pane.find({ type: 'Button', key: 'use' })).toBeFalsy()
   await pane.press({ key: 'practice' })
   await pane.press({ key: 'scene-replan' })
   await pane.press({ key: 'close' })

@@ -103,7 +103,7 @@ export const T = {
     short: (n: string): string => `${n} 토큰 절약`,
     full: '전부 다시 읽기',
     peek: '피킷 확인',
-    empty: '확인할 때마다 절약한 토큰이 여기에 쌓여요',
+    empty: '비교 실행에서 측정한 절감량이 아직 없어요',
     coin: (usd: string): string => `+$${usd}`,
     gaugeTitle: '확인에 드는 토큰',
     t2Title: '이번 주 한도',

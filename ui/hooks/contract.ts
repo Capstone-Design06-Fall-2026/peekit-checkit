@@ -94,7 +94,6 @@ export function parseStatus(raw: unknown): CoreStatus | null {
     const n = num(savings[k])
     if (n !== undefined) status.savings[k] = n
   }
-  if (str(r.context)) status.context = str(r.context)
   if (str(r.message)) status.message = str(r.message)
   return status
 }
