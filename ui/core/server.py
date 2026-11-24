@@ -1,0 +1,166 @@
+"""UI transport for the local workspace package and its application-draft adapter."""
+
+import json
+import os
+import sqlite3
+import sys
+import time
+from datetime import datetime
+from functools import wraps
+from pathlib import Path
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+if not __package__:  # Claude launches an isolated script from the installed plugin cache.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    __package__ = "core"
+from .drafts import DraftWorkspace
+from .workspace import Workspace
+from .world import STRENGTH
+
+
+def text(value: dict | list) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 쓰는 값이 바뀌었어요",
+          "REPLAN": "다시 볼 부분이 있어요", "BLOCK": "작업을 잠시 멈췄어요"}
+
+
+def create_server(workspace: DraftWorkspace) -> MCPServer:
+    server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.0", log_level="WARNING",
+                       instructions="PeekIt checks normal workspace edits via host hooks. Draft tools are for internship applications.")
+    work = Workspace(workspace.root)
+    active = None
+    verdict = None
+    history = []
+    draft_updated = 0
+
+    def tool(fn):
+        @wraps(fn)
+        def invoke(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except (ValueError, OSError, sqlite3.OperationalError) as err:
+                raise ToolError(str(err)) from err
+        return server.tool(structured_output=False)(invoke)
+
+    def require_enabled():
+        if not work.enabled():
+            raise ValueError("피킷의 사용하기를 먼저 켜 주세요.")
+
+    def remember(result):
+        nonlocal active, verdict, draft_updated
+        draft_updated = time.time_ns()
+        active = result["posting"] if result["revision"] else None
+        code = result["verdict"]
+        if code is None:
+            verdict = None
+            return
+        reasons = result["reasons"]
+        at = datetime.now().astimezone().isoformat(timespec="seconds")
+        explanation = reasons or ["이 공고와 저장한 작성 근거를 대조했어요."]
+        verdict = {"code": code, "title": TITLES[code], "line": f"{result['posting']} · {explanation[0]}",
+                   "details": explanation, "at": at}
+        history.append({"code": code, "line": verdict["line"], "at": at})
+        del history[:-8]
+
+    def status():
+        enabled = work.enabled()
+        visible = verdict if enabled else None
+        recent = work.setting("last_check") if enabled else None
+        if recent and recent["time"] > draft_updated:
+            item = recent["result"]
+            code = item["verdict"]
+            details = [f"{c['path']}{c.get('pointer', '')} · {c['reason']}" for c in item["changes"]]
+            visible = {"code": code, "title": TITLES[code], "line": f"{item['target']} · {item['action']}",
+                       "details": details or ["등록한 근거와 대상을 확인했어요."]}
+        state = {"contract": 1, "name": "피킷 작업 검증", "mode": "watching" if enabled else "off",
+                 "verdict": visible, "counts": {}, "history": history, "practice": False,
+                 "savings": {"tokens": None}, "actions": []}
+        if enabled:
+            state["actions"] = [{"id": "check", "label": "작업 근거 확인", "style": "primary"}]
+        return text(state)
+
+    @tool
+    def peekit_status() -> str:
+        """Current PeekIt UI state, contract 1."""
+        return status()
+
+    @tool
+    def peekit_set_mode(on: bool) -> str:
+        """Enable or disable draft validation for this session."""
+        nonlocal active, verdict
+        work.set_enabled(on)
+        verdict = None
+        if on and active is None:
+            drafts = workspace.list()
+            if len(drafts) == 1:
+                active = drafts[0]["posting"]
+        return status()
+
+    @tool
+    def peekit_action(id: str) -> str:
+        """Run the selected UI action."""
+        require_enabled()
+        if id != "check":
+            raise ValueError("알 수 없는 메뉴입니다.")
+        plans = work.resume(adapters=(workspace,))
+        if plans:
+            work.record("last_check", {"time": time.time_ns(), "result": max(plans, key=lambda p: STRENGTH[p["verdict"]])})
+        elif active:
+            remember(workspace.review(active))
+        else:
+            state = json.loads(status())
+            state["message"] = "이 폴더에 저장한 다음 행동이 없어요."
+            return text(state)
+        return status()
+
+    @tool
+    def peekit_list_drafts() -> str:
+        """List saved local application drafts and their revisions."""
+        require_enabled()
+        return text(workspace.list())
+
+    @tool
+    def peekit_open_draft(posting: str, materials: list[str] | None = None,
+                          question_ids: list[str] | None = None, read_materials: list[str] | None = None) -> str:
+        """Open a local draft. For a new job supply materials (all source paths, relative to the workspace).
+        For selected text pass question_ids (e.g. ["q2"]) or read_materials. Only those questions, answers
+        and source texts are returned. Omitting both opens the full form, answers and materials."""
+        require_enabled()
+        result = workspace.review(posting, materials, full=True, question_ids=question_ids, read_materials=read_materials)
+        remember(result)
+        return text(result)
+
+    @tool
+    def peekit_check(posting: str) -> str:
+        """Check a saved job's source versions and constraints. Returns changes without repeating full materials."""
+        require_enabled()
+        result = workspace.review(posting)
+        remember(result)
+        return text(result)
+
+    @tool
+    def peekit_save_draft(posting: str, materials: list[str], evidence: str, revision: int,
+                          answers: dict[str, str]) -> str:
+        """Save local draft answers keyed by q1, q2, etc. Send just edited or rechecked answers.
+        Pass materials, evidence and revision from open/check. This never submits an application."""
+        nonlocal active, verdict, draft_updated
+        require_enabled()
+        result = workspace.save(posting, materials, evidence, revision, answers)
+        active, verdict = result["posting"], None
+        draft_updated = time.time_ns()
+        return text(result)
+
+    return server
+
+
+def main():
+    root = Path(os.environ.get("PEEKIT_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+    create_server(DraftWorkspace(root)).run("stdio")
+
+
+if __name__ == "__main__":
+    main()

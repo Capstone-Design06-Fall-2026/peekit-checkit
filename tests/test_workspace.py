@@ -1,0 +1,189 @@
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from peekit import FileRef, Workspace, plugin_dir
+from peekit.core.evidence import OutsideWorkspace
+
+
+class WorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.work = Workspace(self.root)
+        self.write_config(30)
+        self.target = self.root / "README.md"
+        self.target.write_text("30초\n")
+        self.ref = FileRef("settings.json", "/timeout_seconds")
+
+    def write_config(self, timeout, theme="light"):
+        self.config = self.root / "settings.json"
+        self.config.write_text(json.dumps({"timeout_seconds": timeout, "theme": theme, "a/b": {"~n": [None]}}))
+
+    def read(self, session, path):
+        return self.work.observe(session, path.name, path.read_text())
+
+    def bind(self, refs=None):
+        self.read("first", self.target)
+        self.read("first", self.config)
+        return self.work.checkpoint("first", "README.md", "기본 제한 시간 수정", [self.ref] if refs is None else refs)
+
+    def test_keeps_unrelated_field_and_refreshes_only_bound_field(self):
+        self.assertEqual(self.bind(), 1)
+        self.write_config(30, "unrelated")
+        self.assertEqual(Workspace(self.root).resume()[0]["verdict"], "KEEP")
+        self.write_config(60, "unrelated")
+        result, = self.work.resume()
+        self.assertEqual(result["verdict"], "REFRESH")
+        self.assertEqual([(x["pointer"], x["value"]) for x in result["changes"]], [("/timeout_seconds", 60)])
+        self.assertNotIn("unrelated", json.dumps(result))
+        self.assertEqual(self.work.begin_write("next", "edit", "README.md"), result)
+        self.read("next", self.config)
+        self.assertEqual(self.work.checkpoint("next", "README.md", result["action"], [self.ref], 1), 2)
+        self.assertIsNone(self.work.begin_write("next", "new-call", "README.md"))
+        self.target.write_text("60초\n")
+        self.work.finish_write("next", "new-call", True)
+        self.assertEqual(self.work.resume(), [])
+
+    def test_condition_whole_file_missing_and_bad_pointer(self):
+        self.bind([FileRef("settings.json", "/timeout_seconds", "condition"), FileRef("settings.json", "/a~1b/~0n/0")])
+        self.write_config(60)
+        self.assertEqual(self.work.resume()[0]["verdict"], "REPLAN")
+        self.config.write_text('{"timeout_seconds": 60}')
+        self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
+        self.config.unlink()
+        self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
+        self.write_config(30)
+        self.read("other", self.config)
+        self.work.checkpoint("other", "notes.md", "노트 작성", [FileRef("settings.json")])
+        self.write_config(30, "dark")
+        self.assertEqual(next(x for x in self.work.resume() if x["target"] == "notes.md")["verdict"], "REPLAN")
+        for bad in ("field", "/bad~2escape"):
+            with self.assertRaises(ValueError):
+                FileRef("settings.json", bad)
+
+    def test_unobserved_partial_changed_or_retargeted_files(self):
+        self.read("s", self.target)
+        self.assertFalse(self.work.observe("s", "settings.json", "just a part"))
+        with self.assertRaises(ValueError):
+            self.work.checkpoint("s", "README.md", "기본값", [self.ref])
+        self.read("s", self.config)
+        self.write_config(42)
+        with self.assertRaises(ValueError):
+            self.work.checkpoint("s", "README.md", "기본값", [self.ref])
+        with self.assertRaises(OutsideWorkspace):
+            self.work.observe("s", str(self.root.parent / "elsewhere.txt"), "")
+        self.bind()
+        with tempfile.TemporaryDirectory() as other:
+            outside = Path(other) / "other.txt"
+            outside.write_text("private")
+            self.target.unlink()
+            self.target.symlink_to(outside)
+            self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
+            with self.assertRaises(ValueError):
+                self.work.begin_write("s", "id", "README.md")
+
+    def test_retry_concurrent_edit_and_last_moment_changes(self):
+        self.bind()
+        self.assertEqual(self.bind(), 1)
+        self.assertEqual(self.work.resume()[0]["verdict"], "KEEP")
+        self.target.write_text("다른 편집자의 작업")
+        self.assertEqual(self.work.begin_write("s", "id", "README.md")["verdict"], "BLOCK")
+        self.read("s", self.target)
+        self.work.checkpoint("s", "README.md", "새 대상 재검토", [self.ref], 1)
+        def reserve(session):
+            try:
+                return self.work.begin_write(session, session, "README.md") is None
+            except ValueError:
+                return False
+        with ThreadPoolExecutor(2) as pool:
+            winners = list(pool.map(reserve, ["one", "two"]))
+        self.assertEqual(sum(winners), 1)
+        winner = ["one","two"][winners.index(True)]
+        self.work.finish_write("someone-else", winner, True)
+        self.assertEqual(self.work.resume()[0]["revision"], 2)
+        self.work.finish_write(winner, winner, False)
+        self.assertIsNone(self.work.begin_write("retry", "call", "README.md"))
+        self.work.finish_write("retry", "call", True)
+        self.assertEqual(self.work.resume(), [])
+
+    def test_plain_tasks_and_host_edits_without_field_metadata(self):
+        self.work.note_task("one", "1", "안내 문장 정리")
+        unbound, = self.work.resume()
+        self.assertEqual((unbound["kind"], unbound["verdict"]), ("unbound", "BLOCK"))
+        self.work.close_task("one", "1", deleted=False)
+        self.assertEqual(self.work.resume(), [])
+        # A native edit without a dependency declaration retains its normal host permissions.
+        self.assertIsNone(self.work.begin_write("s", "plain", "README.md"))
+        self.work.finish_write("s", "plain", False)
+        self.read("s", self.target)
+        self.target.unlink()
+        with self.assertRaises(ValueError):
+            self.work.begin_write("s", "stale", "README.md")
+        self.read("s", self.config)
+        self.work.checkpoint("s", "new.md", "새 문장", [self.ref], task_id="2")
+        self.assertEqual(self.work.resume()[0]["target"], "new.md")
+        self.work.close_task("s", "2", deleted=True)
+        self.assertEqual(self.work.resume(), [])
+
+    def test_native_completion_needs_matching_write_and_task(self):
+        self.read("s", self.target)
+        self.read("s", self.config)
+        self.work.checkpoint("s", "README.md", "기본값", [self.ref], task_id="2")
+        self.work.close_task("s", "2", deleted=False)
+        self.assertEqual(len(self.work.resume()), 1)
+        self.work.begin_write("s", "first", "README.md")
+        self.target.write_text("30초입니다.\n")
+        self.work.finish_write("s", "first", True, complete=False, content="30초입니다.\n")
+        self.work.close_task("other", "2", deleted=False)
+        self.assertEqual(len(self.work.resume()), 1)
+        self.work.close_task("s", "2", deleted=False)
+        self.assertEqual(self.work.resume(), [])
+
+    def test_commands_from_installed_hook_manifest(self):
+        root = plugin_dir()
+        hooks = json.loads((root / "hooks/hooks.json").read_text())["hooks"]
+        def invoke(event, tool=None, args=None, response=None, session="one", call="id"):
+            command = hooks[event][0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(root))
+            data = dict(hook_event_name=event, cwd=str(self.root), session_id=session, tool_use_id=call,
+                        tool_name=tool, tool_input=args or {}, tool_response=response or {})
+            run = subprocess.run(shlex.split(command), cwd=self.root, input=json.dumps(data),
+                                 text=True, capture_output=True, check=True,
+                                 env={"PATH":os.environ["PATH"], "CLAUDE_PROJECT_DIR":str(self.root)})
+            return json.loads(run.stdout or "{}").get("hookSpecificOutput", {})
+        self.assertEqual(invoke("UserPromptSubmit"), {})
+        self.assertFalse(self.work.db_file.exists())
+        self.work.set_enabled(True)
+        self.assertIn("TaskCreate", invoke("UserPromptSubmit")["additionalContext"])
+        self.assertEqual(invoke("UserPromptSubmit"), {})
+        args = {"subject":"기본값 문서", "metadata":{"peekit":{"target":"README.md","sources":[
+                {"path":"settings.json","pointer":"/timeout_seconds"}]}}}
+        # A declared but unobserved source prevents the native write even after a restart.
+        err = invoke("PostToolUse", "TaskCreate", args, {"task":{"id":"1"}})
+        self.assertIn("확인 필요", err["additionalContext"])
+        write = {"file_path":str(self.target)}
+        self.assertEqual(invoke("PreToolUse","Write",write,session="two")["permissionDecision"], "deny")
+        for path in (self.target,self.config):
+            info = {"type":"text","file":{"filePath":str(path),"content":path.read_text().rstrip("\n"),
+                    "numLines":1,"startLine":1,"totalLines":1}}
+            self.assertEqual(invoke("PostToolUse","Read",{"file_path":str(path)},info), {})
+        ok = invoke("PostToolUse","TaskUpdate",args,{"success":True})
+        self.assertIn("revision 1",ok["additionalContext"])
+        self.write_config(60)
+        resumed = invoke("UserPromptSubmit",session="two")["additionalContext"]
+        self.assertIn("REFRESH",resumed)
+        self.assertEqual(invoke("UserPromptSubmit",session="two"), {})
+        self.assertEqual(invoke("PreToolUse","Edit",write,session="two")["permissionDecision"],"deny")
+        self.work.set_enabled(False)
+        self.assertEqual(invoke("PreToolUse","Edit",write,session="two"), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

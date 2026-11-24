@@ -3,7 +3,7 @@
 //  - 입력창 아래 힌트 줄, 오른쪽 모드 표시, 상태 줄 한 줄
 //  - 검증 서버 도구 줄 아래 판정 카드, 옆 패널(큰 피킷과 기록)
 //  - 원격 화면(VS Code 창, 데스크톱 앱)은 띠를 늘 크게 그리고 피킷은 SVG로 그린다. 띠가 없는 화면에서는 띠 화면을 패널에 그린다
-//  - 검증 서버를 못 찾으면 미리보기 데이터로 이어 간다
+//  - 연결 실패를 표시하고, 사용자가 미리 보기를 열 때만 연습 데이터를 쓴다
 // 엔진 규칙: $는 이 파일 맨 위에 선언한 함수에만 넘긴다.
 
 import { atom, read, update } from 'claude-code'
@@ -68,7 +68,7 @@ let poll: { cancel(): void } | undefined
 let tick: { cancel(): void } | undefined
 let last = ''
 let polling = false
-// 검증 서버(MCP)를 못 찾으면 미리보기용 가짜 데이터(hooks/mock.ts)로 이어 간다
+// 오프라인 장면 미리 보기를 직접 열었을 때만 사용한다.
 let mock = false
 // 입력창 위 띠가 그려졌는지. 띠가 없는 화면에서는 같은 화면을 패널에 띄운다
 let bandDrawn = false
@@ -187,7 +187,8 @@ async function refresh($: any): Promise<void> {
     const text = await callTool($, TOOLS.status)
     if (text !== last) await apply($, text)
   } catch (err) {
-    await update($, coreAtom, c => clean({ ...c, link: 'error', error: errText(err) }))
+    last = ''
+    await update($, coreAtom, () => clean({ link: 'error', status: null, error: errText(err) } as CoreView))
     pushStatus($, await read($, coreAtom))
   } finally {
     polling = false
@@ -256,16 +257,18 @@ async function connect($: any, quiet = false): Promise<boolean> {
   } catch {
     found = undefined
   }
-  if (found?.isConnected) {
-    mock = false
-    server = found.server
-    await setQuest($, 'find', 'done')
-  } else {
-    // 검증 서버를 못 찾으면 멈추지 않고 미리보기용 가짜 데이터로 이어 간다 (디자인 확인용)
-    mock = true
+  mock = false
+  if (!found?.isConnected) {
     server = undefined
-    await setQuest($, 'find', 'done')
+    poll?.cancel()
+    const reason = T.quest.refused(found?.reason)
+    await setQuest($, 'find', 'fail', reason)
+    await update($, coreAtom, () => clean({ link: 'error', status: null, error: reason } as CoreView))
+    pushStatus($, await read($, coreAtom))
+    return false
   }
+  server = found.server
+  await setQuest($, 'find', 'done')
   await setQuest($, 'status', 'doing')
 
   let text = ''
@@ -283,6 +286,12 @@ async function connect($: any, quiet = false): Promise<boolean> {
   const got = (await read($, coreAtom)).status?.contract
   const ok = got === CONTRACT
   await setQuest($, 'contract', ok ? 'done' : 'fail', ok ? undefined : T.quest.badContract(got, CONTRACT))
+  if (!ok) {
+    poll?.cancel()
+    server = undefined
+    await update($, coreAtom, () => clean({ link: 'error', status: null, error: T.quest.badContract(got, CONTRACT) } as CoreView))
+    return false
+  }
   startPolling($)
   await changeSettings($, s => ({ ...s, onboarded: true }))
   return ok
@@ -308,6 +317,21 @@ async function runAction($: any, id: string): Promise<void> {
   } catch (err) {
     $.ui.toast(errText(err))
   }
+}
+
+async function openPractice($: any): Promise<string> {
+  const core = await read($, coreAtom)
+  if (core.link === 'on' && !core.status?.practice) {
+    return '현재 검증 서버는 실제 지원서 자료를 사용해요'
+  }
+  if (core.link !== 'on') {
+    mockReset()
+    mock = true
+    server = undefined
+    await apply($, mockCall(TOOLS.status))
+  }
+  await setPanel($, 'practice')
+  return T.cmd.practice
 }
 
 async function practice($: any, scene: string): Promise<void> {
@@ -369,7 +393,7 @@ async function pressItem($: any, key: string): Promise<void> {
   else if (key === 'pane') await openPane($)
   else if (key === 'decorate') await setPanel($, 'decorate')
   else if (key === 'help') await setPanel($, 'help')
-  else if (key === 'practice') await setPanel($, 'practice')
+  else if (key === 'practice') await openPractice($)
   else if (key === 'savings') await setPanel($, 'savings')
   else if (key === 'desk') {
     await closeAll($)
@@ -578,6 +602,7 @@ function questBox(els: any, $: any, ui: UiState): any {
   const btns: any[] = []
   if (done) btns.push(m2(els, 'use', '1', T.btn.use, 'primary', () => toggleUse($)))
   if (failed) btns.push(m2(els, 'retry', '1', T.btn.reconnect, 'primary', () => connect($)))
+  if (failed) btns.push(m2(els, 'practice', '2', T.btn.preview, 'plain', () => openPractice($)))
   btns.push(m2(els, 'close', '0', T.btn.close, done || failed ? 'secondary' : 'plain', () => closeAll($)))
   rows.push(<Box flexDirection="row" gap={1}>{btns}</Box>)
   return bubble(els, rows)
@@ -595,7 +620,7 @@ function skinPreview(els: any, sk: Skin): any {
   )
 }
 
-function decorateBox(els: any, $: any, s: Settings): any {
+function decorateBox(els: any, $: any, s: Settings, core: CoreView): any {
   const { Box } = els
   const sk = skinById(s.skin)
   return bubble(els, [
@@ -612,7 +637,7 @@ function decorateBox(els: any, $: any, s: Settings): any {
     <Box flexDirection="row" gap={2} flexWrap="wrap">
       {m2(els, 'tint', '3', T.btn.tint, 'plain', () => cycleTint($))}
       {m2(els, 'layout', '4', T.btn.layout, 'plain', () => toggleLayout($))}
-      {m2(els, 'practice', '5', T.btn.preview, 'plain', () => setPanel($, 'practice'))}
+      {(core.link !== 'on' || core.status?.practice) && m2(els, 'practice', '5', T.btn.preview, 'plain', () => openPractice($))}
       {m2(els, 'done', '0', T.btn.done, 'plain', () => closeAll($))}
     </Box>,
   ])
@@ -973,6 +998,7 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings, limits = 
     const btns: RemoteBtn[] = []
     if (done) btns.push({ key: 'use', hotkey: '1', label: T.btn.use, style: 'primary', run: () => toggleUse($) })
     if (failed) btns.push({ key: 'retry', hotkey: '1', label: T.btn.reconnect, style: 'primary', run: () => connect($) })
+    if (failed) btns.push({ key: 'practice', hotkey: '2', label: T.btn.preview, style: 'plain', run: () => openPractice($) })
     btns.push({ ...close, style: done || failed ? 'secondary' : 'plain' })
     return { rows, btns }
   }
@@ -989,7 +1015,8 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings, limits = 
         { key: 'skin-next', hotkey: '2', label: T.btn.next, style: 'primary', run: () => cycleSkin($, 1) },
         { key: 'tint', hotkey: '3', label: T.btn.tint, style: 'plain', run: () => cycleTint($) },
         { key: 'layout', hotkey: '4', label: T.btn.layout, style: 'plain', run: () => toggleLayout($) },
-        { key: 'practice', hotkey: '5', label: T.btn.preview, style: 'plain', run: () => setPanel($, 'practice') },
+        ...(core.link !== 'on' || core.status?.practice
+          ? [{ key: 'practice', hotkey: '5', label: T.btn.preview, style: 'plain' as const, run: () => openPractice($) }] : []),
         { key: 'done', hotkey: '0', label: T.btn.done, style: 'plain', run: () => closeAll($) },
       ],
     }
@@ -1171,7 +1198,7 @@ function savingsBox(els: any, $: any, core: CoreView): any {
 
 function rightSide(els: any, $: any, ui: UiState, core: CoreView, s: Settings): any {
   if (ui.panel === 'quest') return questBox(els, $, ui)
-  if (ui.panel === 'decorate') return decorateBox(els, $, s)
+  if (ui.panel === 'decorate') return decorateBox(els, $, s, core)
   if (ui.panel === 'help') return helpBox(els, $)
   if (ui.panel === 'practice') return practiceBox(els, $)
   if (ui.panel === 'savings') return savingsBox(els, $, core)
@@ -1559,8 +1586,7 @@ async function commandReply($: any, a: string): Promise<{ text: string }> {
     return { text: T.cmd.help }
   }
   if (a === '연습' || a === 'practice') {
-    await setPanel($, 'practice')
-    return { text: T.cmd.practice }
+    return { text: await openPractice($) }
   }
   if (a === '바탕화면' || a === 'desktop') {
     return { text: await openDesk($) }

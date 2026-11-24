@@ -7,4 +7,4 @@ KEEP, REFRESH, REPLAN, BLOCK 가운데 하나로 판정한다.
 - peekit: 의존관계 기록, Peek, Check, 판정
 """
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"

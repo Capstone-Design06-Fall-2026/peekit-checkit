@@ -16,5 +16,6 @@ bench/everyday/tasks/_vol*.json
 
 # 에이전트 도구 상태, 로컬 파일
 .omc/
+.peekit/
 .peekit-desktop/
 node_modules/
