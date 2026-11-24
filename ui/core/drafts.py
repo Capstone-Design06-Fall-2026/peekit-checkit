@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from .evidence import changed_files, file_name, fingerprint
+from .state import ProjectState
 from .world import World, satisfies
 from .rules import PeekIt
 
@@ -71,9 +72,11 @@ def draft_decision(before: dict | None, current: dict, answers: dict, today: dat
         return value
 
     base, now = world(old_post), world(post)
-    ok, problems = satisfies(now.get(post["id"]), slot)  # A deadline can pass with no file edit.
-    if not ok or old_post["id"] != post["id"]:
-        return {"verdict": "BLOCK", "reasons": problems or ["같은 파일의 공고 ID가 바뀌었습니다."]}
+    ok, _ = satisfies(now.get(post["id"]), slot)  # A deadline can pass with no file edit.
+    if not ok:
+        return {"verdict": "BLOCK", "reasons": ["공고의 모집 상태나 마감일을 다시 확인해 주세요."]}
+    if old_post["id"] != post["id"]:
+        return {"verdict": "BLOCK", "reasons": ["같은 파일의 공고 ID가 바뀌었습니다."]}
     if before is None:
         return {"verdict": None, "reasons": ["저장된 초안이 없습니다."]}
 
@@ -110,7 +113,8 @@ def draft_decision(before: dict | None, current: dict, answers: dict, today: dat
 class DraftWorkspace:
     def __init__(self, root: Path):
         self.root = root.resolve(strict=True)
-        self.db_file = self.root / ".peekit" / "drafts.sqlite3"
+        self.state = ProjectState(self.root)
+        self.db_file = self.state.folder / "drafts.sqlite3"
 
     def name(self, name: str) -> str:
         # Older draft databases use canonical paths as their keys.
@@ -118,15 +122,15 @@ class DraftWorkspace:
         return (self.root / name).resolve().relative_to(self.root).as_posix()
 
     def connect(self) -> sqlite3.Connection:
-        if self.db_file.parent.is_symlink() or self.db_file.is_symlink():
-            raise ValueError("피킷 저장소는 작업 폴더 안의 일반 파일이어야 합니다.")
-        self.db_file.parent.mkdir(mode=0o700, exist_ok=True)
-        db = sqlite3.connect(self.db_file, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("""CREATE TABLE IF NOT EXISTS drafts (
-            posting TEXT PRIMARY KEY, revision INTEGER NOT NULL, snapshot TEXT NOT NULL,
-            answers TEXT NOT NULL, request_hash TEXT NOT NULL)""")
-        return db
+        db = self.state.connect(self.db_file, timeout=10)
+        try:
+            db.execute("""CREATE TABLE IF NOT EXISTS drafts (
+                posting TEXT PRIMARY KEY, revision INTEGER NOT NULL, snapshot TEXT NOT NULL,
+                answers TEXT NOT NULL, request_hash TEXT NOT NULL)""")
+            return db
+        except BaseException:
+            db.close()
+            raise
 
     def list(self) -> list[dict]:
         if not self.db_file.exists():

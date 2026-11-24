@@ -29,7 +29,7 @@ TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 �
 
 
 def create_server(workspace: DraftWorkspace) -> MCPServer:
-    server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.0", log_level="WARNING",
+    server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.1", log_level="WARNING",
                        instructions="PeekIt checks normal workspace edits via host hooks. Draft tools are for internship applications.")
     work = Workspace(workspace.root)
     active = None
@@ -84,9 +84,21 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
         return text(state)
 
     @tool
-    def peekit_status() -> str:
-        """Current PeekIt UI state, contract 1."""
-        return status()
+    def peekit_status(include_pending: bool = False, offset: int = 0) -> str:
+        """Current UI state. With include_pending, page through saved targets and source locations as data."""
+        if not include_pending:
+            return status()
+        require_enabled()
+        if offset < 0:
+            raise ValueError("offset must be non-negative.")
+        plans = work.resume(adapters=(workspace,))
+        page = []
+        for plan in plans[offset:offset + 8]:
+            page.append({"target": plan["target"], "action": plan["action"], "revision": plan["revision"],
+                         "kind": plan.get("kind", "file"), "verdict": plan["verdict"],
+                         "changes": [{k: c[k] for k in ("path", "pointer") if k in c} for c in plan["changes"]]})
+        return text({"pending": page, "total": len(plans),
+                     "previous_reads": [] if plans or offset else work.previous_reads("")})
 
     @tool
     def peekit_set_mode(on: bool) -> str:

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -9,11 +10,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from peekit.core.drafts import DraftWorkspace, draft_decision
+from peekit.core.host import handle
 from peekit import FileRef, Workspace, plugin_dir
 
 
@@ -24,7 +27,13 @@ class DraftTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name) / "project"
+        self.root.mkdir()
+        state_home = str(Path(temp.name) / "user-state")
+        self.state_env = {"XDG_STATE_HOME": state_home, "LOCALAPPDATA": state_home}
+        sandbox = patch.dict(os.environ, self.state_env)
+        sandbox.start()
+        self.addCleanup(sandbox.stop)
         source = json.loads((ROOT / "bench/everyday/tasks/intern_apply.json").read_text())
         self.job = next(item for item in source["collections"]["postings"]["items"] if item["id"] == "JP-047")
         self.job["fields"]["deadline"] = (date.today() + timedelta(days=8)).isoformat()
@@ -39,6 +48,25 @@ class DraftTests(unittest.TestCase):
 
     def save(self, view, answers):
         return self.workspace.save("공고.json", self.materials, view["evidence"], view["revision"], answers)
+
+    def test_hook_omits_posting_and_task_text(self):
+        self.save(self.workspace.review("공고.json", self.materials), {"q1": "프로젝트 설명"})
+        work = Workspace(self.root)
+        work.set_enabled(True)
+        status = "다음 달에 모집 일정을 안내할 예정"
+        self.job["fields"]["status"] = status
+        self.write_job()
+        target, title, reason = "프로젝트 메모.md", "지원 경험 정리", "담당자 확인을 기다리는 항목"
+        work.unverified(target, title, reason, 0, "one", "4")
+        event = {"session_id": "two", "cwd": str(self.root)}
+        prompt = handle(work, {**event, "hook_event_name": "UserPromptSubmit"})["hookSpecificOutput"]
+        edit = handle(work, {**event, "hook_event_name": "PreToolUse", "tool_name": "Write",
+                             "tool_input": {"file_path": target}, "tool_use_id": "edit"})["hookSpecificOutput"]
+        self.assertIn("BLOCK 2", prompt["additionalContext"])
+        self.assertEqual(edit["permissionDecision"], "deny")
+        for message in (prompt["additionalContext"], edit["permissionDecisionReason"]):
+            for item in (status, target, title, reason, "공고.json"):
+                self.assertNotIn(item, message)
 
     def test_source_versions_and_question_limits(self):
         view = self.workspace.review("공고.json", self.materials, full=True)
@@ -161,7 +189,7 @@ class DraftTests(unittest.TestCase):
         manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text())["mcpServers"]["peekit"]
         params = StdioServerParameters(command=manifest["command"],
                                        args=[x.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin)) for x in manifest["args"]],
-                                       cwd=self.root, env={"PEEKIT_PYTHON": sys.executable})
+                                       cwd=self.root, env={"PEEKIT_PYTHON": sys.executable, **self.state_env})
 
         @asynccontextmanager
         async def session():
@@ -192,6 +220,9 @@ class DraftTests(unittest.TestCase):
                 await call(client, "peekit_set_mode", {"on": True})
                 status = await call(client, "peekit_action", {"id": "check"})
                 self.assertEqual(status["verdict"]["code"], "REPLAN")
+                details = await call(client, "peekit_status", {"include_pending": True})
+                self.assertEqual((details["total"], details["pending"][0]["target"]), (1, "공고.json"))
+                self.assertNotIn("글" * 800, json.dumps(details, ensure_ascii=False))
                 self.assertIsNone(status["savings"]["tokens"])
                 self.assertEqual(status, await call(client, "peekit_status", {}))
                 checked = await call(client, "peekit_check", {"posting": "공고.json"})

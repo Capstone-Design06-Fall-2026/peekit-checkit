@@ -27,7 +27,6 @@ export type CoreStatus = {
   actions: CoreAction[]
   history: { code: VerdictCode; line: string; at?: string }[]
   practice: boolean
-  context?: string
   message?: string
 }
 

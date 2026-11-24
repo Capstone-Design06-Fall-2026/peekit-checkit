@@ -1626,11 +1626,6 @@ async function afterCoreTool($: any, toolUseId: string): Promise<void> {
   if (v) await update($, cardAtom, m => clean({ ...m, [toolUseId]: { code: v.code, title: v.title } }))
 }
 
-async function promptContext($: any): Promise<string | undefined> {
-  const core = await read($, coreAtom)
-  return isActive(core) ? core.status?.context : undefined
-}
-
 async function hintTail($: any): Promise<string | undefined> {
   const core = await read($, coreAtom)
   if (!isActive(core)) return undefined
@@ -1658,11 +1653,9 @@ export const register: Register = on => {
     return ran
   })
 
-  // 지켜보는 중이고 검증 서버가 덧붙일 말을 주면 프롬프트에 붙인다
-  on('prompt.submit', async ($, e, next) => {
+  on('prompt.submit', async (_$, e, next) => {
     touched = true
-    const ctx = await promptContext($)
-    return ctx ? next({ ...e, context: [...(e.context ?? []), ctx] }) : next(e)
+    return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

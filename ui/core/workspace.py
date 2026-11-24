@@ -1,13 +1,13 @@
 """A workspace persists observed reads and the evidence for the next edit to each target."""
 
 import json
-import sqlite3
 import time
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
 from .evidence import FileRef, file_name, file_version, fingerprint, observed_version, selected_value, value_hash
+from .state import ProjectState
 from .world import STRENGTH
 
 
@@ -16,24 +16,12 @@ class Workspace:
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("작업 폴더가 필요합니다.")
-        self.db_file = self.root / ".peekit" / "workspace.sqlite3"
+        self.state = ProjectState(self.root)
+        self.db_file = self.state.folder / "workspace.sqlite3"
 
     @contextmanager
     def _db(self):
-        folder = self.db_file.parent
-        if folder.is_symlink() or self.db_file.is_symlink():
-            raise ValueError("작업 기록은 프로젝트 안의 일반 파일이어야 합니다.")
-        if not folder.is_dir():
-            folder.mkdir(mode=0o700, exist_ok=True)
-        ignore = folder / ".gitignore"
-        if not ignore.exists():
-            try:
-                with ignore.open("x", encoding="utf-8") as stream:
-                    stream.write("*\n")
-            except FileExistsError:
-                pass
-        db = sqlite3.connect(self.db_file, timeout=5)
-        db.row_factory = sqlite3.Row
+        db = self.state.connect(self.db_file, timeout=5)
         try:
             schema = db.execute("PRAGMA user_version").fetchone()[0]
             if schema > 4:
@@ -60,18 +48,18 @@ class Workspace:
             db.close()
 
     def enabled(self) -> bool:
-        if not self.db_file.exists():
-            return False
-        with self._db() as db:
-            row = db.execute("SELECT value FROM settings WHERE key='enabled'").fetchone()
-        return bool(row and row[0] == "1")
+        return self.state.enabled()
 
     def set_enabled(self, enabled: bool):
+        if not enabled:
+            self.state.set_consent(False)
+            return
         with self._db() as db:
-            db.execute("INSERT OR REPLACE INTO settings VALUES ('enabled',?)", ("1" if enabled else "0",))
-            if not enabled:
+            db.execute("BEGIN IMMEDIATE")
+            if not self.enabled():
                 db.execute("DELETE FROM claims")
                 db.execute("DELETE FROM settings WHERE key='last_check' OR key LIKE 'prompt:%'")
+                self.state.set_consent(True)
 
     def setting(self, key: str):
         if self.db_file.exists():

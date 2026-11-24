@@ -1,6 +1,6 @@
 {
   "name": "peekit",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "작업에 쓰인 근거를 저장하고 다음 세션과 파일 수정 직전에 확인하는 로컬 피킷 패키지.",
   "types": "./types/index.d.ts",
   "mcpServers": {
