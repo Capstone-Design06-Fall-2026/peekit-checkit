@@ -1,0 +1,122 @@
+"""HttpSource against a local HTTP server: HEAD versions, missing pages and Workspace verdicts."""
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from peekit_checkit import LocalFileSource, SourceRef, SourceRegistry, Workspace
+from peekit_checkit.core.http_source import HttpSource
+
+
+class Site:
+    def __init__(self):
+        self.pages: dict[str, tuple[bytes, str | None]] = {}
+        self.methods: list[str] = []
+        self.head_allowed = True
+
+
+def handler(site: Site):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, body: bool):
+            site.methods.append(self.command)
+            page = site.pages.get(self.path)
+            if page is None:
+                self.send_error(404)
+                return
+            data, etag = page
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            if etag:
+                self.send_header("ETag", etag)
+            self.end_headers()
+            if body:
+                self.wfile.write(data)
+
+        def do_GET(self):
+            self._send(True)
+
+        def do_HEAD(self):
+            if not site.head_allowed:
+                site.methods.append("HEAD")
+                self.send_error(405)
+                return
+            self._send(False)
+    return Handler
+
+
+class HttpSourceTests(unittest.TestCase):
+    def setUp(self):
+        self.site = Site()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.site))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.base = f"http://127.0.0.1:{server.server_address[1]}"
+        self.source = HttpSource(timeout=5)
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "project"
+        self.root.mkdir()
+        state = str(Path(temp.name) / "state")
+        sandbox = patch.dict(os.environ, {"XDG_STATE_HOME": state, "LOCALAPPDATA": state})
+        sandbox.start()
+        self.addCleanup(sandbox.stop)
+
+    def put(self, path, payload, etag='"v1"'):
+        self.site.pages[path] = (json.dumps(payload, ensure_ascii=False).encode("utf-8"), etag)
+
+    def test_normalize_peek_read(self):
+        self.assertEqual(self.source.normalize("HTTP://Example.COM"), "http://example.com/")
+        with self.assertRaises(ValueError):
+            self.source.normalize("ftp://example.com/a")
+        self.put("/posting", {"status": "모집 중"})
+        url = self.base + "/posting"
+        self.assertEqual(self.source.peek(url).version, 'etag:"v1"')
+        snap = self.source.read(url)
+        self.assertEqual((snap.version, json.loads(snap.data)), ('etag:"v1"', {"status": "모집 중"}))
+        self.assertEqual(self.source.observe(url, snap.data.decode("utf-8")), 'etag:"v1"')
+        self.assertIsNone(self.source.observe(url, "다른 내용"))
+        self.assertEqual(self.source.peek(self.base + "/nope").status, "missing")
+        with self.assertRaises(ValueError):
+            self.source.read(self.base + "/nope")
+
+    def test_no_etag_or_head_is_versionless(self):
+        self.put("/feed", {"limit": 3}, etag=None)
+        self.assertEqual(self.source.peek(self.base + "/feed").status, "versionless")
+        self.site.head_allowed = False
+        self.put("/feed", {"limit": 3})
+        self.assertEqual(self.source.peek(self.base + "/feed").status, "versionless")
+
+    def test_workspace_verdicts_over_http(self):
+        url = self.base + "/posting"
+        self.put(url[len(self.base):], {"deadline": "2026-12-01", "q2_max_len": 1000})
+        work = Workspace(self.root, registry=SourceRegistry([self.source], default=LocalFileSource(self.root)))
+        (self.root / "draft.md").write_text("초안\n", encoding="utf-8")
+        work.observe("s", "draft.md", "초안\n")
+        work.observe_source("s", url)
+        work.checkpoint("s", "draft.md", "지원서 수정",
+                        [SourceRef(url, "/deadline"), SourceRef(url, "/q2_max_len", "condition")])
+        self.site.methods.clear()
+        self.assertEqual(work.resume()[0]["verdict"], "KEEP")
+        self.assertEqual(self.site.methods, ["HEAD"])
+
+        self.put("/posting", {"deadline": "2026-12-10", "q2_max_len": 1000}, etag='"v2"')
+        self.assertEqual(work.resume()[0]["verdict"], "REFRESH")
+        self.put("/posting", {"deadline": "2026-12-10", "q2_max_len": 700}, etag='"v3"')
+        self.assertEqual(work.resume()[0]["verdict"], "REPLAN")
+        del self.site.pages["/posting"]
+        self.assertEqual(work.resume()[0]["verdict"], "BLOCK")
+
+
+if __name__ == "__main__":
+    unittest.main()
