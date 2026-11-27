@@ -80,7 +80,14 @@ class FileRef:
 
 
 def selected_value(data: bytes, pointer: str):
-    value = json.loads(data)
+    value = locate(json.loads(data), pointer)
+    if isinstance(value, (dict, list)):
+        raise ValueError("근거로 사용할 개별 값을 지정해 주세요.")
+    return value
+
+
+def locate(value, pointer: str):
+    """Follow a JSON Pointer through decoded JSON. The empty pointer is the whole document."""
     for part in pointer.split("/")[1:]:
         key = part.replace("~1", "/").replace("~0", "~")
         if isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", key):
@@ -92,8 +99,6 @@ def selected_value(data: bytes, pointer: str):
             value = value[key]
             continue
         raise ValueError(f"필드를 찾을 수 없습니다: {pointer}")
-    if isinstance(value, (dict, list)):
-        raise ValueError("근거로 사용할 개별 값을 지정해 주세요.")
     return value
 
 

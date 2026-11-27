@@ -9,6 +9,7 @@ from .core import (
     SourceRef,
     SourceRegistry,
     SourceSnapshot,
+    ToolContract,
     Workspace,
 )
 
@@ -26,6 +27,7 @@ __all__ = [
     "SourceRef",
     "SourceRegistry",
     "SourceSnapshot",
+    "ToolContract",
     "Workspace",
     "plugin_dir",
 ]
