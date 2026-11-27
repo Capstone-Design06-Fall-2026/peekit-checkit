@@ -58,6 +58,12 @@ def file_version(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+def validate_pointer(pointer: str | None) -> None:
+    if pointer is not None and (not isinstance(pointer, str) or
+            (pointer and not pointer.startswith("/")) or re.search(r"~(?![01])", pointer)):
+        raise ValueError("필드는 JSON Pointer로 지정해 주세요.")
+
+
 @dataclass(frozen=True)
 class FileRef:
     """Whole-file dependency, or a JSON Pointer whose scalar value is copied or checked."""
@@ -70,9 +76,7 @@ class FileRef:
             raise ValueError("근거 파일 경로가 필요합니다.")
         if self.use not in ("value", "condition"):
             raise ValueError("근거 용도는 value 또는 condition입니다.")
-        if self.pointer is not None and (not isinstance(self.pointer, str) or
-                (self.pointer and not self.pointer.startswith("/")) or re.search(r"~(?![01])", self.pointer)):
-            raise ValueError("필드는 JSON Pointer로 지정해 주세요.")
+        validate_pointer(self.pointer)
 
 
 def selected_value(data: bytes, pointer: str):

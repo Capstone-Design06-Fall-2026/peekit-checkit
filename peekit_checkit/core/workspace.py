@@ -2,22 +2,24 @@
 
 import json
 import time
+from collections.abc import Sequence
 from contextlib import contextmanager
-from dataclasses import asdict
 from pathlib import Path
 
-from .evidence import FileRef, file_name, file_version, fingerprint, observed_version, selected_value, value_hash
+from .evidence import FileRef, file_name, file_version, observed_version, selected_value, value_hash
+from .sources import LocalFileSource, SourceRef, SourceRegistry, SourceSnapshot, to_source_ref
 from .state import ProjectState
 from .world import STRENGTH
 
 
 class Workspace:
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, *, registry: SourceRegistry | None = None):
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("작업 폴더가 필요합니다.")
         self.state = ProjectState(self.root)
         self.db_file = self.state.folder / "workspace.sqlite3"
+        self.registry = registry if registry is not None else SourceRegistry(default=LocalFileSource(self.root))
 
     @contextmanager
     def _db(self):
@@ -116,12 +118,20 @@ class Workspace:
 
     def observe(self, session: str, path: str, content: str | None) -> bool:
         """Record only a complete successful read consistent with what the host actually returned."""
-        name = file_name(self.root, path)
+        name = self.registry.normalize(path)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            version = observed_version(self.root / name, content)
+            version = self.registry.observe(name, content)
             db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, name, version))
         return version is not None
+
+    def observe_source(self, session: str, uri: str) -> SourceSnapshot:
+        """Fetch a source directly through the registry and record its observed version for this session."""
+        snap = self.registry.read(uri)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, snap.uri, snap.version))
+        return snap
 
     @staticmethod
     def _read_version(db, session: str, name: str):
@@ -131,30 +141,26 @@ class Workspace:
     def _verified_sources(self, db, session, sources, prior):
         old_refs = {(r["path"], r["pointer"], r["use"]): r for r in json.loads(prior["sources"])} if prior else {}
         refs = []
-        inputs = {}
-        for ref in sources:
-            name = file_name(self.root, ref.path)
+        inputs: dict[str, SourceSnapshot] = {}
+        for raw_ref in sources:
+            ref = to_source_ref(raw_ref)
+            name = self.registry.normalize(ref.uri)
             if name not in inputs:
-                path = self.root / name
-                if not path.is_file():
-                    raise ValueError(f"근거를 읽을 수 없습니다: {name}")
-                data = path.read_bytes()
-                version = fingerprint(data)
-                inputs[name] = (version, data)
-            version, data = inputs[name]
-            item = {**asdict(ref), "path": name, "version": version}
+                inputs[name] = self.registry.read(name)
+            snap = inputs[name]
+            item = {"path": name, "pointer": ref.pointer, "use": ref.use, "version": snap.version}
             if ref.pointer is not None:
-                item["value_hash"] = value_hash(selected_value(data, ref.pointer))
+                item["value_hash"] = value_hash(selected_value(snap.data, ref.pointer))
             previous = old_refs.get((name, ref.pointer, ref.use))
-            same_input = previous and (previous["version"] == version or
+            same_input = previous and (previous["version"] == snap.version or
                           (ref.pointer is not None and previous["value_hash"] == item["value_hash"]))
-            if not same_input and self._read_version(db, session, name) != version:
+            if not same_input and self._read_version(db, session, name) != snap.version:
                 raise ValueError(f"이 세션에서 근거 파일을 다시 읽어 주세요: {name}")
             refs.append(item)
         return json.dumps(refs, ensure_ascii=False, sort_keys=True)
 
-    def checkpoint(self, session: str, target: str, label: str | None, sources: list[FileRef], revision: int = 0,
-                   *, task_id: str | None = None) -> int:
+    def checkpoint(self, session: str, target: str, label: str | None, sources: Sequence[FileRef | SourceRef],
+                   revision: int = 0, *, task_id: str | None = None) -> int:
         """Bind an action to observed input versions. Subsequent edits supply the last known revision."""
         target = file_name(self.root, target)
         if not sources:
@@ -219,29 +225,35 @@ class Workspace:
                 note("BLOCK", target, "수정할 파일이 바뀌었습니다. 다시 읽어 주세요.")
         except (OSError, ValueError) as exc:
             note("BLOCK", target, str(exc))
-        current, documents = {}, {}
+        peeks, snapshots = {}, {}
         refs = json.loads(row["sources"])
         for ref in refs:
             path = ref["path"]
             try:
-                if path not in current:
-                    name = file_name(self.root, path)
-                    current[path] = file_version(self.root / name)
-                if current[path] is None:
+                if path not in peeks:
+                    peeks[path] = self.registry.peek(path)
+                peek = peeks[path]
+                if peek.status == "missing":
                     note("BLOCK", path, "작성 근거가 사라졌습니다.")
                     continue
-                if ref["version"] == current[path]:
+                if peek.status == "ok" and ref["version"] == peek.version:
                     continue
                 pointer = ref["pointer"]
+                if peek.status == "ok" and pointer is None:
+                    note("REPLAN", path, "행동의 근거 파일이 바뀌었습니다.")
+                    continue
+                if path not in snapshots:
+                    snap = self.registry.read(path)
+                    if peek.status == "ok" and snap.version != peek.version:
+                        raise ValueError("확인 중 파일이 바뀌었습니다. 다시 확인해 주세요.")
+                    snapshots[path] = snap
+                snap = snapshots[path]
+                if peek.status == "versionless" and snap.version == ref["version"]:
+                    continue
                 if pointer is None:
                     note("REPLAN", path, "행동의 근거 파일이 바뀌었습니다.")
                     continue
-                if path not in documents:
-                    documents[path] = (self.root / file_name(self.root, path)).read_bytes()
-                    if fingerprint(documents[path]) != current[path]:
-                        del documents[path]
-                        raise ValueError("확인 중 파일이 바뀌었습니다. 다시 확인해 주세요.")
-                value = selected_value(documents[path], pointer)
+                value = selected_value(snap.data, pointer)
                 if value_hash(value) != ref["value_hash"]:
                     code = "REPLAN" if ref["use"] == "condition" else "REFRESH"
                     detail = {"pointer": pointer}

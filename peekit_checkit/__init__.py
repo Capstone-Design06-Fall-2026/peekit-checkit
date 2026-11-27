@@ -1,7 +1,16 @@
-"""PeekIt CheckIt. Installable local evidence checking for resumable work."""
+"""PeekIt CheckIt. Installable evidence checking for resumable work."""
 from pathlib import Path
 
-from .core import FileRef, Workspace
+from .core import (
+    FileRef,
+    LocalFileSource,
+    PeekResult,
+    SourceProvider,
+    SourceRef,
+    SourceRegistry,
+    SourceSnapshot,
+    Workspace,
+)
 
 
 def plugin_dir() -> Path:
@@ -9,4 +18,14 @@ def plugin_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
-__all__ = ["FileRef", "Workspace", "plugin_dir"]
+__all__ = [
+    "FileRef",
+    "LocalFileSource",
+    "PeekResult",
+    "SourceProvider",
+    "SourceRef",
+    "SourceRegistry",
+    "SourceSnapshot",
+    "Workspace",
+    "plugin_dir",
+]
