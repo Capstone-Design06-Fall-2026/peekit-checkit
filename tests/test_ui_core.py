@@ -3,7 +3,7 @@
 import asyncio
 import json
 
-from peekit.core import fake_core as fc
+from peekit_checkit.core import fake_core as fc
 
 KEYS = {"contract", "name", "mode", "verdict", "counts", "savings", "actions", "history", "practice"}
 

@@ -42,10 +42,10 @@ from typing import Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))  # 레포 루트 (checkit 패키지)
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))  # 레포 루트 (peekit_checkit 패키지)
 
 import grade  # noqa: E402
-from checkit.env import World, list_tasks, load_task, plan_hash, task_path, world_hash  # noqa: E402
+from env import World, list_tasks, load_task, plan_hash, task_path, world_hash  # noqa: E402
 
 PY = sys.executable
 SERVER = os.path.join(HERE, "server.py")

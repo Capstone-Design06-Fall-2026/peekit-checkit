@@ -6,16 +6,10 @@ import json
 import os
 from typing import Any
 
-# Installation exposes ui/ as peekit. The benchmark also runs from a bare checkout.
-try:
-    from peekit.core.world import *  # noqa: F403 (legacy public API)
-except ModuleNotFoundError as exc:
-    if exc.name != "peekit":
-        raise
-    from ui.core.world import *  # noqa: F403
+from peekit_checkit.core.world import *  # noqa: F403 (벤치마크가 쓰는 공개 세계 모델)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TASKS_DIR = os.environ.get("CHECKIT_TASKS_DIR") or os.path.join(os.path.dirname(HERE), "bench", "everyday", "tasks")
+TASKS_DIR = os.environ.get("CHECKIT_TASKS_DIR") or os.path.join(HERE, "tasks")
 
 
 def task_path(task_id: str) -> str:

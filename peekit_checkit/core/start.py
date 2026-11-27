@@ -14,7 +14,7 @@ def interpreter() -> str:
     if find_spec("mcp"):
         return sys.executable
     # A pipx/uv tool entry points into its installed environment. Run this plugin's own server.
-    entry = shutil.which("peekit-server")
+    entry = shutil.which("peekit-checkit")
     if entry and Path(entry).is_absolute():
         executable = Path(entry).resolve()
         workspace = Path(os.environ.get("PEEKIT_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()).resolve()

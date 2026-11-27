@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["mcp==2.2.0"]
 
 [project.scripts]
-peekit-server = "peekit.core.server:main"
+peekit-checkit = "peekit_checkit.core.server:main"
 
 [project.optional-dependencies]
 tokens = ["tiktoken>=0.7"]
@@ -18,12 +18,11 @@ ui = ["mcp==2.2.0"]
 dev = ["pytest>=8", "tiktoken>=0.7"]
 
 [tool.setuptools]
-packages = ["checkit", "peekit", "peekit.core"]
-package-dir = {peekit = "ui"}
+packages = ["peekit_checkit", "peekit_checkit.core"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-peekit = [
+peekit_checkit = [
     ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
     "hooks/*.py", "hooks/*.ts", "hooks/*.tsx", "hooks/hooks.json", "types/*.d.ts",
     "desktop/*.pyw", "desktop/fonts/*.ttf", "desktop/fonts/OFL.txt",

@@ -10,9 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from peekit import FileRef, Workspace, plugin_dir
-from peekit.core.evidence import OutsideWorkspace
-from peekit.core import start
+from peekit_checkit import FileRef, Workspace, plugin_dir
+from peekit_checkit.core.evidence import OutsideWorkspace
+from peekit_checkit.core import start
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class WorkspaceTests(unittest.TestCase):
                 patch.object(start.shutil, "which", return_value=None) as lookup:
             with self.assertRaisesRegex(SystemExit, "PEEKIT_PYTHON"):
                 start.interpreter()
-            lookup.assert_called_once_with("peekit-server")
+            lookup.assert_called_once_with("peekit-checkit")
 
     def bind(self, refs=None):
         self.read("first", self.target)

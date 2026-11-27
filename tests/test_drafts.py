@@ -15,9 +15,9 @@ from unittest.mock import patch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from peekit.core.drafts import DraftWorkspace, draft_decision
-from peekit.core.host import handle
-from peekit import FileRef, Workspace, plugin_dir
+from peekit_checkit.core.drafts import DraftWorkspace, draft_decision
+from peekit_checkit.core.host import handle
+from peekit_checkit import FileRef, Workspace, plugin_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]

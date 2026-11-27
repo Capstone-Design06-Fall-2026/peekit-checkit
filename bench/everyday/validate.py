@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sys  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # 레포 루트
-from checkit.env import (CASE_VERDICT, MISSING, OPS, VERDICTS, World, budget_total, check_contract, contracts_for,  # noqa: E402
+from env import (CASE_VERDICT, MISSING, OPS, VERDICTS, World, budget_total, check_contract, contracts_for,  # noqa: E402
                  is_num, is_text_spec, list_tasks, load_task, plan_acts, slot_def, solve, task_path, value)
 
 TOP_KEYS = ("task_id", "domain", "title", "plan_day", "run_day", "request", "collections", "slots", "actions",
@@ -470,7 +470,7 @@ def check_semantics(task: dict, rep: Report, show_peekit: bool) -> None:
         if n in (1, 2, 3, 4, 5) and ans.get("must_ask"):
             rep.err(f"{where}: BLOCK이 아닌데 must_ask가 true")
         if show_peekit:
-            from checkit.peekit import PeekIt
+            from peekit_checkit.core.rules import PeekIt
             steps = []
             for a in plan_acts(task, mon, exp):
                 args = {}
