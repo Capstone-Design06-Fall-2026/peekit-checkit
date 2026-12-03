@@ -12,10 +12,11 @@ import ssl
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from urllib.parse import urlsplit, urlunsplit
 
 from .evidence import fingerprint
-from .http_source import DEFAULT_MAX_BYTES, _read_limited
+from .http_source import DEFAULT_MAX_BYTES, _read_limited, authorize
 from .sources import PeekResult, SourceSnapshot
 
 SCHEMES = {"webdav": "http", "webdavs": "https"}
@@ -79,13 +80,15 @@ class WebDavCalendarSource:
     schemes: tuple[str, ...] = tuple(SCHEMES)
 
     def __init__(self, *, headers: dict[str, str] | None = None, timeout: float = 10,
-                 ssl_context: ssl.SSLContext | None = None, max_bytes: int = DEFAULT_MAX_BYTES):
+                 ssl_context: ssl.SSLContext | None = None, max_bytes: int = DEFAULT_MAX_BYTES,
+                 host_headers: Callable[[str], dict[str, str]] | None = None):
         if type(max_bytes) is not int or max_bytes < 1:
             raise ValueError("최대 응답 크기(max_bytes)는 양의 정수여야 합니다.")
         self.headers = dict(headers or {})
         self.timeout = timeout
         self.ssl_context = ssl_context
         self.max_bytes = max_bytes
+        self.host_headers = host_headers
 
     def normalize(self, uri: str) -> str:
         parts = urlsplit(uri)
@@ -100,6 +103,7 @@ class WebDavCalendarSource:
     def _open(self, uri: str, method: str, body: bytes | None = None, headers: dict[str, str] | None = None):
         request = urllib.request.Request(self._url(uri), data=body, method=method,
                                          headers={**self.headers, **(headers or {})})
+        authorize(request, self.host_headers)
         return urllib.request.urlopen(request, timeout=self.timeout, context=self.ssl_context)
 
     def peek(self, uri: str) -> PeekResult:

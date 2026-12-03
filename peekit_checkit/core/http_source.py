@@ -4,6 +4,7 @@ from __future__ import annotations
 import ssl
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from urllib.parse import urlsplit, urlunsplit
 
 from .evidence import fingerprint
@@ -37,17 +38,31 @@ def _read_limited(response, max_bytes: int, uri: str) -> bytes:
     return data
 
 
+def authorize(request: urllib.request.Request, lookup: Callable[[str], dict[str, str]] | None) -> None:
+    """Attach the headers configured for the request host. They go only over HTTPS and never follow a redirect."""
+    if lookup is None:
+        return
+    parts = urlsplit(request.full_url)
+    headers = lookup(parts.hostname)
+    if headers and parts.scheme != "https":
+        raise ValueError(f"인증 헤더는 HTTPS 주소에만 보냅니다: {parts.hostname}")
+    for name, value in headers.items():
+        request.add_unredirected_header(name, value)
+
+
 class HttpSource:
     schemes: tuple[str, ...] = ("http", "https")
 
     def __init__(self, *, headers: dict[str, str] | None = None, timeout: float = 10,
-                 ssl_context: ssl.SSLContext | None = None, max_bytes: int = DEFAULT_MAX_BYTES):
+                 ssl_context: ssl.SSLContext | None = None, max_bytes: int = DEFAULT_MAX_BYTES,
+                 host_headers: Callable[[str], dict[str, str]] | None = None):
         if type(max_bytes) is not int or max_bytes < 1:
             raise ValueError("최대 응답 크기(max_bytes)는 양의 정수여야 합니다.")
         self.headers = dict(headers or {})
         self.timeout = timeout
         self.ssl_context = ssl_context
         self.max_bytes = max_bytes
+        self.host_headers = host_headers
 
     def normalize(self, uri: str) -> str:
         parts = urlsplit(uri)
@@ -57,6 +72,7 @@ class HttpSource:
 
     def _open(self, uri: str, method: str):
         request = urllib.request.Request(self.normalize(uri), method=method, headers=self.headers)
+        authorize(request, self.host_headers)
         return urllib.request.urlopen(request, timeout=self.timeout, context=self.ssl_context)
 
     def peek(self, uri: str) -> PeekResult:

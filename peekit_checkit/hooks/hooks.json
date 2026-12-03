@@ -15,7 +15,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Read|TaskCreate|TaskUpdate|Edit|Write",
+        "matcher": "Read|TaskCreate|TaskUpdate|Edit|Write|mcp__.*peekit__peekit_read_source",
         "hooks": [
           {
             "type": "command",

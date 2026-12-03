@@ -6,18 +6,22 @@ import sqlite3
 from pathlib import Path
 
 
+def user_state_home() -> Path:
+    """The per-user folder that holds PeekIt state, outside any workspace."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA")
+        default = Path.home() / "AppData" / "Local"
+    else:
+        base = os.environ.get("XDG_STATE_HOME")
+        default = Path.home() / ".local" / "state"
+    return (Path(base) if base and Path(base).is_absolute() else default) / "peekit"
+
+
 class ProjectState:
     def __init__(self, root: Path):
         self.root = root
-        if os.name == "nt":
-            base = os.environ.get("LOCALAPPDATA")
-            default = Path.home() / "AppData" / "Local"
-        else:
-            base = os.environ.get("XDG_STATE_HOME")
-            default = Path.home() / ".local" / "state"
-        home = Path(base) if base and Path(base).is_absolute() else default
         identity = hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
-        self.folder = home / "peekit" / identity
+        self.folder = user_state_home() / identity
         self.consent = self.folder / "enabled"
 
     def _check_location(self):

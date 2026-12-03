@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .evidence import FileRef, file_name, file_version, observed_version, selected_value, value_hash
-from .sources import LocalFileSource, SourceRef, SourceRegistry, SourceSnapshot, to_source_ref
+from .sources import SCHEME_RE, LocalFileSource, SourceRef, SourceRegistry, SourceSnapshot, to_source_ref
 from .state import ProjectState
 from .world import STRENGTH
 
@@ -20,6 +20,13 @@ def _versions_consistent(peek_version: str, snap: SourceSnapshot) -> bool:
     peek_kind = peek_version.partition(":")[0] if ":" in peek_version else "hash"
     same_kind = [v for v in candidates if (v.partition(":")[0] if ":" in v else "hash") == peek_kind]
     return not same_kind
+
+
+def _target_name(root: Path, target: str) -> str:
+    """PeekIt guards edits to workspace files. External sources are evidence only."""
+    if SCHEME_RE.match(target):
+        raise ValueError("수정 대상은 작업 폴더 안의 파일만 지정할 수 있습니다. 외부 소스는 sources에 넣어 주세요.")
+    return file_name(root, target)
 
 
 class Workspace:
@@ -143,6 +150,12 @@ class Workspace:
             db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, snap.uri, snap.version))
         return snap
 
+    def record_read(self, session: str, uri: str, version: str):
+        """Record the version of a source that PeekIt's own read tool returned to this session."""
+        name = self.registry.normalize(uri)
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, name, version))
+
     @staticmethod
     def _read_version(db, session: str, name: str):
         row = db.execute("SELECT version FROM reads WHERE session=? AND path=?", (session, name)).fetchone()
@@ -172,7 +185,7 @@ class Workspace:
     def checkpoint(self, session: str, target: str, label: str | None, sources: Sequence[FileRef | SourceRef],
                    revision: int = 0, *, task_id: str | None = None) -> int:
         """Bind an action to observed input versions. Subsequent edits supply the last known revision."""
-        target = file_name(self.root, target)
+        target = _target_name(self.root, target)
         if not sources:
             raise ValueError("실제로 읽은 근거가 필요합니다.")
         if type(revision) is not int or revision < 0:
@@ -208,7 +221,7 @@ class Workspace:
 
     def unverified(self, target: str, label: str, reason: str, revision: int, session: str, task_id: str):
         """A native task may succeed even when its declared evidence could not be verified."""
-        name = file_name(self.root, target)
+        name = _target_name(self.root, target)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             plan = db.execute("SELECT revision FROM plans WHERE target=? AND pending=1", (name,)).fetchone()

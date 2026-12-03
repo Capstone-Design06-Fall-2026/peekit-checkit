@@ -16,6 +16,7 @@ if not __package__:  # Claude launches an isolated script from the installed plu
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "core"
 from .drafts import DraftWorkspace
+from .source_config import configured_registry
 from .workspace import Workspace
 from .world import STRENGTH
 
@@ -31,7 +32,7 @@ TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 �
 def create_server(workspace: DraftWorkspace) -> MCPServer:
     server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.1", log_level="WARNING",
                        instructions="PeekIt checks normal workspace edits via host hooks. Draft tools are for internship applications.")
-    work = Workspace(workspace.root)
+    work = Workspace(workspace.root, registry=configured_registry(workspace.root))
     active = None
     verdict = None
     history = []
@@ -99,6 +100,15 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
                          "changes": [{k: c[k] for k in ("path", "pointer") if k in c} for c in plan["changes"]]})
         return text({"pending": page, "total": len(plans),
                      "previous_reads": [] if plans or offset else work.previous_reads("")})
+
+    @tool
+    def peekit_read_source(uri: str) -> str:
+        """Read an external source (https://, github://, webdav://) used as evidence for a planned file edit.
+        PeekIt records the returned version for this session. Use the returned uri as the source path."""
+        require_enabled()
+        snap = work.registry.read(uri)
+        return text({"uri": snap.uri, "version": snap.version, "content_type": snap.content_type,
+                     "content": snap.data.decode("utf-8", "replace")})
 
     @tool
     def peekit_set_mode(on: bool) -> str:
