@@ -9,13 +9,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from peekit_checkit import LocalFileSource, SourceRef, SourceRegistry, Workspace
-from peekit_checkit.core.http_source import HttpSource
+from peekit_checkit import HttpSource, LocalFileSource, SourceRef, SourceRegistry, Workspace
 
 
 class Site:
     def __init__(self):
         self.pages: dict[str, tuple[bytes, str | None]] = {}
+        self.last_modified: dict[str, str] = {}
+        self.head_omits_etag = False
         self.methods: list[str] = []
         self.head_allowed = True
 
@@ -35,8 +36,10 @@ def handler(site: Site):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
-            if etag:
+            if etag and (body or not site.head_omits_etag):
                 self.send_header("ETag", etag)
+            if self.path in site.last_modified:
+                self.send_header("Last-Modified", site.last_modified[self.path])
             self.end_headers()
             if body:
                 self.wfile.write(data)
@@ -116,6 +119,32 @@ class HttpSourceTests(unittest.TestCase):
         self.assertEqual(work.resume()[0]["verdict"], "REPLAN")
         del self.site.pages["/posting"]
         self.assertEqual(work.resume()[0]["verdict"], "BLOCK")
+
+    def test_max_bytes_and_head_get_validator_mismatch(self):
+        with self.assertRaises(ValueError):
+            HttpSource(max_bytes=0)
+        small = HttpSource(timeout=5, max_bytes=10)
+        self.put("/big", {"text": "0123456789abcdef"})
+        with self.assertRaisesRegex(ValueError, "크기가 제한"):
+            small.read(self.base + "/big")
+
+        # HEAD returns only Last-Modified while GET returns both ETag and Last-Modified
+        url = self.base + "/mixed"
+        self.site.head_omits_etag = True
+        self.site.last_modified["/mixed"] = "Fri, 04 Dec 2026 00:00:00 GMT"
+        self.put("/mixed", {"deadline": "2026-12-01"}, etag='"v1"')
+        work = Workspace(self.root, registry=SourceRegistry([self.source], default=LocalFileSource(self.root)))
+        (self.root / "draft.md").write_text("초안\n", encoding="utf-8")
+        work.observe("s", "draft.md", "초안\n")
+        work.observe_source("s", url)
+        work.checkpoint("s", "draft.md", "지원서 수정", [SourceRef(url, "/deadline")])
+
+        self.assertEqual(work.resume()[0]["verdict"], "KEEP")
+
+        self.site.last_modified["/mixed"] = "Fri, 04 Dec 2026 01:00:00 GMT"
+        self.put("/mixed", {"deadline": "2026-12-10"}, etag='"v2"')
+        res, = work.resume()
+        self.assertEqual((res["verdict"], res["changes"][0]["value"]), ("REFRESH", "2026-12-10"))
 
 
 if __name__ == "__main__":

@@ -10,23 +10,44 @@ from .evidence import fingerprint
 from .sources import PeekResult, SourceSnapshot
 
 
-def _header_version(headers) -> str | None:
+DEFAULT_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _header_versions(headers) -> tuple[str, ...]:
+    versions: list[str] = []
     etag = headers.get("ETag")
     if etag:
         # Servers often weaken a strong ETag when they compress the GET body.
-        return "etag:" + etag.removeprefix("W/")
+        versions.append("etag:" + etag.removeprefix("W/"))
     modified = headers.get("Last-Modified")
-    return "last-modified:" + modified if modified else None
+    if modified:
+        versions.append("last-modified:" + modified)
+    return tuple(versions)
+
+
+def _header_version(headers) -> str | None:
+    versions = _header_versions(headers)
+    return versions[0] if versions else None
+
+
+def _read_limited(response, max_bytes: int, uri: str) -> bytes:
+    data = response.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"근거 응답 크기가 제한({max_bytes}바이트)을 넘었습니다: {uri}")
+    return data
 
 
 class HttpSource:
     schemes: tuple[str, ...] = ("http", "https")
 
     def __init__(self, *, headers: dict[str, str] | None = None, timeout: float = 10,
-                 ssl_context: ssl.SSLContext | None = None):
+                 ssl_context: ssl.SSLContext | None = None, max_bytes: int = DEFAULT_MAX_BYTES):
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("최대 응답 크기(max_bytes)는 양의 정수여야 합니다.")
         self.headers = dict(headers or {})
         self.timeout = timeout
         self.ssl_context = ssl_context
+        self.max_bytes = max_bytes
 
     def normalize(self, uri: str) -> str:
         parts = urlsplit(uri)
@@ -56,14 +77,16 @@ class HttpSource:
         name = self.normalize(uri)
         try:
             with self._open(name, "GET") as response:
-                data = response.read()
-                version = _header_version(response.headers) or fingerprint(data)
+                data = _read_limited(response, self.max_bytes, name)
+                versions = _header_versions(response.headers)
+                version = versions[0] if versions else fingerprint(data)
                 content_type = response.headers.get("Content-Type", "application/octet-stream")
+                metadata = {"versions": versions} if versions else {}
         except urllib.error.HTTPError as err:
             raise ValueError(f"근거를 읽을 수 없습니다: {name} (HTTP {err.code})") from err
         except urllib.error.URLError as err:
             raise ValueError(f"근거에 연결할 수 없습니다: {name} ({err.reason})") from err
-        return SourceSnapshot(uri=name, version=version, data=data, content_type=content_type)
+        return SourceSnapshot(uri=name, version=version, data=data, content_type=content_type, metadata=metadata)
 
     def observe(self, uri: str, content: str | None) -> str | None:
         if content is None:

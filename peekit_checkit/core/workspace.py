@@ -12,6 +12,16 @@ from .state import ProjectState
 from .world import STRENGTH
 
 
+def _versions_consistent(peek_version: str, snap: SourceSnapshot) -> bool:
+    """Confirm a read snapshot did not change mid-check relative to its peek version."""
+    candidates = (snap.version, *snap.metadata.get("versions", ()))
+    if peek_version in candidates:
+        return True
+    peek_kind = peek_version.partition(":")[0] if ":" in peek_version else "hash"
+    same_kind = [v for v in candidates if (v.partition(":")[0] if ":" in v else "hash") == peek_kind]
+    return not same_kind
+
+
 class Workspace:
     def __init__(self, root: str | Path, *, registry: SourceRegistry | None = None):
         self.root = Path(root).resolve(strict=True)
@@ -244,11 +254,11 @@ class Workspace:
                     continue
                 if path not in snapshots:
                     snap = self.registry.read(path)
-                    if peek.status == "ok" and snap.version != peek.version:
+                    if peek.status == "ok" and not _versions_consistent(peek.version, snap):
                         raise ValueError("확인 중 파일이 바뀌었습니다. 다시 확인해 주세요.")
                     snapshots[path] = snap
                 snap = snapshots[path]
-                if peek.status == "versionless" and snap.version == ref["version"]:
+                if snap.version == ref["version"] or ref["version"] in snap.metadata.get("versions", ()):
                     continue
                 if pointer is None:
                     note("REPLAN", path, "행동의 근거 파일이 바뀌었습니다.")

@@ -1,9 +1,12 @@
 """GitHubSource with a fake `gh api -i` runner: ETag peeks, missing issues and parsing."""
 
 import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from peekit_checkit.core.github_source import GitHubSource, parse_response
+from peekit_checkit import GitHubSource
+from peekit_checkit.core.github_source import parse_response, run_gh
 
 
 class FakeGh:
@@ -52,6 +55,25 @@ class GitHubSourceTests(unittest.TestCase):
             parse_response(b"not http")
         status, headers, body = parse_response(b"HTTP/1.1 200 OK\nETag: x\n\n{}")
         self.assertEqual((status, headers["etag"], body), (200, "x", b"{}"))
+
+    def test_cli_failure_preserves_error_and_redirects_parse(self):
+        broken = GitHubSource(lambda args: (1, b"not logged into any GitHub hosts"))
+        with self.assertRaisesRegex(ValueError, "not logged into any GitHub hosts"):
+            broken.peek("github://repos/o/r/issues/1")
+
+        fake_done = subprocess.CompletedProcess(["gh"], 1, stdout=b"", stderr=b"token expired\n")
+        with patch("peekit_checkit.core.github_source.shutil.which", return_value="gh"), \
+             patch("peekit_checkit.core.github_source.subprocess.run", return_value=fake_done):
+            with self.assertRaisesRegex(ValueError, "token expired"):
+                run_gh(["api", "-i", "repos/o/r/issues/1"])
+
+        redirected = (b"HTTP/2.0 301 Moved Permanently\r\nLocation: /new\r\n\r\n"
+                      b"HTTP/2.0 200 OK\r\nETag: \"v2\"\r\n\r\n{\"ok\":true}")
+        status, headers, body = parse_response(redirected)
+        self.assertEqual((status, headers["etag"], body), (200, '"v2"', b'{"ok":true}'))
+
+        no_head = GitHubSource(lambda args: (1, b"HTTP/2.0 405 Method Not Allowed\r\n\r\n"))
+        self.assertEqual(no_head.peek("github://repos/o/r/issues/1").status, "versionless")
 
 
 if __name__ == "__main__":

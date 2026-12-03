@@ -23,22 +23,32 @@ def run_gh(args: list[str]) -> tuple[int, bytes]:
     if gh is None:
         raise ValueError("GitHub 근거를 확인하려면 gh CLI가 필요합니다.")
     done = subprocess.run([gh, *args], capture_output=True, timeout=30)
+    if done.returncode != 0 and not done.stdout.lstrip().startswith(b"HTTP/"):
+        detail = (done.stderr or done.stdout).decode("utf-8", "replace").strip()
+        raise ValueError(f"gh CLI 실행에 실패했습니다: {detail}" if detail
+                         else f"gh CLI 실행에 실패했습니다 (exit {done.returncode})")
     return done.returncode, done.stdout
 
 
 def parse_response(raw: bytes) -> tuple[int, dict[str, str], bytes]:
     """Split `gh api -i` output into status code, lower-cased headers and body."""
-    head, _, body = raw.replace(b"\r\n", b"\n").partition(b"\n\n")
-    lines = head.decode("latin-1").split("\n")
-    match = re.match(r"HTTP/\S+\s+(\d{3})", lines[0])
-    if not match:
-        raise ValueError("gh 응답을 해석할 수 없습니다.")
-    headers = {}
-    for line in lines[1:]:
-        name, sep, value = line.partition(":")
-        if sep:
-            headers[name.strip().lower()] = value.strip()
-    return int(match.group(1)), headers, body
+    normalized = raw.replace(b"\r\n", b"\n")
+    while True:
+        head, _, body = normalized.partition(b"\n\n")
+        lines = head.decode("latin-1").split("\n")
+        match = re.match(r"HTTP/\S+\s+(\d{3})", lines[0])
+        if not match:
+            raise ValueError("gh 응답을 해석할 수 없습니다.")
+        status = int(match.group(1))
+        if 300 <= status < 400 and body.startswith(b"HTTP/"):
+            normalized = body
+            continue
+        headers = {}
+        for line in lines[1:]:
+            name, sep, value = line.partition(":")
+            if sep:
+                headers[name.strip().lower()] = value.strip()
+        return status, headers, body
 
 
 def _version(headers: dict[str, str]) -> str | None:
@@ -62,13 +72,19 @@ class GitHubSource:
 
     def _call(self, uri: str, method: str) -> tuple[int, dict[str, str], bytes]:
         path = self.normalize(uri)[len(PREFIX):]
-        _, raw = self.runner(["api", "-i", "--method", method, path])
+        code, raw = self.runner(["api", "-i", "--method", method, path])
+        if code != 0 and not raw.lstrip().startswith(b"HTTP/"):
+            detail = raw.decode("utf-8", "replace").strip()
+            raise ValueError(f"gh CLI 실행에 실패했습니다: {detail}" if detail
+                             else f"gh CLI 실행에 실패했습니다 (exit {code})")
         return parse_response(raw)
 
     def peek(self, uri: str) -> PeekResult:
         status, headers, _ = self._call(uri, "HEAD")
         if status in (404, 410):
             return PeekResult("missing")
+        if status in (405, 501):
+            return PeekResult("versionless")
         if status >= 400:
             raise ValueError(f"GitHub 근거를 확인할 수 없습니다: {uri} (HTTP {status})")
         version = _version(headers)

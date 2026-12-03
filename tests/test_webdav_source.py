@@ -9,8 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from peekit_checkit import LocalFileSource, SourceRef, SourceRegistry, Workspace
-from peekit_checkit.core.webdav_source import WebDavCalendarSource, parse_ics
+from peekit_checkit import LocalFileSource, SourceRef, SourceRegistry, WebDavCalendarSource, Workspace
+from peekit_checkit.core.webdav_source import parse_ics
 
 EVENT = """BEGIN:VCALENDAR\r
 VERSION:2.0\r
@@ -28,6 +28,7 @@ END:VCALENDAR\r
 class Calendar:
     def __init__(self):
         self.files: dict[str, tuple[str, str]] = {}
+        self.raw_propfind: dict[str, bytes] = {}
         self.methods: list[str] = []
 
 
@@ -39,13 +40,16 @@ def handler(cal: Calendar):
         def do_PROPFIND(self):
             self.methods_append()
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            entry = cal.files.get(self.path)
-            if entry is None or self.headers.get("Depth") != "0":
-                self.send_error(404)
-                return
-            body = (f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>{self.path}</d:href>'
-                    f'<d:propstat><d:prop><d:getetag>{entry[1]}</d:getetag></d:prop>'
-                    f'<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>').encode()
+            if self.path in cal.raw_propfind:
+                body = cal.raw_propfind[self.path]
+            else:
+                entry = cal.files.get(self.path)
+                if entry is None or self.headers.get("Depth") != "0":
+                    self.send_error(404)
+                    return
+                body = (f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>{self.path}</d:href>'
+                        f'<d:propstat><d:prop><d:getetag>{entry[1]}</d:getetag></d:prop>'
+                        f'<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>').encode()
             self.send_response(207)
             self.send_header("Content-Type", "application/xml")
             self.send_header("Content-Length", str(len(body)))
@@ -118,6 +122,55 @@ class WebDavSourceTests(unittest.TestCase):
         self.cal.files["/cal/interview.ics"] = (EVENT.replace("20261203T140000", "20261204T100000"), '"e2"')
         result, = work.resume()
         self.assertEqual((result["verdict"], result["changes"][0]["value"]), ("REFRESH", "20261204T100000"))
+
+    def test_valarm_ignored_propstat_filtered_and_max_bytes(self):
+        ics_with_alarm = """BEGIN:VCALENDAR\r
+BEGIN:VEVENT\r
+UID:e-alarm\r
+BEGIN:VALARM\r
+ACTION:DISPLAY\r
+SUMMARY:알람 제목\r
+DESCRIPTION:알람 설명\r
+END:VALARM\r
+SUMMARY:진짜 면접\r
+DESCRIPTION:진짜 설명\r
+END:VEVENT\r
+END:VCALENDAR\r
+"""
+        event, = parse_ics(ics_with_alarm)["events"]
+        self.assertEqual(event["summary"], "진짜 면접")
+        self.assertEqual(event["description"], "진짜 설명")
+        self.assertNotIn("action", event)
+
+        # 404 propstat must be skipped in favor of 200 OK propstat
+        self.cal.raw_propfind["/cal/interview.ics"] = (
+            b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response>'
+            b'<d:propstat><d:prop><d:getetag>"stale"</d:getetag></d:prop>'
+            b'<d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>'
+            b'<d:propstat><d:prop><d:getetag>"good"</d:getetag></d:prop>'
+            b'<d:status>HTTP/1.1 200 OK</d:status></d:propstat>'
+            b'</d:response></d:multistatus>'
+        )
+        self.assertEqual(self.source.peek(self.uri).version, 'etag:"good"')
+
+        # Only 404 propstat -> versionless
+        self.cal.raw_propfind["/cal/interview.ics"] = (
+            b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response>'
+            b'<d:propstat><d:prop><d:getetag>"ignored"</d:getetag></d:prop>'
+            b'<d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>'
+            b'</d:response></d:multistatus>'
+        )
+        self.assertEqual(self.source.peek(self.uri).status, "versionless")
+
+        # max_bytes enforced on both PROPFIND and GET
+        with self.assertRaises(ValueError):
+            WebDavCalendarSource(max_bytes=0)
+        small = WebDavCalendarSource(timeout=5, max_bytes=32)
+        with self.assertRaisesRegex(ValueError, "크기가 제한"):
+            small.peek(self.uri)
+        self.cal.files["/cal/interview.ics"] = (EVENT, '"e1"')
+        with self.assertRaisesRegex(ValueError, "크기가 제한"):
+            small.read(self.uri)
 
 
 if __name__ == "__main__":

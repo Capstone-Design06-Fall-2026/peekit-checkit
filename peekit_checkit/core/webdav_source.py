@@ -7,6 +7,7 @@ such as /events/0/dtstart can be bound like any other source.
 from __future__ import annotations
 
 import json
+import re
 import ssl
 import urllib.error
 import urllib.request
@@ -14,6 +15,7 @@ import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit, urlunsplit
 
 from .evidence import fingerprint
+from .http_source import DEFAULT_MAX_BYTES, _read_limited
 from .sources import PeekResult, SourceSnapshot
 
 SCHEMES = {"webdav": "http", "webdavs": "https"}
@@ -29,18 +31,25 @@ def parse_ics(text: str) -> dict:
             lines[-1] += line[1:]
         elif line:
             lines.append(line)
-    events, current = [], None
+    events, current, subdepth = [], None, 0
     for line in lines:
         name, sep, value = line.partition(":")
         if not sep:
             continue
         key = name.split(";", 1)[0].lower()
-        if key == "begin" and value.upper() == "VEVENT":
-            current = {}
-        elif key == "end" and value.upper() == "VEVENT" and current is not None:
-            events.append(current)
-            current = None
-        elif current is not None and key not in current:
+        upper = value.upper()
+        if key == "begin":
+            if current is None and upper == "VEVENT":
+                current = {}
+            elif current is not None:
+                subdepth += 1
+        elif key == "end" and current is not None:
+            if subdepth > 0:
+                subdepth -= 1
+            elif upper == "VEVENT":
+                events.append(current)
+                current = None
+        elif current is not None and subdepth == 0 and key not in current:
             current[key] = (value.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",")
                             .replace("\\;", ";").replace("\\\\", "\\"))
     return {"events": events}
@@ -50,14 +59,33 @@ def _etag(value: str | None) -> str | None:
     return "etag:" + value.strip().removeprefix("W/") if value and value.strip() else None
 
 
+def _propfind_etag(tree: ET.Element) -> str | None:
+    propstats = tree.findall(".//{DAV:}propstat")
+    if not propstats:
+        node = tree.find(".//{DAV:}getetag")
+        return _etag(node.text if node is not None else None)
+    for propstat in propstats:
+        status = propstat.findtext("{DAV:}status") or ""
+        if status and not re.search(r"\b200\b", status):
+            continue
+        node = propstat.find(".//{DAV:}getetag")
+        etag = _etag(node.text if node is not None else None)
+        if etag:
+            return etag
+    return None
+
+
 class WebDavCalendarSource:
     schemes: tuple[str, ...] = tuple(SCHEMES)
 
     def __init__(self, *, headers: dict[str, str] | None = None, timeout: float = 10,
-                 ssl_context: ssl.SSLContext | None = None):
+                 ssl_context: ssl.SSLContext | None = None, max_bytes: int = DEFAULT_MAX_BYTES):
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("최대 응답 크기(max_bytes)는 양의 정수여야 합니다.")
         self.headers = dict(headers or {})
         self.timeout = timeout
         self.ssl_context = ssl_context
+        self.max_bytes = max_bytes
 
     def normalize(self, uri: str) -> str:
         parts = urlsplit(uri)
@@ -78,7 +106,7 @@ class WebDavCalendarSource:
         try:
             with self._open(uri, "PROPFIND", PROPFIND,
                             {"Depth": "0", "Content-Type": "application/xml; charset=utf-8"}) as response:
-                tree = ET.fromstring(response.read())
+                tree = ET.fromstring(_read_limited(response, self.max_bytes, uri))
         except urllib.error.HTTPError as err:
             if err.code in (404, 410):
                 return PeekResult("missing")
@@ -89,14 +117,13 @@ class WebDavCalendarSource:
             raise ValueError(f"캘린더에 연결할 수 없습니다: {uri} ({err.reason})") from err
         except ET.ParseError as err:
             raise ValueError(f"캘린더 응답을 해석할 수 없습니다: {uri}") from err
-        node = tree.find(".//{DAV:}getetag")
-        version = _etag(node.text if node is not None else None)
+        version = _propfind_etag(tree)
         return PeekResult("ok", version) if version else PeekResult("versionless")
 
     def _get(self, uri: str) -> tuple[str, bytes]:
         try:
             with self._open(uri, "GET") as response:
-                raw = response.read()
+                raw = _read_limited(response, self.max_bytes, uri)
                 return _etag(response.headers.get("ETag")) or fingerprint(raw), raw
         except urllib.error.HTTPError as err:
             raise ValueError(f"캘린더 근거를 읽을 수 없습니다: {uri} (HTTP {err.code})") from err
