@@ -12,9 +12,6 @@ import json
 import os
 import re
 
-import sys  # noqa: E402
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # 레포 루트
 from env import World, list_tasks, load_task, satisfies, solve
 
 HERE = os.path.dirname(os.path.abspath(__file__))

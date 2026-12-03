@@ -20,12 +20,7 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import sys  # noqa: E402
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # 레포 루트
-from env import (CASE_VERDICT, MISSING, OPS, VERDICTS, World, budget_total, check_contract, contracts_for,  # noqa: E402
+from env import (CASE_VERDICT, MISSING, OPS, VERDICTS, World, budget_total, check_contract, contracts_for,
                  is_num, is_text_spec, list_tasks, load_task, plan_acts, slot_def, solve, task_path, value)
 
 TOP_KEYS = ("task_id", "domain", "title", "plan_day", "run_day", "request", "collections", "slots", "actions",

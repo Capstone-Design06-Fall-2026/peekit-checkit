@@ -16,15 +16,10 @@ import sys
 import time
 import traceback
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import tokens  # noqa: E402
-import sys  # noqa: E402
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # 레포 루트
-from env import (World, act_item, action_defs, check_contract, contracts_for, describe_actions, find_action_def,  # noqa: E402
+import tokens
+from env import (World, act_item, action_defs, check_contract, contracts_for, describe_actions, find_action_def,
                  get_case, load_task)
-from peekit_checkit.core.rules import PeekIt  # noqa: E402
+from peekit_checkit.core.rules import PeekIt
 
 SERVER_NAME = "everyday"
 VERSION = "1.0.0"

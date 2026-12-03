@@ -17,15 +17,13 @@ import subprocess
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))  # 레포 루트 (peekit_checkit 패키지)
+import grade
+import validate
+from env import World, list_tasks, load_task, plan_acts
+from peekit_checkit.core.rules import PeekIt
+from run import method_message
 
-import grade  # noqa: E402
-import validate  # noqa: E402
-from env import World, list_tasks, load_task, plan_acts  # noqa: E402
-from peekit_checkit.core.rules import PeekIt  # noqa: E402
-from run import method_message  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 FAILS: list[str] = []
 

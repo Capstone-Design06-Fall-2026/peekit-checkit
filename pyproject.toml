@@ -14,7 +14,8 @@ peekit-checkit = "peekit_checkit.core.server:main"
 
 [project.optional-dependencies]
 tokens = ["tiktoken>=0.7"]
-ui = ["mcp==2.2.0"]
+
+[dependency-groups]
 dev = ["pytest>=8", "tiktoken>=0.7"]
 
 [tool.setuptools]
