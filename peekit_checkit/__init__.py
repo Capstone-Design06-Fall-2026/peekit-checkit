@@ -3,6 +3,8 @@ from pathlib import Path
 
 from .core import (
     FileRef,
+    GitHubSource,
+    HttpSource,
     LocalFileSource,
     PeekResult,
     SourceProvider,
@@ -10,7 +12,11 @@ from .core import (
     SourceRegistry,
     SourceSnapshot,
     ToolContract,
+    WebDavCalendarSource,
     Workspace,
+    capture_contracts,
+    check_contracts,
+    default_registry,
 )
 
 
@@ -21,6 +27,8 @@ def plugin_dir() -> Path:
 
 __all__ = [
     "FileRef",
+    "GitHubSource",
+    "HttpSource",
     "LocalFileSource",
     "PeekResult",
     "SourceProvider",
@@ -28,6 +36,10 @@ __all__ = [
     "SourceRegistry",
     "SourceSnapshot",
     "ToolContract",
+    "WebDavCalendarSource",
     "Workspace",
+    "capture_contracts",
+    "check_contracts",
+    "default_registry",
     "plugin_dir",
 ]

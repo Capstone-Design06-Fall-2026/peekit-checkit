@@ -9,13 +9,20 @@ from unittest.mock import patch
 
 from peekit_checkit import (
     FileRef,
+    GitHubSource,
+    HttpSource,
     LocalFileSource,
     PeekResult,
     SourceProvider,
     SourceRef,
     SourceRegistry,
     SourceSnapshot,
+    ToolContract,
+    WebDavCalendarSource,
     Workspace,
+    capture_contracts,
+    check_contracts,
+    default_registry,
 )
 from peekit_checkit.core.evidence import OutsideWorkspace, fingerprint
 
@@ -176,6 +183,19 @@ class SourceInterfaceTests(unittest.TestCase):
         res, = work.resume()
         self.assertEqual(res["verdict"], "REFRESH")
         self.assertEqual(res["changes"][0]["value"], 300)
+
+    def test_default_registry_and_public_exports(self):
+        mem = MemorySource()
+        reg = default_registry(self.root, extra=[mem])
+        self.assertEqual(reg.schemes(), ("file", "github", "http", "https", "mem", "webdav", "webdavs"))
+        self.assertTrue(reg.supports("notes.md"))
+        self.assertIsInstance(reg.resolve("https://example.com/a")[0], HttpSource)
+        self.assertIsInstance(reg.resolve("github://repos/o/r/issues/1")[0], GitHubSource)
+        self.assertIsInstance(reg.resolve("webdavs://cal.example.com/a.ics")[0], WebDavCalendarSource)
+        (self.root / "cfg.json").write_text('{"open": true}', encoding="utf-8")
+        rules = [ToolContract("equals", "cfg.json", "/open", True)]
+        base = capture_contracts(reg, rules)
+        self.assertEqual(check_contracts(reg, rules, base)["verdict"], "KEEP")
 
 
 if __name__ == "__main__":
