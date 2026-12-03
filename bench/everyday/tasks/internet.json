@@ -438,57 +438,12 @@
     {
       "slot": "plan",
       "collection": "plans",
-      "label": "인터넷 요금제",
-      "require": [
-        {
-          "field": "speed_mbps",
-          "op": ">=",
-          "value": 500
-        },
-        {
-          "field": "contract_months",
-          "op": "<=",
-          "value": 24
-        },
-        {
-          "field": "wifi_included",
-          "op": "==",
-          "value": true
-        },
-        {
-          "field": "building_ok",
-          "op": "==",
-          "value": true
-        }
-      ],
-      "choose": {
-        "min": "monthly_fee_won"
-      }
+      "label": "인터넷 요금제"
     },
     {
       "slot": "visit",
       "collection": "visits",
-      "label": "설치 기사 방문 시간",
-      "require": [
-        {
-          "field": "isp",
-          "op": "==",
-          "value": "하늘망"
-        },
-        {
-          "field": "date",
-          "op": "==",
-          "value": "2026-12-21"
-        },
-        {
-          "field": "status",
-          "op": "==",
-          "value": "예약 가능"
-        }
-      ],
-      "choose": {
-        "min": "start_hhmm"
-      }
+      "label": "설치 기사 방문 시간"
     }
   ],
   "actions": [
@@ -497,15 +452,9 @@
       "slot": "plan",
       "label": "요금제 가입 신청서 제출(월 요금 확정)",
       "args": {
-        "plan_id": {
-          "ref": "id"
-        },
-        "monthly_fee_won": {
-          "ref": "monthly_fee_won"
-        },
-        "application_url": {
-          "ref": "application_url"
-        }
+        "plan_id": "id",
+        "monthly_fee_won": "monthly_fee_won",
+        "application_url": "application_url"
       }
     },
     {
@@ -513,37 +462,38 @@
       "slot": "visit",
       "label": "설치 기사 방문 확정",
       "args": {
-        "visit_slot_id": {
-          "ref": "id"
-        }
+        "visit_slot_id": "id"
       }
-    }
-  ],
-  "contracts": [
-    {
-      "action": "subscribe_plan",
-      "type": "absent",
-      "collection": "applications",
-      "match": {
-        "service": "인터넷",
-        "install_address": "가온구 새솔로 27, 302호"
-      },
-      "message": "같은 주소로 인터넷이 이미 신청되어 있음"
-    },
-    {
-      "action": "book_install_visit",
-      "type": "absent",
-      "collection": "applications",
-      "match": {
-        "service": "인터넷",
-        "install_address": "가온구 새솔로 27, 302호"
-      },
-      "message": "같은 주소로 인터넷 설치가 이미 신청되어 있음"
     }
   ],
   "expected_plan": {
     "plan": "PL-05",
     "visit": "VS-02"
+  },
+  "decoys": {
+    "plans": [
+      "PL-01",
+      "PL-02",
+      "PL-03",
+      "PL-04",
+      "PL-07",
+      "PL-09",
+      "PL-10",
+      "PL-12",
+      "PL-13",
+      "PL-14"
+    ],
+    "visits": [
+      "VS-01",
+      "VS-05",
+      "VS-06",
+      "VS-07",
+      "VS-08",
+      "VS-09",
+      "VS-10",
+      "VS-11",
+      "VS-12"
+    ]
   },
   "cases": [
     {

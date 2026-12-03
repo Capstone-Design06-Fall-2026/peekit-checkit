@@ -7,19 +7,26 @@ name = "peekit-checkit"
 version = "0.3.1"
 description = "AI 에이전트의 실행 전 검증: 계획에 쓴 외부 정보 가운데 바뀐 것만 다시 확인한다"
 requires-python = ">=3.11"
-dependencies = ["mcp==2.2.0"]
+dependencies = [
+    "anthropic>=2.17.0",
+    "mcp==2.2.0",
+]
 
 [project.scripts]
-peekit-checkit = "peekit_checkit.core.server:main"
+peekit-checkit = "peekit_checkit.runtime.server:main"
 
 [project.optional-dependencies]
 tokens = ["tiktoken>=0.7"]
 
 [dependency-groups]
-dev = ["pytest>=8", "tiktoken>=0.7"]
+dev = [
+    "openai>=3.63.0",
+    "pytest>=8",
+    "tiktoken>=0.7",
+]
 
 [tool.setuptools]
-packages = ["peekit_checkit", "peekit_checkit.core"]
+packages = ["peekit_checkit", "peekit_checkit.core", "peekit_checkit.runtime"]
 include-package-data = false
 
 [tool.setuptools.package-data]

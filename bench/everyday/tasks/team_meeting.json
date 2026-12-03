@@ -861,22 +861,7 @@
   {
    "slot": "meeting_time",
    "collection": "time_options",
-   "label": "다음 주 정기 회의 시간(1시간)",
-   "require": [
-    {
-     "field": "all_free",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "minutes",
-     "op": ">=",
-     "value": 60
-    }
-   ],
-   "choose": {
-    "min": "start_key"
-   }
+   "label": "다음 주 정기 회의 시간(1시간)"
   }
  ],
  "actions": [
@@ -885,41 +870,28 @@
    "slot": "meeting_time",
    "label": "팀원 세 명에게 정기 회의 초대 메일 보내기(회의실 예약 확정)",
    "args": {
-    "option_id": {
-     "ref": "id"
-    },
-    "date": {
-     "ref": "date"
-    },
-    "start": {
-     "ref": "start"
-    },
-    "end": {
-     "ref": "end"
-    },
-    "room": {
-     "ref": "room"
-    },
-    "body": {
-     "text": "초대 메일 본문(안건, 날짜, 시간, 회의실)"
-    }
+    "option_id": "id",
+    "date": "date",
+    "start": "start",
+    "end": "end",
+    "room": "room",
+    "body": "초대 메일 본문(안건, 날짜, 시간, 회의실)"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "send_invite",
-   "type": "absent",
-   "collection": "mail",
-   "match": {
-    "kind": "회의 초대",
-    "for_week": "11/23 주"
-   },
-   "message": "다음 주 정기 회의 초대가 이미 나가 있음. 또 보내면 초대와 회의실 예약이 겹침"
   }
  ],
  "expected_plan": {
   "meeting_time": "TO-05"
+ },
+ "decoys": {
+  "time_options": [
+   "TO-01",
+   "TO-02",
+   "TO-03",
+   "TO-04",
+   "TO-06",
+   "TO-09",
+   "TO-11"
+  ]
  },
  "cases": [
   {

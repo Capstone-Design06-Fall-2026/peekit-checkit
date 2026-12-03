@@ -11,14 +11,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from peekit_checkit import FileRef, Workspace
-from peekit_checkit.core import host
-from peekit_checkit.core.drafts import DraftWorkspace
+from mcp.server.mcpserver.exceptions import ToolError
+
+from fake_llm import FakeLLM, spec, value
+from peekit_checkit import Workspace
 from peekit_checkit.core.http_source import authorize
-from peekit_checkit.core.server import create_server
-from peekit_checkit.core.source_config import configured_registry, host_headers, sources_config_path
+from peekit_checkit.runtime import host
+from peekit_checkit.runtime.drafts import DraftWorkspace
+from peekit_checkit.runtime.server import create_server
+from peekit_checkit.runtime.source_config import configured_registry, host_headers, sources_config_path
 
 READ_TOOL = "mcp__plugin_peekit_peekit__peekit_read_source"
+SAVE_TOOL = "mcp__plugin_peekit_peekit__peekit_save_plan"
+REQUEST = "이슈의 마감일을 일정 문서에 옮겨 적어 줘."
 
 
 class Issue(BaseHTTPRequestHandler):
@@ -64,14 +69,16 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.url = f"http://127.0.0.1:{server.server_address[1]}/issues/12"
         self.work = Workspace(self.root, registry=configured_registry(self.root))
         self.work.set_enabled(True)
+        self.hook("UserPromptSubmit", None, prompt=REQUEST)
+        self.server = create_server(DraftWorkspace(self.root, llm=FakeLLM(spec(bindings=[value("due", self.url, "/due")]))))
 
     def publish(self, issue, etag):
         Issue.body = json.dumps(issue).encode()
         Issue.etag = etag
 
-    def hook(self, event, tool, args=None, response=None, call="call"):
+    def hook(self, event, tool, args=None, response=None, call="call", prompt=None):
         data = dict(hook_event_name=event, cwd=str(self.root), session_id="s", tool_use_id=call,
-                    tool_name=tool, tool_input=args or {}, tool_response=response or {})
+                    tool_name=tool, tool_input=args or {}, tool_response=response or {}, prompt=prompt)
         return host.handle(self.work, data).get("hookSpecificOutput", {})
 
     def read_target(self):
@@ -81,16 +88,20 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.hook("PostToolUse", "Read", {"file_path": str(self.target)}, info)
 
     def read_source(self):
-        server = create_server(DraftWorkspace(self.root))
-        out = asyncio.run(server.call_tool("peekit_read_source", {"uri": self.url}))
+        out = asyncio.run(self.server.call_tool("peekit_read_source", {"uri": self.url}))
         blocks = [{"type": b.type, "text": b.text} for b in out.content]
         self.hook("PostToolUse", READ_TOOL, {"uri": self.url}, blocks)
         return json.loads(blocks[0]["text"])
 
     def plan(self):
-        args = {"subject": "일정 문서 갱신", "metadata": {"peekit": {"target": "schedule.md", "sources": [
-            {"path": self.url, "pointer": "/due"}]}}}
-        return self.hook("PostToolUse", "TaskCreate", args, {"task": {"id": "1"}})
+        """What Claude Code does: the PreToolUse hook fills the request and session, then the server saves."""
+        args = {"target": "schedule.md", "action": "일정 문서 갱신", "sources": [self.url], "values": {"due": "12/11"}}
+        args = self.hook("PreToolUse", SAVE_TOOL, args)["updatedInput"]
+        try:
+            out = asyncio.run(self.server.call_tool("peekit_save_plan", args))
+        except ToolError as err:
+            raise ValueError(str(err)) from err
+        return json.loads(out.content[0].text)
 
     def edit(self, call):
         return self.hook("PreToolUse", "Edit", {"file_path": str(self.target)}, call=call)
@@ -99,7 +110,8 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.read_target()
         result = self.read_source()
         self.assertEqual((result["version"], json.loads(result["content"])["due"]), ('etag:"v1"', "12/11"))
-        self.assertIn("revision 1", self.plan()["additionalContext"])
+        saved = self.plan()
+        self.assertEqual((saved["revision"], saved["registered"]), (1, True))
         self.publish({"due": "12/11", "title": "최종 데모"}, '"v2"')
         self.assertEqual(self.edit("unrelated-field"), {})
         self.hook("PostToolUseFailure", "Edit", {"file_path": str(self.target)}, call="unrelated-field")
@@ -113,14 +125,16 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.read_target()
         with self.assertRaises(ValueError):
             self.plan()
-        self.assertEqual(self.edit("call")["permissionDecision"], "deny")
+        self.assertEqual(self.edit("call"), {})  # Nothing saved yet: a plain edit of a file read in this session.
+        self.hook("PostToolUseFailure", "Edit", {"file_path": str(self.target)}, call="call")
         self.read_source()
-        self.assertIn("revision 1", self.plan()["additionalContext"])
+        self.assertEqual(self.plan()["revision"], 1)
 
     def test_external_target_is_rejected(self):
         self.read_source()
-        for call in (lambda: self.work.checkpoint("s", self.url, "외부 수정", [FileRef(self.url)]),
-                     lambda: self.work.unverified(self.url, "외부 수정", "이유", 0, "s", "1")):
+        for call in (lambda: self.work.checkpoint("s", self.url, "외부 수정", {}),
+                     lambda: self.work.save_plan(None, session="s", target=self.url, action="외부 수정",
+                                                 sources=[self.url], request=REQUEST)):
             with self.assertRaisesRegex(ValueError, "작업 폴더 안의 파일"):
                 call()
 

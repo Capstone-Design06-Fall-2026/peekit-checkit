@@ -1,8 +1,9 @@
 """정보 양 실험(SPEC 10절)용 변형 작업을 만든다.
 
-슬롯 후보 목록(컬렉션)에 조건을 어기는 항목을 복제해 N개를 더한다. 복제하는 항목은 그 컬렉션을 쓰는 모든 슬롯의
-require를 어기는 것만 고르므로, 정답 계획과 경우 1~6의 정답은 바뀌지 않는다. 이름 필드에는 "(2)"처럼 번호를 붙이고,
-컬렉션 안에서 값이 모두 다른 문자열 필드(코드, 번호)는 겹치지 않게 바꾼다. 변형 작업은 tasks/_vol{N}_{원래 id}.json.
+슬롯 후보 목록(컬렉션)에 작업 파일의 decoys(조건을 어겨 계획이 될 수 없는 미끼 항목)를 복제해 N개를 더한다.
+미끼만 복제하므로 정답 계획과 경우 1~6의 정답은 바뀌지 않는다. 이름 필드에는 "(2)"처럼 번호를 붙이고,
+컬렉션 안에서 값이 모두 다른 문자열 필드(코드, 번호)는 겹치지 않게 바꾼다. 복제한 항목도 decoys에 더한다.
+변형 작업은 tasks/_vol{N}_{원래 id}.json. 만든 뒤 validate.py의 검사를 통과하는지 확인한다.
 
 python make_volume.py [--sizes 10,50,200] [--tasks osaka,kyoto] [--dry-run]
 """
@@ -12,7 +13,8 @@ import json
 import os
 import re
 
-from env import World, list_tasks, load_task, satisfies, solve
+import validate
+from env import World, list_tasks, load_task
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME_FIELDS = ("name", "title", "product", "model", "course", "plan_name", "label", "venue", "hotel", "airline")
@@ -57,17 +59,14 @@ def make(task: dict, n: int) -> dict:
     t = copy.deepcopy(task)
     world = World(task)
     plan_ids = {str(v) for v in (task.get("expected_plan") or {}).values()}
-    by_coll: dict[str, list[dict]] = {}
-    for s in task.get("slots") or []:
-        by_coll.setdefault(s["collection"], []).append(s)
+    slot_colls = {s["collection"] for s in task.get("slots") or []}
     pools = {}
-    for cname, slots in by_coll.items():
-        temps = [it for it in world.items_in(cname)
-                 if it["id"] not in plan_ids and all(not satisfies(it, s)[0] for s in slots)]
-        if temps:
+    for cname, ids in (task.get("decoys") or {}).items():
+        temps = [world.get(i) for i in ids if world.get(i) and i not in plan_ids]
+        if cname in slot_colls and temps:
             pools[cname] = temps
     if not pools:
-        raise SystemExit(f"{task['task_id']}: 조건을 어기는 후보가 없어 복제할 수 없음")
+        raise SystemExit(f"{task['task_id']}: 슬롯 컬렉션에 미끼 항목(decoys)이 없어 복제할 수 없음")
     alloc = allocate(n, {c: len(world.items_in(c)) for c in pools})
     existing = set(world.items)
     for cname, k in alloc.items():
@@ -93,14 +92,15 @@ def make(task: dict, n: int) -> dict:
                 if isinstance(f.get(uf), str):
                     f[uf] = f"{f[uf]}-V{j + 1:03d}"
             t["collections"][cname]["items"].append(raw)
+            t["decoys"][cname].append(nid)
     t["task_id"] = f"_vol{n}_{task['task_id']}"
     t["title"] = f"{task.get('title', '')} (조건에 안 맞는 후보 {n}개 더함)"
     t["volume"] = {"base": task["task_id"], "added": n, "per_collection": alloc}
-    choices, _ = solve(World(t), t)
-    want = {k: str(v) for k, v in (task.get("expected_plan") or {}).items()}
-    got = {k: (str(v) if v is not None else None) for k, v in choices.items()}
-    if got != want:
-        raise SystemExit(f"{t['task_id']}: 정답 계획이 바뀜 {got} != {want}")
+    rep = validate.Report(t["task_id"])
+    if validate.check_format(t, t["task_id"], rep):
+        validate.check_cases(t, rep)
+    if rep.errors:
+        raise SystemExit(f"{t['task_id']}: 변형 작업이 검사를 통과하지 못함: {rep.errors[:3]}")
     return t
 
 

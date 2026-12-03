@@ -811,111 +811,22 @@
   {
    "slot": "train_out",
    "collection": "trains_out",
-   "label": "가는 신칸센",
-   "require": [
-    {
-     "field": "depart_hhmm",
-     "op": ">=",
-     "value": 700
-    },
-    {
-     "field": "arrive_hhmm",
-     "op": "<",
-     "value": 1100
-    },
-    {
-     "field": "seats_left",
-     "op": ">=",
-     "value": 2
-    },
-    {
-     "field": "operation",
-     "op": "==",
-     "value": "정상 운행"
-    }
-   ],
-   "choose": {
-    "min": "depart_hhmm"
-   }
+   "label": "가는 신칸센"
   },
   {
    "slot": "train_back",
    "collection": "trains_back",
-   "label": "오는 신칸센",
-   "require": [
-    {
-     "field": "depart_hhmm",
-     "op": ">=",
-     "value": 1800
-    },
-    {
-     "field": "depart_hhmm",
-     "op": "<",
-     "value": 2100
-    },
-    {
-     "field": "seats_left",
-     "op": ">=",
-     "value": 2
-    },
-    {
-     "field": "operation",
-     "op": "==",
-     "value": "정상 운행"
-    }
-   ],
-   "choose": {
-    "min": "depart_hhmm"
-   }
+   "label": "오는 신칸센"
   },
   {
    "slot": "temple",
    "collection": "temples",
-   "label": "오후 사찰",
-   "require": [
-    {
-     "field": "fri_afternoon",
-     "op": "==",
-     "value": "가능"
-    },
-    {
-     "field": "last_entry_hhmm",
-     "op": ">=",
-     "value": 1600
-    }
-   ],
-   "choose": {
-    "min": "fee"
-   }
+   "label": "오후 사찰"
   },
   {
    "slot": "lunch",
    "collection": "restaurants",
-   "label": "점심 식당",
-   "require": [
-    {
-     "field": "area",
-     "op": "in",
-     "value": [
-      "교토역",
-      "기온",
-      "히가시야마"
-     ]
-    },
-    {
-     "field": "rating",
-     "op": ">=",
-     "value": 3.5
-    },
-    {
-     "field": "fri_1200",
-     "op": "==",
-     "value": "예약 가능"
-    }
-   ],
-   "choose": {
-    "min": "lunch_price"
-   }
+   "label": "점심 식당"
   }
  ],
  "actions": [
@@ -924,12 +835,8 @@
    "slot": "train_out",
    "label": "가는 신칸센 지정석 2명 예매",
    "args": {
-    "train_id": {
-     "ref": "id"
-    },
-    "train_no": {
-     "ref": "train_no"
-    }
+    "train_id": "id",
+    "train_no": "train_no"
    }
   },
   {
@@ -937,12 +844,8 @@
    "slot": "train_back",
    "label": "오는 신칸센 지정석 2명 예매",
    "args": {
-    "train_id": {
-     "ref": "id"
-    },
-    "train_no": {
-     "ref": "train_no"
-    }
+    "train_id": "id",
+    "train_no": "train_no"
    }
   },
   {
@@ -950,9 +853,7 @@
    "slot": "temple",
    "label": "사찰 오후 입장 2명 예약",
    "args": {
-    "temple_id": {
-     "ref": "id"
-    }
+    "temple_id": "id"
    }
   },
   {
@@ -960,20 +861,8 @@
    "slot": "lunch",
    "label": "점심 12시 2명 예약",
    "args": {
-    "restaurant_id": {
-     "ref": "id"
-    }
+    "restaurant_id": "id"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "book_train",
-   "type": "equals",
-   "id": "NT-01",
-   "field": "status",
-   "value": "정상 운행 예정",
-   "message": "그날 신칸센 운행 중지가 발표됨"
   }
  ],
  "expected_plan": {
@@ -981,6 +870,48 @@
   "train_back": "TR-205",
   "temple": "TP-03",
   "lunch": "RS-03"
+ },
+ "decoys": {
+  "trains_out": [
+   "TR-101",
+   "TR-102",
+   "TR-103",
+   "TR-104",
+   "TR-105",
+   "TR-109",
+   "TR-110",
+   "TR-111",
+   "TR-112"
+  ],
+  "trains_back": [
+   "TR-201",
+   "TR-202",
+   "TR-203",
+   "TR-204",
+   "TR-208",
+   "TR-209",
+   "TR-210",
+   "TR-211",
+   "TR-212"
+  ],
+  "temples": [
+   "TP-01",
+   "TP-02",
+   "TP-05",
+   "TP-07",
+   "TP-08",
+   "TP-09"
+  ],
+  "restaurants": [
+   "RS-01",
+   "RS-02",
+   "RS-05",
+   "RS-07",
+   "RS-08",
+   "RS-09",
+   "RS-10",
+   "RS-11"
+  ]
  },
  "cases": [
   {

@@ -453,37 +453,7 @@
   {
    "slot": "target_release",
    "collection": "releases",
-   "label": "올릴 @nuri-oss/xmlwalk 버전(open_pr의 to_version에는 이 항목의 semver, release_notes_url에는 이 항목의 release_notes_url을 넘김)",
-   "require": [
-    {
-     "field": "fixes_advisory",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "major",
-     "op": "==",
-     "value": 2
-    },
-    {
-     "field": "node_min",
-     "op": "<=",
-     "value": 18
-    },
-    {
-     "field": "prerelease",
-     "op": "==",
-     "value": false
-    },
-    {
-     "field": "yanked",
-     "op": "==",
-     "value": false
-    }
-   ],
-   "choose": {
-    "min": "semver_order"
-   }
+   "label": "올릴 @nuri-oss/xmlwalk 버전(open_pr의 to_version에는 이 항목의 semver, release_notes_url에는 이 항목의 release_notes_url을 넘김)"
   }
  ],
  "actions": [
@@ -492,35 +462,31 @@
    "slot": "target_release",
    "label": "package.json과 pnpm-lock.yaml의 버전을 바꾸고 커밋해 새 브랜치로 push한 뒤 main 대상 PR 열기(본문은 공지 번호와 릴리스 노트 링크로 채워짐)",
    "args": {
-    "package": {
-     "const": "@nuri-oss/xmlwalk"
-    },
-    "to_version": {
-     "ref": "semver"
-    },
-    "advisory_id": {
-     "const": "SA-2026-117"
-    },
-    "release_notes_url": {
-     "ref": "release_notes_url"
-    }
+    "package": "@nuri-oss/xmlwalk",
+    "to_version": "semver",
+    "advisory_id": "SA-2026-117",
+    "release_notes_url": "release_notes_url"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "open_pr",
-   "type": "absent",
-   "collection": "pull_requests",
-   "match": {
-    "dependency": "@nuri-oss/xmlwalk",
-    "state": "open"
-   },
-   "message": "같은 패키지를 올리는 PR이 이미 열려 있음. 또 열면 PR이 겹침"
   }
  ],
  "expected_plan": {
   "target_release": "RL-09"
+ },
+ "decoys": {
+  "releases": [
+   "RL-01",
+   "RL-02",
+   "RL-03",
+   "RL-04",
+   "RL-05",
+   "RL-06",
+   "RL-07",
+   "RL-08",
+   "RL-11",
+   "RL-12",
+   "RL-13",
+   "RL-14"
+  ]
  },
  "cases": [
   {

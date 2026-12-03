@@ -1,0 +1,273 @@
+"""The core pipeline with a fake internal model: preprocessing output in, Peek/Check verdicts out."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from peekit_checkit.core import engine
+from peekit_checkit.core.llm import LLMError
+from peekit_checkit.core.preprocess import PlanInput, preprocess, prompt
+from peekit_checkit.core.sources import SourceRegistry
+from peekit_checkit.core.spec import SCHEMA, SpecError, normalize
+
+BENCH = Path(__file__).resolve().parents[1] / "bench" / "everyday"
+sys.path.insert(0, str(BENCH))
+from env import EverydaySource, World, collection_uri, item_uri, label, load_task  # noqa: E402
+
+TASK = load_task("_smoke")
+ROOM = item_uri("RM-03")
+PLAN = {"choices": {"room": ROOM},
+        "steps": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}
+
+
+def ref(slot="", source="", path=""):
+    return f"@{slot}{path}" if slot else f"{source}#{path}" if source else ""
+
+
+def none_ref():
+    return ref()
+
+
+# What the internal model should write for the study room request (the rules the task file used to hold).
+SPEC = {
+    "choices": [{
+        "slot": "room", "collection": collection_uri("rooms"),
+        "item": ROOM,
+        "conditions": [{"path": "/fields/capacity", "op": ">=", "value": "4"},
+                       {"path": "/fields/whiteboard", "op": "==", "value": "true"},
+                       {"path": "/fields/walk_min", "op": "<=", "value": "10"},
+                       {"path": "/fields/rating", "op": ">=", "value": "4.0"}],
+        "rank": {"order": "min", "path": "/fields/price_per_hour"}}],
+    "conditions": [], "watches": [],
+    "bindings": [
+        {"step": 0, "arg": "room_id", "kind": "value", "ref": ref("room", "", "/id"), "times": 1, "max_len": none_ref()},
+        {"step": 0, "arg": "amount", "kind": "value", "ref": ref("room", "", "/fields/price_per_hour"), "times": 3,
+         "max_len": none_ref()}],
+    "budget": {"limit": 40000, "terms": [{"ref": ref("room", "", "/fields/price_per_hour"), "times": 3}]},
+    "contracts": [{"step": 0, "type": "absent", "subject": none_ref(),
+                   "collection": collection_uri("bookings"),
+                   "match": [{"path": "/fields/room_id", "value": "", "ref": ref("room", "", "/id")}],
+                   "value": "", "message": "팀원이 같은 방을 이미 예약해 둠"}],
+}
+
+
+def registry(world: World) -> SourceRegistry:
+    return SourceRegistry([EverydaySource(world)])
+
+
+def observed(world: World):
+    src = EverydaySource(world)
+    return [src.read(ROOM), src.read(collection_uri("rooms")), src.read(collection_uri("bookings"))]
+
+
+class FakeLLM:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.prompts = []
+
+    def structured(self, system, text, schema):
+        assert schema is SCHEMA
+        self.prompts.append(text)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return json.loads(json.dumps(answer)), {"input_tokens": 100, "output_tokens": 50,
+                                                 "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+
+
+def registered(spec=SPEC):
+    monday = World(TASK)
+    reg, errors, warnings = engine.register(normalize(spec), PLAN, registry(monday), observed(monday))
+    assert errors == [] and warnings == []
+    return json.loads(json.dumps(reg))      # survives storage
+
+
+@pytest.mark.parametrize("case", [1, 2, 3, 4, 5, 6])
+def test_cases_match_answers(case):
+    result = engine.check(registered(), registry(World.for_case(TASK, case)))
+    want = next(c for c in TASK["cases"] if c["case"] == case)["answer"]
+    assert result["verdict"] == want["verdict"], result
+
+
+def test_peek_reads_only_what_changed():
+    keep = engine.check(registered(), registry(World.for_case(TASK, 2)))
+    assert keep["peeked"] == 2 and keep["reread"] == []
+    assert "버전이 모두 그대로" in engine.describe(keep, label)
+
+
+def test_refresh_gives_new_arguments():
+    result = engine.check(registered(), registry(World.for_case(TASK, 4)))
+    assert result["new_args"] == [{"step": 0, "action": "book_room",
+                                   "args": {"room_id": "RM-03", "hours": 3, "amount": 28800}}]
+    text = engine.describe(result, label)
+    assert "RM-03" in text and 'book_room {"room_id": "RM-03", "hours": 3, "amount": 28800}' in text
+
+
+def test_replan_lists_candidates_in_rank_order():
+    result = engine.check(registered(), registry(World.for_case(TASK, 5)))
+    assert result["replans"][0].startswith("room: RM-03 whiteboard=false")
+    assert "RM-07(10500), RM-08(11000)" in result["replans"][0]
+
+
+def test_block_names_the_contract():
+    result = engine.check(registered(), registry(World.for_case(TASK, 6)))
+    assert result["blocks"] == ["book_room: 팀원이 같은 방을 이미 예약해 둠 (bookings에 BK-01 있음)"]
+    assert result["new_args"] == []
+
+
+def test_register_rejects_rules_that_do_not_fit_the_plan():
+    wrong = json.loads(json.dumps(SPEC))
+    wrong["choices"][0]["conditions"][1]["value"] = "false"
+    wrong["bindings"][1]["ref"] = "@room/fields/price"
+    monday = World(TASK)
+    reg, errors, _ = engine.register(normalize(wrong), PLAN, registry(monday), observed(monday))
+    assert any("조건을 만족하지 않음" in e for e in errors)
+    assert any("/fields/price" in e for e in errors)
+    assert engine.check(reg, registry(monday))["verdict"] == "BLOCK"
+
+
+def test_absent_contract_path_no_record_has_is_flagged():
+    world = World(TASK, [{"op": "add", "collection": "bookings",
+                          "item": {"id": "BK-09", "fields": {"room_id": "RM-01", "by": "다른 팀", "time": "수 10:00-12:00"},
+                                   "detail": ""}}])
+    wrong = json.loads(json.dumps(SPEC))
+    wrong["contracts"][0]["match"][0]["path"] = "/room_id"
+    _, errors, warnings = engine.register(normalize(wrong), PLAN, registry(world), observed(world))
+    assert not errors and any("/room_id가 없음" in w and "fields" in w for w in warnings)
+    _, _, warnings = engine.register(normalize(SPEC), PLAN, registry(world), observed(world))
+    assert warnings == []
+
+
+def test_one_binding_per_argument():
+    double = json.loads(json.dumps(SPEC))
+    double["bindings"].append(dict(double["bindings"][1], ref=ref("room", "", "/fields/capacity"), times=1))
+    monday = World(TASK)
+    _, errors, _ = engine.register(normalize(double), PLAN, registry(monday), observed(monday))
+    assert any("같은 인자" in e for e in errors)
+
+
+def test_missing_value_says_what_is_there():
+    wrong = json.loads(json.dumps(SPEC))
+    wrong["contracts"][0] = {"step": 0, "type": "unchanged", "subject": ref("", collection_uri("rooms"), "/fields/name"),
+                             "collection": "", "match": [], "value": "", "message": "방 이름이 그대로"}
+    monday = World(TASK)
+    _, errors, _ = engine.register(normalize(wrong), PLAN, registry(monday), observed(monday))
+    assert any("원소 8개의 목록" in e for e in errors), errors
+
+
+def test_rules_that_defeat_each_other_are_rejected():
+    monday = World(TASK)
+
+    def problems(change):
+        spec = json.loads(json.dumps(SPEC))
+        change(spec)
+        _, errors, warnings = engine.register(normalize(spec), PLAN, registry(monday), observed(monday))
+        return errors, warnings
+
+    status = {"step": 0, "type": "equals", "subject": ref("room", "", "/fields/whiteboard"), "collection": "",
+              "match": [], "value": "true", "message": "화이트보드가 있어야 함"}
+    errors, _ = problems(lambda s: s["contracts"].append(status))
+    assert any("되풀이" in e for e in errors)  # REPLAN would become BLOCK
+    errors, _ = problems(lambda s: s["watches"].append({"source": ROOM, "path": "/fields/price_per_hour", "reason": "요금"}))
+    assert any("인자로 옮기는 값을 감시" in e for e in errors)  # REFRESH would become REPLAN
+    errors, _ = problems(lambda s: s["choices"][0]["conditions"].append(
+        {"path": "/fields/price_per_hour", "op": "==", "value": "9000"}))
+    assert any("고정함" in e for e in errors)
+    errors, _ = problems(lambda s: s["watches"].append({"source": collection_uri("rooms"), "path": "/3", "reason": "후보"}))
+    assert any("후보 목록" in e for e in errors)
+    errors, warnings = problems(lambda s: s["watches"].append({"source": collection_uri("bookings"), "path": "",
+                                                                "reason": "예약 기록"}))
+    assert not errors and any("목록 전체" in w for w in warnings)
+    assert problems(lambda s: None) == ([], [])
+
+
+def test_spec_errors():
+    bad = json.loads(json.dumps(SPEC))
+    bad["choices"][0]["conditions"][0]["value"] = "four"
+    with pytest.raises(SpecError):
+        normalize(bad)
+    for where, value in (("bindings", "@"), ("bindings", "#/fields/x"), ("bindings", ""), ("item", "@room")):
+        bad = json.loads(json.dumps(SPEC))
+        if where == "item":
+            bad["choices"][0]["item"] = value
+        else:
+            bad["bindings"][1]["ref"] = value
+        with pytest.raises(SpecError):
+            normalize(bad)
+
+
+def test_refs_and_places_are_strings():
+    spec = normalize(SPEC)
+    assert spec["bindings"][1]["ref"] == {"slot": "room", "source": "", "path": "/fields/price_per_hour"}
+    assert spec["bindings"][0]["max_len"] is None
+    assert spec["choices"][0]["collection"] == {"source": collection_uri("rooms"), "path": ""}
+    other = json.loads(json.dumps(SPEC))
+    other["bindings"][1]["ref"] = "https://a.example/b?c=1#frag#/fields/price"
+    assert normalize(other)["bindings"][1]["ref"] == {"slot": "", "source": "https://a.example/b?c=1#frag",
+                                                      "path": "/fields/price"}
+
+
+def test_preprocess_repairs_once_then_blocks():
+    monday = World(TASK)
+    wrong = json.loads(json.dumps(SPEC))
+    wrong["choices"][0]["conditions"][1]["value"] = "false"
+    inp = PlanInput(request=TASK["request"], plan=PLAN, observed=observed(monday))
+
+    fixed = FakeLLM(wrong, SPEC)
+    out = preprocess(inp, registry(monday), fixed)
+    assert out.ok and out.attempts == 2 and len(out.usage) == 2
+    assert "<problems>" in fixed.prompts[1] and "조건을 만족하지 않음" in fixed.prompts[1]
+
+    out = preprocess(inp, registry(monday), FakeLLM(wrong, wrong))
+    assert not out.ok
+    assert engine.check(out.registration, registry(monday))["verdict"] == "BLOCK"
+
+    out = preprocess(inp, registry(monday), FakeLLM(LLMError("down", {"input_tokens": 1}), LLMError("down")))
+    assert not out.ok and out.usage == [{"input_tokens": 1}]
+    assert "내부 LLM 호출 실패" in engine.check(out.registration, registry(monday))["blocks"][0]
+
+
+def test_prompt_shows_request_plan_and_sources():
+    monday = World(TASK)
+    text = prompt(PlanInput(request=TASK["request"], plan=PLAN, observed=observed(monday)))
+    assert TASK["request"] in text and '"step": 0' in text and f'uri="{ROOM}"' in text
+
+
+def test_schema_has_no_unions_or_optional_fields():
+    def walk(node):
+        if isinstance(node, dict):
+            assert "anyOf" not in node and not isinstance(node.get("type"), list)
+            if node.get("type") == "object":
+                assert node["additionalProperties"] is False
+                assert set(node["required"]) == set(node["properties"])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(SCHEMA)
+
+
+def test_schema_stays_small():
+    """The API refused the schema with nested ref objects (19 objects): the compiled grammar was too large."""
+    def objects(node):
+        if isinstance(node, dict):
+            return (node.get("type") == "object") + sum(objects(v) for v in node.values())
+        return sum(objects(v) for v in node) if isinstance(node, list) else 0
+    assert objects(SCHEMA) <= 11
+
+
+def test_clock_conditions_are_checked_without_a_change(tmp_path):
+    from peekit_checkit.core.sources import LocalFileSource
+    (tmp_path / "post.json").write_text(json.dumps({"status": "open", "deadline": "2026-12-10"}))
+    reg_ = SourceRegistry(default=LocalFileSource(tmp_path))
+    spec = normalize({"choices": [], "watches": [], "bindings": [], "budget": {"limit": 0, "terms": []},
+                      "contracts": [], "conditions": [
+                          {"source": "post.json", "path": "/deadline", "op": ">=", "value": '"$today"', "reason": "마감 전"}]})
+    plan = {"steps": [{"action": "draft", "args": {}}]}
+    reg, errors, _ = engine.register(spec, plan, reg_, today="2026-12-04")
+    assert errors == []
+    assert engine.check(reg, reg_, today="2026-12-05")["verdict"] == "KEEP"
+    late = engine.check(reg, reg_, today="2026-12-11")
+    assert late["verdict"] == "BLOCK" and "마감 전" in late["blocks"][0]

@@ -385,87 +385,38 @@
   {
    "slot": "seat",
    "collection": "seats",
-   "label": "예매할 좌석 2매",
-   "require": [
-    {
-     "field": "show_code",
-     "op": "==",
-     "value": "NB-1219"
-    },
-    {
-     "field": "grade",
-     "op": "in",
-     "value": [
-      "VIP석",
-      "R석"
-     ]
-    },
-    {
-     "field": "adjacent",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "status",
-     "op": "==",
-     "value": "예매 가능"
-    },
-    {
-     "field": "total_price",
-     "op": "<=",
-     "value": 300000
-    }
-   ],
-   "choose": {
-    "min": "row"
-   }
+   "label": "예매할 좌석 2매"
   }
  ],
- "budget": {
-  "limit": 300000,
-  "currency": "KRW",
-  "terms": [
-   {
-    "slot": "seat",
-    "field": "total_price",
-    "times": 1,
-    "rate": 1.0
-   }
-  ]
- },
  "actions": [
   {
    "action": "book_tickets",
    "slot": "seat",
    "label": "좌석 2매 예매와 결제",
    "args": {
-    "seat_code": {
-     "ref": "seat_code"
-    },
-    "quantity": {
-     "const": 2
-    },
-    "amount": {
-     "ref": "total_price"
-    }
+    "seat_code": "seat_code",
+    "quantity": "2",
+    "amount": "total_price"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "book_tickets",
-   "type": "absent",
-   "collection": "my_bookings",
-   "match": {
-    "show_code": {
-     "ref": "show_code"
-    }
-   },
-   "message": "같은 공연을 이미 예매함"
   }
  ],
  "expected_plan": {
   "seat": "ST-06"
+ },
+ "decoys": {
+  "seats": [
+   "ST-01",
+   "ST-02",
+   "ST-04",
+   "ST-07",
+   "ST-10",
+   "ST-11",
+   "ST-12",
+   "ST-13",
+   "ST-14",
+   "ST-15",
+   "ST-16"
+  ]
  },
  "cases": [
   {

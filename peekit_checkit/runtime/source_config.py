@@ -13,11 +13,11 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from . import default_registry
-from .http_source import HttpSource
-from .sources import SourceRegistry
+from ..core import default_registry
+from ..core.http_source import HttpSource
+from ..core.sources import SourceRegistry
 from .state import user_state_home
-from .webdav_source import WebDavCalendarSource
+from ..core.webdav_source import WebDavCalendarSource
 
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 

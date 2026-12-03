@@ -495,37 +495,7 @@
   {
    "slot": "laptop",
    "collection": "products",
-   "label": "노트북",
-   "require": [
-    {
-     "field": "ram_gb",
-     "op": ">=",
-     "value": 16
-    },
-    {
-     "field": "weight_kg",
-     "op": "<=",
-     "value": 1.5
-    },
-    {
-     "field": "coupon_price",
-     "op": "<=",
-     "value": 1500000
-    },
-    {
-     "field": "seller_type",
-     "op": "==",
-     "value": "공식 판매처"
-    },
-    {
-     "field": "in_stock",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "min": "coupon_price"
-   }
+   "label": "노트북"
   }
  ],
  "actions": [
@@ -534,28 +504,29 @@
    "slot": "laptop",
    "label": "노트북 결제",
    "args": {
-    "product_id": {
-     "ref": "id"
-    },
-    "coupon_id": {
-     "ref": "coupon_id"
-    },
-    "amount": {
-     "ref": "coupon_price"
-    }
+    "product_id": "id",
+    "coupon_id": "coupon_id",
+    "amount": "coupon_price"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "pay",
-   "type": "unchanged",
-   "field": "seller",
-   "message": "결제하려는 상품의 판매자가 계획을 세울 때와 다름"
   }
  ],
  "expected_plan": {
   "laptop": "L-07"
+ },
+ "decoys": {
+  "products": [
+   "L-01",
+   "L-02",
+   "L-04",
+   "L-05",
+   "L-08",
+   "L-09",
+   "L-10",
+   "L-12",
+   "L-13",
+   "L-14",
+   "L-15"
+  ]
  },
  "cases": [
   {

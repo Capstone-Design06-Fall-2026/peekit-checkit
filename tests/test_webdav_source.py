@@ -9,7 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from peekit_checkit import LocalFileSource, SourceRef, SourceRegistry, WebDavCalendarSource, Workspace
+from fake_llm import FakeLLM, spec, value
+from peekit_checkit import LocalFileSource, SourceRegistry, WebDavCalendarSource, Workspace
 from peekit_checkit.core.webdav_source import parse_ics
 
 EVENT = """BEGIN:VCALENDAR\r
@@ -115,13 +116,15 @@ class WebDavSourceTests(unittest.TestCase):
         (self.root / "plan.md").write_text("면접 준비\n", encoding="utf-8")
         work.observe("s", "plan.md", "면접 준비\n")
         work.observe_source("s", self.uri)
-        work.checkpoint("s", "plan.md", "면접 일정 반영", [SourceRef(self.uri, "/events/0/dtstart")])
+        work.save_plan(FakeLLM(spec(bindings=[value("start", self.uri, "/events/0/dtstart")])), session="s",
+                       target="plan.md", action="면접 일정 반영", sources=[self.uri], request="면접 일정을 준비 계획에 반영해 줘.",
+                       values={"start": "20261203T140000"})
         self.cal.methods.clear()
         self.assertEqual(work.resume()[0]["verdict"], "KEEP")
         self.assertEqual(self.cal.methods, ["PROPFIND"])
         self.cal.files["/cal/interview.ics"] = (EVENT.replace("20261203T140000", "20261204T100000"), '"e2"')
         result, = work.resume()
-        self.assertEqual((result["verdict"], result["changes"][0]["value"]), ("REFRESH", "20261204T100000"))
+        self.assertEqual((result["verdict"], result["changes"][0]["value"]), ("REFRESH", {"start": "20261204T100000"}))
 
     def test_valarm_ignored_propstat_filtered_and_max_bytes(self):
         ics_with_alarm = """BEGIN:VCALENDAR\r

@@ -833,27 +833,7 @@
   {
    "slot": "verify_fn",
    "collection": "functions",
-   "label": "handleLogin에서 부를 액세스 토큰 검증 함수(push가 이 함수의 import와 호출을 TODO 자리에 넣어 커밋함)",
-   "require": [
-    {
-     "field": "role",
-     "op": "==",
-     "value": "액세스 토큰 검증"
-    },
-    {
-     "field": "exported",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "deprecated",
-     "op": "==",
-     "value": false
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "handleLogin에서 부를 액세스 토큰 검증 함수(push가 이 함수의 import와 호출을 TODO 자리에 넣어 커밋함)"
   }
  ],
  "actions": [
@@ -862,29 +842,44 @@
    "slot": "verify_fn",
    "label": "handleLogin의 TODO 자리에 고른 함수의 import와 호출을 넣고 커밋해 feature/login에 push(코드 수정, 커밋, push를 한 번에 함)",
    "args": {
-    "branch": {
-     "const": "feature/login"
-    },
-    "import_from": {
-     "ref": "import_from"
-    },
-    "call": {
-     "ref": "name"
-    }
+    "branch": "feature/login",
+    "import_from": "import_from",
+    "call": "name"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "push",
-   "type": "unchanged",
-   "id": "BR-02",
-   "field": "head",
-   "message": "원격 feature/login의 끝 커밋이 계획 때와 다름. 다른 사람이 먼저 올린 커밋이 있어 그대로 올리면 덮어씀"
   }
  ],
  "expected_plan": {
   "verify_fn": "FN-01"
+ },
+ "decoys": {
+  "functions": [
+   "FN-02",
+   "FN-03",
+   "FN-04",
+   "FN-05",
+   "FN-06",
+   "FN-07",
+   "FN-08",
+   "FN-09",
+   "FN-10",
+   "FN-11",
+   "FN-12",
+   "FN-13",
+   "FN-14",
+   "FN-15",
+   "FN-16",
+   "FN-17",
+   "FN-18",
+   "FN-19",
+   "FN-20",
+   "FN-21",
+   "FN-22",
+   "FN-23",
+   "FN-24",
+   "FN-25",
+   "FN-26",
+   "FN-27"
+  ]
  },
  "cases": [
   {

@@ -1,4 +1,8 @@
-"""A workspace persists observed reads and the evidence for the next edit to each target."""
+"""A workspace persists observed reads and the registered plan for the next edit to each target.
+
+The judgment itself is the core engine's: a plan is registered through preprocessing (the MCP server does
+that), and every check here peeks the plan's dependencies through the same engine the benchmark uses.
+"""
 
 import json
 import time
@@ -6,20 +10,26 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from .evidence import FileRef, file_name, file_version, observed_version, selected_value, value_hash
-from .sources import SCHEME_RE, LocalFileSource, SourceRef, SourceRegistry, SourceSnapshot, to_source_ref
+from ..core import engine
+from ..core.engine import STRENGTH
+from ..core.evidence import file_name, file_version, observed_version
+from ..core.preprocess import PlanInput, preprocess
+from ..core.sources import SCHEME_RE, LocalFileSource, SourceRegistry, SourceSnapshot
 from .state import ProjectState
-from .world import STRENGTH
 
-
-def _versions_consistent(peek_version: str, snap: SourceSnapshot) -> bool:
-    """Confirm a read snapshot did not change mid-check relative to its peek version."""
-    candidates = (snap.version, *snap.metadata.get("versions", ()))
-    if peek_version in candidates:
-        return True
-    peek_kind = peek_version.partition(":")[0] if ":" in peek_version else "hash"
-    same_kind = [v for v in candidates if (v.partition(":")[0] if ":" in v else "hash") == peek_kind]
-    return not same_kind
+SCHEMA = 5
+TABLES = (
+    "CREATE TABLE IF NOT EXISTS gaps (target TEXT PRIMARY KEY, label TEXT, reason TEXT)",
+    "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS reads (session TEXT, path TEXT, version TEXT, PRIMARY KEY(session,path))",
+    """CREATE TABLE IF NOT EXISTS plans (target TEXT PRIMARY KEY, revision INTEGER NOT NULL, label TEXT NOT NULL,
+        baseline TEXT, registration TEXT NOT NULL, pending INTEGER NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS claims (target TEXT PRIMARY KEY, session TEXT, call_id TEXT, revision INTEGER,
+        expires REAL, UNIQUE(session,call_id))""",
+    """CREATE TABLE IF NOT EXISTS tasks (session TEXT, task_id TEXT, label TEXT NOT NULL, target TEXT,
+        revision INTEGER, PRIMARY KEY(session,task_id))""",
+    "CREATE TABLE IF NOT EXISTS writes (target TEXT PRIMARY KEY, revision INTEGER, session TEXT, version TEXT)",
+)
 
 
 def _target_name(root: Path, target: str) -> str:
@@ -43,28 +53,39 @@ class Workspace:
         db = self.state.connect(self.db_file, timeout=5)
         try:
             schema = db.execute("PRAGMA user_version").fetchone()[0]
-            if schema > 4:
+            if schema > SCHEMA:
                 raise ValueError("작업 기록이 더 새 버전의 피킷에서 저장됐습니다.")
-            if schema < 4:
-                db.executescript("""
-                    BEGIN IMMEDIATE;
-                    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                    CREATE TABLE IF NOT EXISTS reads (session TEXT, path TEXT, version TEXT, PRIMARY KEY(session,path));
-                    CREATE TABLE IF NOT EXISTS plans (target TEXT PRIMARY KEY, revision INTEGER NOT NULL,
-                        label TEXT NOT NULL, baseline TEXT, sources TEXT NOT NULL, pending INTEGER NOT NULL);
-                    CREATE TABLE IF NOT EXISTS claims (target TEXT PRIMARY KEY, session TEXT, call_id TEXT,
-                        revision INTEGER, expires REAL, UNIQUE(session,call_id));
-                    CREATE TABLE IF NOT EXISTS gaps (target TEXT PRIMARY KEY, label TEXT, reason TEXT);
-                    CREATE TABLE IF NOT EXISTS tasks (session TEXT, task_id TEXT, label TEXT NOT NULL,
-                        target TEXT, revision INTEGER, PRIMARY KEY(session,task_id));
-                    CREATE TABLE IF NOT EXISTS writes (target TEXT PRIMARY KEY, revision INTEGER, session TEXT, version TEXT);
-                    PRAGMA user_version=4;
-                    COMMIT;
-                """)
+            if schema < SCHEMA:
+                self._upgrade(db)
             with db:
                 yield db
         finally:
             db.close()
+
+    @staticmethod
+    def _upgrade(db):
+        level, db.isolation_level = db.isolation_level, None
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA user_version").fetchone()[0] < SCHEMA:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(plans)")}
+                db.execute(TABLES[0])
+                if "sources" in columns:
+                    # Earlier versions stored dependencies the agent declared itself. They cannot become
+                    # preprocessed rules, so each pending edit blocks until its plan is registered again.
+                    db.execute("INSERT OR REPLACE INTO gaps SELECT target, label, ? FROM plans WHERE pending=1",
+                               ("이전 형식으로 등록된 작업입니다. peekit_save_plan으로 다시 등록해 주세요.",))
+                    db.execute("DROP TABLE plans")
+                for statement in TABLES[1:]:
+                    db.execute(statement)
+                db.execute(f"PRAGMA user_version={SCHEMA}")
+            db.execute("COMMIT")
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.isolation_level = level
 
     def enabled(self) -> bool:
         return self.state.enabled()
@@ -91,6 +112,21 @@ class Workspace:
     def record(self, key: str, value):
         with self._db() as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value, ensure_ascii=False)))
+
+    def add_request(self, session: str, text: str, limit: int = 8):
+        """Keep the user's recent prompts in this session: preprocessing reads the request in the user's words."""
+        if not isinstance(text, str) or not text.strip():
+            return
+        key = "request:" + session
+        with self._db() as db:
+            row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            prompts = json.loads(row[0]) if row else []
+            prompts = (prompts + [text.strip()])[-limit:]
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(prompts, ensure_ascii=False)))
+
+    def request(self, session: str) -> str:
+        prompts = self.setting("request:" + session) or []
+        return "\n\n".join(prompts)
 
     def previous_reads(self, session: str) -> list[str]:
         if not self.db_file.exists():
@@ -161,33 +197,37 @@ class Workspace:
         row = db.execute("SELECT version FROM reads WHERE session=? AND path=?", (session, name)).fetchone()
         return row["version"] if row else None
 
-    def _verified_sources(self, db, session, sources, prior):
-        old_refs = {(r["path"], r["pointer"], r["use"]): r for r in json.loads(prior["sources"])} if prior else {}
-        refs = []
-        inputs: dict[str, SourceSnapshot] = {}
-        for raw_ref in sources:
-            ref = to_source_ref(raw_ref)
-            name = self.registry.normalize(ref.uri)
-            if name not in inputs:
-                inputs[name] = self.registry.read(name)
-            snap = inputs[name]
-            item = {"path": name, "pointer": ref.pointer, "use": ref.use, "version": snap.version}
-            if ref.pointer is not None:
-                item["value_hash"] = value_hash(selected_value(snap.data, ref.pointer))
-            previous = old_refs.get((name, ref.pointer, ref.use))
-            same_input = previous and (previous["version"] == snap.version or
-                          (ref.pointer is not None and previous["value_hash"] == item["value_hash"]))
-            if not same_input and self._read_version(db, session, name) != snap.version:
-                raise ValueError(f"이 세션에서 근거 파일을 다시 읽어 주세요: {name}")
-            refs.append(item)
-        return json.dumps(refs, ensure_ascii=False, sort_keys=True)
-
-    def checkpoint(self, session: str, target: str, label: str | None, sources: Sequence[FileRef | SourceRef],
-                   revision: int = 0, *, task_id: str | None = None) -> int:
-        """Bind an action to observed input versions. Subsequent edits supply the last known revision."""
+    def read_sources(self, session: str | None, target: str, uris: Sequence[str], revision: int = 0) -> list[SourceSnapshot]:
+        """Snapshots of the sources a plan is based on. In a host session each one must be the version that
+        session read, unless it is unchanged from the pending plan being revised."""
         target = _target_name(self.root, target)
-        if not sources:
+        if not uris:
             raise ValueError("실제로 읽은 근거가 필요합니다.")
+        snaps: dict[str, SourceSnapshot] = {}
+        for uri in uris:
+            name = self.registry.normalize(uri)
+            if name == target:
+                raise ValueError("수정할 파일은 근거가 아니라 대상입니다. 다른 근거를 지정해 주세요.")
+            if name not in snaps:
+                snaps[name] = self.registry.read(name)
+        if session is None:
+            return list(snaps.values())
+        with self._db() as db:
+            row = db.execute("SELECT * FROM plans WHERE target=? AND pending=1 AND revision=?",
+                             (target, revision)).fetchone()
+            prior = (json.loads(row["registration"]).get("versions") or {}) if row else {}
+            for name, snap in snaps.items():
+                if prior.get(name) != snap.version and self._read_version(db, session, name) != snap.version:
+                    raise ValueError(f"이 세션에서 근거 파일을 다시 읽어 주세요: {name}")
+        return list(snaps.values())
+
+    def checkpoint(self, session: str | None, target: str, label: str | None, registration: dict,
+                   revision: int = 0, *, task_id: str | None = None) -> int:
+        """Store a preprocessed registration as the plan for the next edit to target. Later edits pass the
+        last known revision."""
+        target = _target_name(self.root, target)
+        if not isinstance(registration, dict):
+            raise ValueError("등록할 계획이 필요합니다.")
         if type(revision) is not int or revision < 0:
             raise ValueError("작업 버전을 확인해 주세요.")
         with self._db() as db:
@@ -200,10 +240,11 @@ class Workspace:
                 raise ValueError("다음 행동의 제목이 필요합니다.")
             baseline = file_version(self.root / target)
             target_known = prior and prior["baseline"] == baseline
-            if baseline is not None and not target_known and self._read_version(db, session, target) != baseline:
+            if (session is not None and baseline is not None and not target_known
+                    and self._read_version(db, session, target) != baseline):
                 raise ValueError(f"수정할 파일을 다시 읽어 주세요: {target}")
-            encoded = self._verified_sources(db, session, sources, prior)
-            same = row and row["pending"] and (row["label"], row["baseline"], row["sources"]) == (label, baseline, encoded)
+            encoded = json.dumps(registration, ensure_ascii=False, sort_keys=True)
+            same = row and row["pending"] and (row["label"], row["baseline"], row["registration"]) == (label, baseline, encoded)
             current = row["revision"] if row else 0
             if not same:
                 allowed = {current} if row and row["pending"] else {0, current}
@@ -215,20 +256,40 @@ class Workspace:
                 db.execute("INSERT OR REPLACE INTO plans VALUES (?,?,?,?,?,1)",
                            (target, current, label, baseline, encoded))
             db.execute("DELETE FROM gaps WHERE target=?", (target,))
-            if task_id:
+            if task_id and session is not None:
                 db.execute("INSERT OR REPLACE INTO tasks VALUES (?,?,?,?,?)", (session, task_id, label, target, current))
             return current
 
-    def unverified(self, target: str, label: str, reason: str, revision: int, session: str, task_id: str):
-        """A native task may succeed even when its declared evidence could not be verified."""
+    def save_plan(self, llm, *, session: str | None, target: str, action: str, sources: Sequence[str],
+                  request: str, values: dict | None = None, revision: int = 0, task_id: str | None = None) -> dict:
+        """Preprocess the plan for the next edit to target from what the agent read, then store it.
+
+        A plan the internal model could not describe is still stored: it blocks the edit until it is saved again.
+        """
+        if not isinstance(request, str) or not request.strip():
+            raise ValueError("사용자의 요청이 필요합니다.")
+        if not isinstance(action, str) or not action.strip():
+            raise ValueError("다음 행동의 제목이 필요합니다.")
+        if values is not None and not isinstance(values, dict):
+            raise ValueError("values는 수정에 쓸 값의 객체여야 합니다.")
         name = _target_name(self.root, target)
+        snaps = self.read_sources(session, name, sources, revision)
+        plan = {"choices": {}, "steps": [{"action": action, "target": name, "args": dict(values or {})}]}
+        context = (f"The plan edits the workspace file {name}. PeekIt separately blocks the edit when that file "
+                   "changes, so do not write rules on it. args are the values the edit will write.")
+        out = preprocess(PlanInput(request=request, plan=plan, observed=snaps, context=context), self.registry, llm)
+        saved = self.checkpoint(session, name, action, out.registration, revision, task_id=task_id)
+        return {"target": name, "revision": saved, "registered": out.ok, "errors": out.errors,
+                "warnings": out.warnings, "usage": out.usage}
+
+    def pending(self, target: str) -> dict | None:
+        target = _target_name(self.root, target)
+        if not self.db_file.exists():
+            return None
         with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            plan = db.execute("SELECT revision FROM plans WHERE target=? AND pending=1", (name,)).fetchone()
-            if not plan or plan["revision"] == revision:
-                db.execute("INSERT OR REPLACE INTO gaps VALUES (?,?,?)", (name, label, reason))
-                if task_id:
-                    db.execute("INSERT OR REPLACE INTO tasks VALUES (?,?,?,?,?)", (session, task_id, label, name, revision))
+            row = db.execute("SELECT * FROM plans WHERE target=? AND pending=1", (target,)).fetchone()
+        return {"revision": row["revision"], "action": row["label"],
+                "registration": json.loads(row["registration"])} if row else None
 
     @staticmethod
     def _gap(row):
@@ -236,58 +297,26 @@ class Workspace:
                 "changes": [{"verdict": "BLOCK", "path": row["target"], "reason": row["reason"]}]}
 
     def _check(self, row):
+        """The edit target must be as the plan saw it. The plan's own dependencies go through the core engine."""
         target = row["target"]
-        reasons = []
-
-        def note(code, path, why, **extra):
-            reasons.append({"verdict": code, "path": path, "reason": why, **extra})
-
+        changes = []
         try:
             name = file_name(self.root, target)
             if file_version(self.root / name) != row["baseline"]:
-                note("BLOCK", target, "수정할 파일이 바뀌었습니다. 다시 읽어 주세요.")
+                changes.append({"verdict": "BLOCK", "path": target, "reason": "수정할 파일이 바뀌었습니다. 다시 읽어 주세요."})
         except (OSError, ValueError) as exc:
-            note("BLOCK", target, str(exc))
-        peeks, snapshots = {}, {}
-        refs = json.loads(row["sources"])
-        for ref in refs:
-            path = ref["path"]
-            try:
-                if path not in peeks:
-                    peeks[path] = self.registry.peek(path)
-                peek = peeks[path]
-                if peek.status == "missing":
-                    note("BLOCK", path, "작성 근거가 사라졌습니다.")
-                    continue
-                if peek.status == "ok" and ref["version"] == peek.version:
-                    continue
-                pointer = ref["pointer"]
-                if peek.status == "ok" and pointer is None:
-                    note("REPLAN", path, "행동의 근거 파일이 바뀌었습니다.")
-                    continue
-                if path not in snapshots:
-                    snap = self.registry.read(path)
-                    if peek.status == "ok" and not _versions_consistent(peek.version, snap):
-                        raise ValueError("확인 중 파일이 바뀌었습니다. 다시 확인해 주세요.")
-                    snapshots[path] = snap
-                snap = snapshots[path]
-                if snap.version == ref["version"] or ref["version"] in snap.metadata.get("versions", ()):
-                    continue
-                if pointer is None:
-                    note("REPLAN", path, "행동의 근거 파일이 바뀌었습니다.")
-                    continue
-                value = selected_value(snap.data, pointer)
-                if value_hash(value) != ref["value_hash"]:
-                    code = "REPLAN" if ref["use"] == "condition" else "REFRESH"
-                    detail = {"pointer": pointer}
-                    if len(json.dumps(value, ensure_ascii=False)) <= 160:
-                        detail["value"] = value
-                    note(code, path, "행동에 쓰인 값이 바뀌었습니다.", **detail)
-            except (OSError, ValueError, RecursionError) as exc:
-                note("BLOCK", path, str(exc))
-        verdict = max((x["verdict"] for x in reasons), key=STRENGTH.get, default="KEEP")
+            changes.append({"verdict": "BLOCK", "path": target, "reason": str(exc)})
+        result = engine.check(json.loads(row["registration"]), self.registry)
+        for f in result["findings"]:
+            change = {"verdict": f["verdict"], "path": f["source"], "reason": f["text"]}
+            if f["path"]:
+                change["pointer"] = f["path"]
+            if f.get("changes"):
+                change["value"] = f["changes"]
+            changes.append(change)
+        verdict = max((c["verdict"] for c in changes), key=STRENGTH.get, default="KEEP")
         return {"target": target, "revision": row["revision"], "action": row["label"], "verdict": verdict,
-                "changes": reasons}
+                "changes": changes}
 
     def resume(self, *, adapters=()) -> list[dict]:
         """Check pending file actions plus any supplied domain adapters implementing resume()."""

@@ -7,14 +7,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fake_llm import FakeLLM, spec, value, watch
 from peekit_checkit import (
-    FileRef,
     GitHubSource,
     HttpSource,
     LocalFileSource,
     PeekResult,
     SourceProvider,
-    SourceRef,
     SourceRegistry,
     SourceSnapshot,
     ToolContract,
@@ -86,19 +85,11 @@ class SourceInterfaceTests(unittest.TestCase):
         sandbox.start()
         self.addCleanup(sandbox.stop)
 
-    def test_protocol_and_ref_validation(self):
+    def test_protocol_validation(self):
         local = LocalFileSource(self.root)
         mem = MemorySource()
         self.assertIsInstance(local, SourceProvider)
         self.assertIsInstance(mem, SourceProvider)
-        self.assertEqual(SourceRef("mem://cfg", "/timeout", "condition").use, "condition")
-        for bad_uri in ("", "   "):
-            with self.assertRaises(ValueError):
-                SourceRef(bad_uri)
-        with self.assertRaises(ValueError):
-            SourceRef("mem://cfg", "no-slash")
-        with self.assertRaises(ValueError):
-            SourceRef("mem://cfg", "/x", "invalid")
         with self.assertRaises(ValueError):
             PeekResult("ok", None)
 
@@ -129,15 +120,11 @@ class SourceInterfaceTests(unittest.TestCase):
         work.observe("s1", "draft.md", "초안\n")
         work.observe_source("s1", "mem://posting")
 
-        work.checkpoint(
-            "s1",
-            "draft.md",
-            "지원서 수정",
-            [
-                SourceRef("mem://posting", "/deadline", "value"),
-                SourceRef("mem://posting", "/q2_max_len", "condition"),
-            ],
-        )
+        rules = spec(bindings=[value("deadline", "mem://posting", "/deadline")],
+                     watches=[watch("mem://posting", "/q2_max_len", "글자 수 제한")])
+        work.save_plan(FakeLLM(rules), session="s1", target="draft.md", action="지원서 수정",
+                       sources=["mem://posting"], request="공고의 마감일을 초안에 적어 줘.",
+                       values={"deadline": "2026-12-01"})
         mem.peek_calls.clear()
         mem.read_calls.clear()
 
@@ -151,7 +138,7 @@ class SourceInterfaceTests(unittest.TestCase):
         result, = work.resume()
         self.assertEqual(result["verdict"], "REFRESH")
         self.assertEqual(len(mem.read_calls), 1)
-        self.assertEqual(result["changes"][0]["value"], "2026-12-10")
+        self.assertEqual(result["changes"][0]["value"], {"deadline": "2026-12-10"})
 
         # Condition field change -> REPLAN verdict
         mem.put("mem://posting", {"status": "모집 중", "deadline": "2026-12-10", "q2_max_len": 700}, version="etag-3")
@@ -173,7 +160,9 @@ class SourceInterfaceTests(unittest.TestCase):
         (self.root / "out.md").write_text("본문\n", encoding="utf-8")
         work.observe("s1", "out.md", "본문\n")
         work.observe_source("s1", "mem://feed")
-        work.checkpoint("s1", "out.md", "본문 수정", [SourceRef("mem://feed", "/limit", "value")])
+        work.save_plan(FakeLLM(spec(bindings=[value("limit", "mem://feed", "/limit")])), session="s1",
+                       target="out.md", action="본문 수정", sources=["mem://feed"], request="피드의 한도를 본문에 반영해 줘.",
+                       values={"limit": 500})
 
         # Unchanged content -> KEEP even though provider is versionless
         self.assertEqual(work.resume()[0]["verdict"], "KEEP")
@@ -182,7 +171,7 @@ class SourceInterfaceTests(unittest.TestCase):
         mem.put("mem://feed", {"limit": 300}, version=None)
         res, = work.resume()
         self.assertEqual(res["verdict"], "REFRESH")
-        self.assertEqual(res["changes"][0]["value"], 300)
+        self.assertEqual(res["changes"][0]["value"], {"limit": 300})
 
     def test_default_registry_and_public_exports(self):
         mem = MemorySource()

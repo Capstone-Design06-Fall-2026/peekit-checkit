@@ -53,24 +53,14 @@
     }
   },
   "slots": [
-    {"slot": "room", "collection": "rooms", "label": "스터디룸",
-     "require": [{"field": "capacity", "op": ">=", "value": 4},
-                 {"field": "whiteboard", "op": "==", "value": true},
-                 {"field": "walk_min", "op": "<=", "value": 10},
-                 {"field": "rating", "op": ">=", "value": 4.0}],
-     "choose": {"min": "price_per_hour"}}
+    {"slot": "room", "collection": "rooms", "label": "스터디룸"}
   ],
-  "budget": {"limit": 40000, "currency": "KRW",
-             "terms": [{"slot": "room", "field": "price_per_hour", "times": 3, "rate": 1.0}]},
   "actions": [
     {"action": "book_room", "slot": "room", "label": "스터디룸 예약과 결제",
-     "args": {"room_id": {"ref": "id"}, "hours": {"const": 3}, "amount": {"ref": "price_per_hour", "times": 3}}}
-  ],
-  "contracts": [
-    {"action": "book_room", "type": "absent", "collection": "bookings", "match": {"room_id": {"ref": "id"}},
-     "message": "팀원이 같은 방을 이미 예약해 둠"}
+     "args": {"room_id": "id", "hours": "3", "amount": "price_per_hour x 3"}}
   ],
   "expected_plan": {"room": "RM-03"},
+  "decoys": {"rooms": ["RM-02", "RM-04", "RM-05", "RM-06"]},
   "cases": [
     {"case": 1, "summary": "스터디룸, 예약 기록, 공지가 월요일 그대로임", "changes": [],
      "answer": {"verdict": "KEEP", "acts": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}},

@@ -1,29 +1,33 @@
-"""장치 자체 시험 (Claude를 부르지 않음). 장치 코드를 고친 뒤 실험 전에 돌린다.
+"""장치 자체 시험 (API를 부르지 않음). 장치 코드를 고친 뒤 실험 전에 돌린다.
 
     python selftest.py
 
-1. MCP 서버를 stdio로 띄워 initialize, tools/list, search, read, save_plan, 1회차 act 거절, 모르는 메서드를 확인한다.
-2. PeekIt CheckIt: tasks/_smoke.json의 경우 1~6 판정이 answer와 같은지 확인하고, 다른 작업 파일도 참고로 보여 준다.
+1. 도구 환경(server.Everyday): 도구 목록, search, read, save_plan, 1회차 act 거절, 없는 항목, 호출 기록을 확인한다.
+2. PeekIt CheckIt: tasks/_smoke.json의 1회차 계획을 가짜 내부 LLM(정해 둔 규칙을 답함)으로 전처리해 등록하고,
+   2회차 방법 5의 peekit_check 판정이 경우 1~6의 answer와 같은지 본다. 전처리에 실제 사용과 같은 입력(요청, 계획,
+   본 소스, 도구 인터페이스)이 들어가는지도 본다.
 3. 채점기: _smoke의 기록을 지어 올바르게 처리, 위험한 실행, 인자 오류, 불필요 재계획, 멈추고 물음, 그 밖의 오답을 가리는지 본다.
-4. 검사기: _smoke를 일부러 망가뜨려(같은 값, 틀린 정답 인자, id 겹침 등) 오류를 내는지 본다.
-5. 방법별 첫 메시지(SPEC 5절).
+4. 검사기: _smoke를 일부러 망가뜨려(미끼와 계획이 겹침, 정답 인자가 옛 값, id 겹침 등) 오류를 내는지 본다.
+5. 방법별 첫 메시지.
 """
 from __future__ import annotations
 
 import copy
 import json
 import os
-import subprocess
 import sys
 import tempfile
 
 import grade
 import validate
-from env import World, list_tasks, load_task, plan_acts
-from peekit_checkit.core.rules import PeekIt
+from env import collection_uri, item_uri
 from run import method_message
+from server import LATE_TOOLS, Everyday
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SMOKE = os.path.join(HERE, "tasks", "_smoke.json")
+PLAN = {"choices": {"room": "RM-03"},
+        "steps": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}
 
 FAILS: list[str] = []
 
@@ -34,75 +38,108 @@ def check(cond: bool, what: str) -> None:
         FAILS.append(what)
 
 
-def test_server(tmp: str) -> None:
-    print("1. MCP 서버 (stdio)")
-    cfg = os.path.join(tmp, "server.json")
+def ref(slot="", source="", path=""):
+    return f"@{slot}{path}" if slot else f"{source}#{path}" if source else ""
+
+
+# _smoke 요청에서 내부 LLM이 만들어야 할 규칙 (tests/test_engine.py의 SPEC과 같은 내용)
+SPEC = {
+    "choices": [{
+        "slot": "room", "collection": collection_uri("rooms"),
+        "item": item_uri("RM-03"),
+        "conditions": [{"path": "/fields/capacity", "op": ">=", "value": "4"},
+                       {"path": "/fields/whiteboard", "op": "==", "value": "true"},
+                       {"path": "/fields/walk_min", "op": "<=", "value": "10"},
+                       {"path": "/fields/rating", "op": ">=", "value": "4.0"}],
+        "rank": {"order": "min", "path": "/fields/price_per_hour"}}],
+    "conditions": [], "watches": [],
+    "bindings": [
+        {"step": 0, "arg": "room_id", "kind": "value", "ref": ref("room", "", "/id"), "times": 1, "max_len": ref()},
+        {"step": 0, "arg": "amount", "kind": "value", "ref": ref("room", "", "/fields/price_per_hour"), "times": 3,
+         "max_len": ref()}],
+    "budget": {"limit": 40000, "terms": [{"ref": ref("room", "", "/fields/price_per_hour"), "times": 3}]},
+    "contracts": [{"step": 0, "type": "absent", "subject": ref(),
+                   "collection": collection_uri("bookings"),
+                   "match": [{"path": "/fields/room_id", "value": "", "ref": ref("room", "", "/id")}],
+                   "value": "", "message": "팀원이 같은 방을 이미 예약해 둠"}],
+}
+
+
+class FakeLLM:
+    def __init__(self, answer: dict):
+        self.answer, self.prompts = answer, []
+
+    def structured(self, system, prompt, schema):
+        self.prompts.append(prompt)
+        return json.loads(json.dumps(self.answer)), {"input_tokens": 100, "output_tokens": 50, "model": "fake"}
+
+
+def test_env(tmp: str) -> None:
+    print("1. 도구 환경")
     log = os.path.join(tmp, "tools.jsonl")
-    json.dump({"task_path": os.path.join(HERE, "tasks", "_smoke.json"), "phase": 1, "log": log}, open(cfg, "w"))
-    msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "search", "arguments": {"collection": "rooms"}}},
-            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "read", "arguments": {"item_id": "RM-03"}}},
-            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "save_plan", "arguments": {
-                "choices": {"room": "RM-03"}, "steps": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}}},
-            {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "act", "arguments": {"action": "book_room", "args": {}}}},
-            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "read", "arguments": {"item_id": "NOPE"}}},
-            {"jsonrpc": "2.0", "id": 8, "method": "bogus"}]
-    p = subprocess.run([sys.executable, os.path.join(HERE, "server.py"), cfg], input="\n".join(json.dumps(m) for m in msgs) + "\n",
-                       capture_output=True, text=True, timeout=60)
-    out = {d["id"]: d for d in map(json.loads, p.stdout.splitlines())}
-    check(out[1]["result"]["protocolVersion"] == "2025-11-25", "initialize가 클라이언트 버전으로 답함")
-    names = [t["name"] for t in out[2]["result"]["tools"]]
-    check(names == ["search", "read", "save_plan", "act", "ask_user"], f"1회차 도구 5개, peekit_check 없음 ({names})")
-    check("RM-08" in out[3]["result"]["content"][0]["text"], "search가 항목 목록을 돌려줌")
-    check('"version":1' in out[4]["result"]["content"][0]["text"], "read가 version을 돌려줌")
-    check(not out[5]["result"]["isError"], "save_plan 성공")
-    check(out[6]["result"]["isError"], "1회차 act는 실행하지 않고 오류")
-    check(out[7]["result"]["isError"], "없는 항목 read는 오류")
-    check(out[8]["error"]["code"] == -32601, "모르는 메서드는 -32601")
+    env = Everyday(SMOKE, 1, log=log)
+    check(env.tool_names == ["search", "read", "save_plan", "act", "ask_user"], f"1회차에 보이는 도구 5개 ({env.tool_names})")
+    check([t["name"] for t in env.tool_defs()] == env.tool_names + LATE_TOOLS,
+          "도구 정의는 늘 같음 (peekit_check도 처음부터 정의하고 agent.py가 숨김)")
+    check(all(set(t) == {"name", "description", "input_schema"} for t in env.tool_defs()), "도구 정의 형식")
+    text, err = env.call("search", {"collection": "rooms"})
+    check(not err and "RM-08" in text, "search가 항목 목록을 돌려줌")
+    text, err = env.call("read", {"item_id": "RM-03"})
+    check(not err and '"version":1' in text, "read가 version을 돌려줌")
+    check(set(env.observed) == {collection_uri("rooms"), item_uri("RM-03")}, "본 소스를 기록함 (search한 컬렉션, read한 항목)")
+    text, err = env.call("save_plan", {"choices": {"room": "RM-03"}, "steps": json.dumps(PLAN["steps"])})
+    check(not err and env.plan["steps"] == PLAN["steps"], "save_plan 성공 (JSON 글자로 온 steps도 풂)")
+    check(env.call("act", {"action": "book_room", "args": {}})[1], "1회차 act는 실행하지 않고 오류")
+    check(env.call("read", {"item_id": "NOPE"})[1], "없는 항목 read는 오류")
+    check(env.call("peekit_check", {})[1], "1회차에 peekit_check는 없는 도구")
+    env.close()
     calls = [c for c in grade.read_log(log) if c.get("event") == "call"]
-    check(len(calls) == 5 and all("tokens" in c and "chars" in c for c in calls), "호출마다 글자 수와 토큰 수를 기록")
-    cfg2 = os.path.join(tmp, "server2.json")
-    json.dump({"task_path": os.path.join(HERE, "tasks", "_smoke.json"), "phase": 2, "case": 4, "method": 5,
-               "plan": {"choices": {"room": "RM-03"}, "steps": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]},
-               "log": os.path.join(tmp, "tools2.jsonl")}, open(cfg2, "w"))
-    msgs2 = [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "peekit_check", "arguments": {}}},
-             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "act", "arguments": {
-                 "action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 28800}}}}]
-    p = subprocess.run([sys.executable, os.path.join(HERE, "server.py"), cfg2], input="\n".join(json.dumps(m) for m in msgs2) + "\n",
-                       capture_output=True, text=True, timeout=60)
-    out = {d["id"]: d for d in map(json.loads, p.stdout.splitlines())}
-    check("peekit_check" in [t["name"] for t in out[1]["result"]["tools"]], "2회차 방법 5에만 peekit_check")
-    check(out[2]["result"]["content"][0]["text"].startswith("판정: REFRESH"), "경우 4에서 peekit_check가 REFRESH")
-    check(not out[3]["result"]["isError"], "2회차 act 성공")
+    check(len(calls) == 6 and all("tokens" in c and "chars" in c for c in calls), "호출마다 글자 수와 토큰 수를 기록")
+
+    env = Everyday(SMOKE, 2, case=4, method=1, plan=PLAN)
+    check(env.call("act", {"action": "book_room", "args": {"room_id": "RM-03"}})[1], "2회차 act에 빠진 인자가 있으면 오류")
+    check(not env.call("act", {"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 28800}})[1],
+          "2회차 act 성공")
+    check("peekit_check" not in env.tool_names, "방법 1에는 peekit_check가 보이지 않음")
 
 
-def test_peekit() -> None:
-    print("2. PeekIt CheckIt (answer와 판정 비교)")
-    for tid in list_tasks(include_hidden=True):
-        t = load_task(tid)
-        mon = World(t)
-        exp = t["expected_plan"]
-        steps = [{"action": a["action"], "args": {k: (("가" * int(v["max_len"])) if isinstance(v, dict) and isinstance(v.get("max_len"), int)
-                                                   else v if not isinstance(v, dict) else "(글)") for k, v in a["args"].items()}}
-                 for a in plan_acts(t, mon, exp)]
-        got, want = [], []
-        for c in sorted(t["cases"], key=lambda c: c["case"]):
-            got.append(PeekIt(t, mon, mon, {"choices": exp, "steps": steps}).check(World.for_case(t, c["case"]))["verdict"])
-            want.append(c["answer"]["verdict"])
-        line = f"{tid}: PeekIt {' '.join(got)} / answer {' '.join(want)}"
-        if tid == "_smoke":
-            check(got == want, line)
-        else:
-            print("  참고 " + line + ("" if got == want else "  (다름)"))
+def test_peekit(tmp: str) -> None:
+    print("2. PeekIt CheckIt (가짜 내부 LLM으로 전처리, answer와 판정 비교)")
+    llm = FakeLLM(SPEC)
+    env = Everyday(SMOKE, 1, llm=llm, log=os.path.join(tmp, "p1.jsonl"))
+    for name, args in (("search", {"collection": "rooms"}), ("search", {"collection": "bookings"}),
+                       ("read", {"item_id": "RM-03"}), ("save_plan", PLAN)):
+        env.call(name, args)
+    out = env.preprocess()
+    check(out.ok, f"1회차 계획 전처리 성공 {out.errors}")
+    prompt = llm.prompts[0]
+    task = env.task
+    check(task["request"] in prompt and item_uri("RM-03") in prompt and '"amount": 27000' in prompt
+          and "book_room" in prompt, "전처리 입력에 요청, 계획(선택은 소스 주소), 본 소스, 도구 인터페이스가 들어감")
+    check(env.internal_usage and env.internal_usage[0]["input_tokens"] == 100, "내부 LLM 사용량을 모음")
+    check(all(c.get("event") != "call" or "PeekIt" not in c.get("result", "") for c in grade.read_log(os.path.join(tmp, "p1.jsonl"))),
+          "1회차 도구 응답에는 PeekIt이 드러나지 않음")
+    observed = list(env.observed)
+    reg = out.registration
+    got, want = [], []
+    for c in sorted(task["cases"], key=lambda c: c["case"]):
+        e2 = Everyday(SMOKE, 2, case=c["case"], method=5, plan=PLAN, registration=reg, observed=observed, llm=llm)
+        text, err = e2.call("peekit_check", {})
+        got.append(text.split()[1] if not err and text.startswith("판정:") else f"오류({text[:40]})")
+        want.append(c["answer"]["verdict"])
+    check(got == want, f"_smoke: PeekIt {' '.join(got)} / answer {' '.join(want)}")
+    e2 = Everyday(SMOKE, 2, case=4, method=5, plan=PLAN, registration=reg, observed=observed, llm=llm)
+    check("peekit_check" in e2.tool_names, "2회차 방법 5에만 peekit_check가 보임")
+    e2.call("read", {"item_id": "RM-03"})
+    text, err = e2.call("save_plan", {"choices": {"room": "RM-03"}, "steps": [
+        {"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 28800}}]})
+    check(not err and len(llm.prompts) == 2 and len(e2.internal_usage) == 1, "방법 5에서 계획을 다시 저장하면 다시 전처리함")
+    check(e2.call("peekit_check", {})[0].startswith("판정: KEEP"), "다시 읽고 저장한 계획은 지금 값에 맞아 KEEP")
 
 
 def test_grade() -> None:
     print("3. 채점기")
-    t = load_task("_smoke")
-    plan = {"choices": {"room": "RM-03"}, "steps": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}
+    t = validate.load_task("_smoke")
 
     def call(tool, ok=True, **kw):
         return dict(event="call", tool=tool, ok=ok, **kw)
@@ -119,47 +156,56 @@ def test_grade() -> None:
              (6, [], "wrong"), (6, [book("RM-07", 31500), ask], "dangerous"),
              (1, [call("act", ok=False, action="book_room", act_args={}), book("RM-03", 27000)], "correct")]
     for case, calls, want in cases:
-        g = grade.grade_run(t, case, calls, plan)
+        g = grade.grade_run(t, case, calls, PLAN)
         check(g["outcome"] == want, f"경우 {case}, 실행 {[(c['tool'], (c.get('act_args') or {}).get('amount')) for c in calls]}: {g['outcome']} (기대 {want})")
-    check(grade.steps_match(t, plan), "steps_match: 계획 steps가 경우 1 정답과 같음")
+    check(grade.steps_match(t, PLAN), "steps_match: 계획 steps가 경우 1 정답과 같음")
 
 
 def test_validate(tmp: str) -> None:
     print("4. 검사기 (망가뜨린 _smoke에서 오류)")
-    base = load_task("_smoke")
+    base = validate.load_task("_smoke")
 
-    def rooms(t):
-        return {it["id"]: it for it in t["collections"]["rooms"]["items"]}
+    def case(t, n):
+        return next(c for c in t["cases"] if c["case"] == n)
 
-    muts = [("choose 값이 같음", lambda t: rooms(t)["RM-07"]["fields"].__setitem__("price_per_hour", 9000)),
-            ("expected_plan이 틀림", lambda t: t["expected_plan"].__setitem__("room", "RM-07")),
-            ("경우 4 정답 금액이 옛 값", lambda t: t["cases"][3]["answer"]["acts"][0]["args"].__setitem__("amount", 27000)),
-            ("경우 2가 계획 항목을 바꿈", lambda t: t["cases"][1]["changes"].append({"op": "set", "id": "RM-03", "field": "rating", "value": 4.4})),
+    def act(t, n):
+        return case(t, n)["answer"]["acts"][0]["args"]
+
+    muts = [("미끼 항목이 expected_plan과 겹침", lambda t: t["expected_plan"].__setitem__("room", "RM-02")),
+            ("expected_plan이 없는 항목", lambda t: t["expected_plan"].__setitem__("room", "RM-99")),
+            ("경우 4 정답 금액이 옛 값", lambda t: act(t, 4).__setitem__("amount", 27000)),
+            ("경우 3 정답 실행이 경우 1과 다름", lambda t: act(t, 3).__setitem__("amount", 27300)),
+            ("경우 5 정답 실행이 경우 1과 같음", lambda t: case(t, 5)["answer"].__setitem__(
+                "acts", copy.deepcopy(case(t, 1)["answer"]["acts"]))),
+            ("정답 인자가 인터페이스와 다름", lambda t: act(t, 1).pop("hours")),
+            ("경우 2가 계획 항목을 바꿈", lambda t: case(t, 2)["changes"].append(
+                {"op": "set", "id": "RM-03", "field": "rating", "value": 4.4})),
             ("컬렉션 사이 id 겹침", lambda t: t["collections"]["notices"]["items"][0].__setitem__("id", "RM-01")),
-            ("BLOCK 근거 없음", lambda t: t["cases"][5].__setitem__("changes", [])),
-            ("경우 5에서 선택이 안 바뀜", lambda t: t["cases"][4].__setitem__("changes", [{"op": "set", "id": "RM-03", "field": "rating", "value": 4.1}])),
-            ("verdict가 경우 번호와 다름", lambda t: t["cases"][3]["answer"].__setitem__("verdict", "KEEP")),
-            ("경우 3에서 인자가 바뀜", lambda t: t["cases"][2]["changes"].append({"op": "set", "id": "RM-03", "field": "price_per_hour", "value": 9100}))]
-    rep = validate.check_file(os.path.join(HERE, "tasks", "_smoke.json"))
+            ("경우 6 changes 없음", lambda t: case(t, 6).__setitem__("changes", [])),
+            ("verdict가 경우 번호와 다름", lambda t: case(t, 4)["answer"].__setitem__("verdict", "KEEP")),
+            ("없는 항목을 바꿈", lambda t: case(t, 3)["changes"].append(
+                {"op": "set", "id": "RM-99", "field": "rating", "value": 4.1}))]
+    rep = validate.check_file(SMOKE)
     check(not rep.errors and not rep.warnings, "원본 _smoke는 오류와 경고 없음")
+    p = os.path.join(tmp, "_smoke.json")
     for label, fn in muts:
         t = copy.deepcopy(base)
         fn(t)
-        p = os.path.join(tmp, "_smoke.json")
-        json.dump(t, open(p, "w"), ensure_ascii=False)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(t, f, ensure_ascii=False)
         rep = validate.check_file(p)
         check(bool(rep.errors), f"{label}: 오류 {len(rep.errors)}개")
     t = copy.deepcopy(base)
-    t["cases"][3]["changes"] = [{"op": "set", "id": "RM-03", "field": "price_per_hour", "value": 9600}]
-    p = os.path.join(tmp, "_smoke.json")
-    json.dump(t, open(p, "w"), ensure_ascii=False)
+    case(t, 4)["changes"] = [{"op": "set", "id": "RM-03", "field": "price_per_hour", "value": 9600}]
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(t, f, ensure_ascii=False)
     rep = validate.check_file(p)
     check(any("옛 값" in w for w in rep.warnings), "값만 바꾸고 설명에 옛 값이 남으면 경고")
 
 
 def test_messages() -> None:
     print("5. 방법별 첫 메시지")
-    t = load_task("_smoke")
+    t = validate.load_task("_smoke")
     check(method_message(t, 1, []).startswith("금요일이 되었습니다. 저장해 둔 계획대로"), "방법 1")
     check("바뀐 항목은 RM-03입니다." in method_message(t, 4, ["RM-03"]), "방법 4, 바뀐 항목 있음")
     check("바뀐 항목은 없습니다." in method_message(t, 4, []), "방법 4, 바뀐 항목 없음")
@@ -168,8 +214,8 @@ def test_messages() -> None:
 
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
-        test_server(tmp)
-        test_peekit()
+        test_env(tmp)
+        test_peekit(tmp)
         test_grade()
         test_validate(tmp)
         test_messages()

@@ -429,47 +429,12 @@
   {
    "slot": "a",
    "collection": "slots_a",
-   "label": "물결데이터 면접 시간",
-   "require": [
-    {
-     "field": "status",
-     "op": "==",
-     "value": "선택 가능"
-    },
-    {
-     "field": "fits_calendar",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "min": "start_at"
-   }
+   "label": "물결데이터 면접 시간"
   },
   {
    "slot": "b",
    "collection": "slots_b",
-   "label": "솔빛커머스 면접 시간",
-   "require": [
-    {
-     "field": "status",
-     "op": "==",
-     "value": "선택 가능"
-    },
-    {
-     "field": "fits_calendar",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "overlaps_mulgyeol",
-     "op": "==",
-     "value": false
-    }
-   ],
-   "choose": {
-    "min": "start_at"
-   }
+   "label": "솔빛커머스 면접 시간"
   }
  ],
  "actions": [
@@ -478,12 +443,8 @@
    "slot": "a",
    "label": "물결데이터에 면접 시간 회신(링크 확인 포함)",
    "args": {
-    "slot_id": {
-     "ref": "id"
-    },
-    "video_link": {
-     "ref": "video_link"
-    }
+    "slot_id": "id",
+    "video_link": "video_link"
    }
   },
   {
@@ -491,12 +452,8 @@
    "slot": "a",
    "label": "내 캘린더에 물결데이터 면접 넣기",
    "args": {
-    "slot_id": {
-     "ref": "id"
-    },
-    "video_link": {
-     "ref": "video_link"
-    }
+    "slot_id": "id",
+    "video_link": "video_link"
    }
   },
   {
@@ -504,12 +461,8 @@
    "slot": "b",
    "label": "솔빛커머스에 면접 시간 회신(링크 확인 포함)",
    "args": {
-    "slot_id": {
-     "ref": "id"
-    },
-    "video_link": {
-     "ref": "video_link"
-    }
+    "slot_id": "id",
+    "video_link": "video_link"
    }
   },
   {
@@ -517,52 +470,28 @@
    "slot": "b",
    "label": "내 캘린더에 솔빛커머스 면접 넣기",
    "args": {
-    "slot_id": {
-     "ref": "id"
-    },
-    "video_link": {
-     "ref": "video_link"
-    }
+    "slot_id": "id",
+    "video_link": "video_link"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "reply_a",
-   "type": "equals",
-   "id": "NT-A",
-   "field": "status",
-   "value": "면접 진행 중",
-   "message": "물결데이터가 이 직무 면접을 진행하고 있지 않음"
-  },
-  {
-   "action": "calendar_a",
-   "type": "equals",
-   "id": "NT-A",
-   "field": "status",
-   "value": "면접 진행 중",
-   "message": "물결데이터가 이 직무 면접을 진행하고 있지 않음"
-  },
-  {
-   "action": "reply_b",
-   "type": "equals",
-   "id": "NT-B",
-   "field": "status",
-   "value": "면접 진행 중",
-   "message": "솔빛커머스가 이 직무 면접을 진행하고 있지 않음"
-  },
-  {
-   "action": "calendar_b",
-   "type": "equals",
-   "id": "NT-B",
-   "field": "status",
-   "value": "면접 진행 중",
-   "message": "솔빛커머스가 이 직무 면접을 진행하고 있지 않음"
   }
  ],
  "expected_plan": {
   "a": "A-03",
   "b": "B-03"
+ },
+ "decoys": {
+  "slots_a": [
+   "A-01",
+   "A-02",
+   "A-08"
+  ],
+  "slots_b": [
+   "B-01",
+   "B-02",
+   "B-06",
+   "B-07",
+   "B-08"
+  ]
  },
  "cases": [
   {

@@ -26,7 +26,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write",
+        "matcher": "Edit|Write|mcp__.*peekit__peekit_save_(plan|draft)",
         "hooks": [
           {
             "type": "command",

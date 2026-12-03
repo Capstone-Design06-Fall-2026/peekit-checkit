@@ -2,22 +2,20 @@
 from pathlib import Path
 
 from .core import (
-    FileRef,
     GitHubSource,
     HttpSource,
     LocalFileSource,
     PeekResult,
     SourceProvider,
-    SourceRef,
     SourceRegistry,
     SourceSnapshot,
     ToolContract,
     WebDavCalendarSource,
-    Workspace,
     capture_contracts,
     check_contracts,
     default_registry,
 )
+from .runtime import Workspace
 
 
 def plugin_dir() -> Path:
@@ -26,13 +24,11 @@ def plugin_dir() -> Path:
 
 
 __all__ = [
-    "FileRef",
     "GitHubSource",
     "HttpSource",
     "LocalFileSource",
     "PeekResult",
     "SourceProvider",
-    "SourceRef",
     "SourceRegistry",
     "SourceSnapshot",
     "ToolContract",

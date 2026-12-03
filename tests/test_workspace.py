@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -10,9 +11,22 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from peekit_checkit import FileRef, Workspace, plugin_dir
+from fake_llm import FakeLLM, condition, spec, value, watch
+from peekit_checkit import Workspace, plugin_dir
 from peekit_checkit.core.evidence import OutsideWorkspace
-from peekit_checkit.core import start
+from peekit_checkit.runtime import start
+
+REQUEST = "설정 파일의 제한 시간을 README에 적어 줘."
+# What the internal model writes for that request: the README states the configured timeout.
+TIMEOUT = spec(bindings=[value("timeout", "settings.json", "/timeout_seconds")])
+
+
+def command(line: str) -> list[str]:
+    """The manifest runs python3. Use this interpreter where that name does not exist."""
+    argv = shlex.split(line)
+    if argv[0] == "python3" and shutil.which("python3") is None:
+        argv[0] = sys.executable
+    return argv
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -30,7 +44,7 @@ class WorkspaceTests(unittest.TestCase):
         self.write_config(30)
         self.target = self.root / "README.md"
         self.target.write_text("30초\n")
-        self.ref = FileRef("settings.json", "/timeout_seconds")
+        self.llm = FakeLLM(TIMEOUT)
 
     def write_config(self, timeout, theme="light"):
         self.config = self.root / "settings.json"
@@ -78,10 +92,18 @@ class WorkspaceTests(unittest.TestCase):
                 start.interpreter()
             lookup.assert_called_once_with("peekit-checkit")
 
-    def bind(self, refs=None):
+    def save(self, session, target="README.md", action="기본 제한 시간 수정", values=None, revision=0, **kw):
+        values = {"timeout": json.loads(self.config.read_text())["timeout_seconds"]} if values is None else values
+        return self.work.save_plan(self.llm, session=session, target=target, action=action,
+                                   sources=["settings.json"], request=REQUEST, values=values,
+                                   revision=revision, **kw)["revision"]
+
+    def bind(self, rules=None, values=None):
+        if rules is not None:
+            self.llm = FakeLLM(rules)
         self.read("first", self.target)
         self.read("first", self.config)
-        return self.work.checkpoint("first", "README.md", "기본 제한 시간 수정", [self.ref] if refs is None else refs)
+        return self.save("first", values=values)
 
     def test_keeps_unrelated_field_and_refreshes_only_bound_field(self):
         self.assertEqual(self.bind(), 1)
@@ -90,18 +112,20 @@ class WorkspaceTests(unittest.TestCase):
         self.write_config(60, "unrelated")
         result, = self.work.resume()
         self.assertEqual(result["verdict"], "REFRESH")
-        self.assertEqual([(x["pointer"], x["value"]) for x in result["changes"]], [("/timeout_seconds", 60)])
+        self.assertEqual([(x["path"], x["pointer"], x["value"]) for x in result["changes"]],
+                         [("settings.json", "/timeout_seconds", {"timeout": 60})])
         self.assertNotIn("unrelated", json.dumps(result))
         self.assertEqual(self.work.begin_write("next", "edit", "README.md"), result)
         self.read("next", self.config)
-        self.assertEqual(self.work.checkpoint("next", "README.md", result["action"], [self.ref], 1), 2)
+        self.assertEqual(self.save("next", action=result["action"], revision=1), 2)
         self.assertIsNone(self.work.begin_write("next", "new-call", "README.md"))
         self.target.write_text("60초\n")
         self.work.finish_write("next", "new-call", True)
         self.assertEqual(self.work.resume(), [])
 
-    def test_condition_whole_file_missing_and_bad_pointer(self):
-        self.bind([FileRef("settings.json", "/timeout_seconds", "condition"), FileRef("settings.json", "/a~1b/~0n/0")])
+    def test_watch_condition_missing_value_and_whole_file(self):
+        self.bind(spec(watches=[watch("settings.json", "/timeout_seconds")],
+                       bindings=[value("marker", "settings.json", "/a~1b/~0n/0")]), values={"marker": None})
         self.write_config(60)
         self.assertEqual(self.work.resume()[0]["verdict"], "REPLAN")
         self.config.write_text('{"timeout_seconds": 60}')
@@ -109,23 +133,70 @@ class WorkspaceTests(unittest.TestCase):
         self.config.unlink()
         self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
         self.write_config(30)
+        self.llm = FakeLLM(spec(watches=[watch("settings.json")]))
         self.read("other", self.config)
-        self.work.checkpoint("other", "notes.md", "노트 작성", [FileRef("settings.json")])
+        self.save("other", target="notes.md", action="노트 작성", values={})
         self.write_config(30, "dark")
         self.assertEqual(next(x for x in self.work.resume() if x["target"] == "notes.md")["verdict"], "REPLAN")
-        for bad in ("field", "/bad~2escape"):
-            with self.assertRaises(ValueError):
-                FileRef("settings.json", bad)
+        self.llm = FakeLLM(spec(conditions=[condition("settings.json", "/theme", "==", "dark", "어두운 테마일 때만")]))
+        self.read("other", self.config)
+        self.save("other", target="theme.md", action="테마 안내", values={})
+        self.write_config(30, "light")
+        theme = next(x for x in self.work.resume() if x["target"] == "theme.md")
+        self.assertEqual(theme["verdict"], "BLOCK")
+        self.assertIn("어두운 테마일 때만", theme["changes"][0]["reason"])
+
+    def test_preprocessing_failure_is_stored_and_blocks(self):
+        self.read("s", self.target)
+        self.read("s", self.config)
+        wrong = spec(bindings=[value("timeout", "settings.json", "/missing")])
+        saved = self.work.save_plan(FakeLLM(wrong), session="s", target="README.md", action="기본값",
+                                    sources=["settings.json"], request=REQUEST, values={"timeout": 30})
+        self.assertFalse(saved["registered"])
+        self.assertIn("/missing", saved["errors"][0])
+        self.assertEqual(len(saved["usage"]), 2)
+        blocked, = self.work.resume()
+        self.assertEqual(blocked["verdict"], "BLOCK")
+        self.assertIn("전처리 실패", blocked["changes"][0]["reason"])
+        self.assertEqual(self.work.begin_write("s", "id", "README.md")["verdict"], "BLOCK")
+        with self.assertRaisesRegex(ValueError, "요청"):
+            self.work.save_plan(self.llm, session="s", target="README.md", action="기본값",
+                                sources=["settings.json"], request=" ", revision=1)
+        self.assertEqual(self.save("s", revision=1), 2)
+        self.assertEqual(self.work.resume()[0]["verdict"], "KEEP")
+        prompt = self.llm.prompts[-1]
+        self.assertIn(REQUEST, prompt)
+        self.assertIn('uri="settings.json"', prompt)
+        self.assertIn("README.md", prompt)
+
+    def test_old_records_become_gaps(self):
+        self.work.set_enabled(True)
+        self.work.db_file.unlink(missing_ok=True)
+        old = sqlite3.connect(self.work.db_file)
+        with old:
+            old.execute("""CREATE TABLE plans (target TEXT PRIMARY KEY, revision INTEGER NOT NULL, label TEXT NOT NULL,
+                           baseline TEXT, sources TEXT NOT NULL, pending INTEGER NOT NULL)""")
+            old.execute("INSERT INTO plans VALUES ('README.md', 3, '기본값', NULL, '[]', 1)")
+            old.execute("PRAGMA user_version=4")
+        old.close()
+        gap, = self.work.resume()
+        self.assertEqual((gap["target"], gap["verdict"]), ("README.md", "BLOCK"))
+        self.assertIn("peekit_save_plan", gap["changes"][0]["reason"])
+        self.read("s", self.target)
+        self.read("s", self.config)
+        self.assertEqual(self.save("s"), 1)
+        self.assertEqual(self.work.resume()[0]["verdict"], "KEEP")
 
     def test_unobserved_partial_changed_or_retargeted_files(self):
         self.read("s", self.target)
         self.assertFalse(self.work.observe("s", "settings.json", "just a part"))
         with self.assertRaises(ValueError):
-            self.work.checkpoint("s", "README.md", "기본값", [self.ref])
+            self.save("s", values={})
         self.read("s", self.config)
         self.write_config(42)
         with self.assertRaises(ValueError):
-            self.work.checkpoint("s", "README.md", "기본값", [self.ref])
+            self.save("s", values={})
+        self.assertEqual(self.llm.prompts, [])
         with self.assertRaises(OutsideWorkspace):
             self.work.observe("s", str(self.root.parent / "elsewhere.txt"), "")
         self.bind()
@@ -145,7 +216,7 @@ class WorkspaceTests(unittest.TestCase):
         self.target.write_text("다른 편집자의 작업")
         self.assertEqual(self.work.begin_write("s", "id", "README.md")["verdict"], "BLOCK")
         self.read("s", self.target)
-        self.work.checkpoint("s", "README.md", "새 대상 재검토", [self.ref], 1)
+        self.save("s", action="새 대상 재검토", revision=1)
         def reserve(session):
             try:
                 return self.work.begin_write(session, session, "README.md") is None
@@ -176,7 +247,7 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.work.begin_write("s", "stale", "README.md")
         self.read("s", self.config)
-        self.work.checkpoint("s", "new.md", "새 문장", [self.ref], task_id="2")
+        self.save("s", target="new.md", action="새 문장", task_id="2")
         self.assertEqual(self.work.resume()[0]["target"], "new.md")
         self.work.close_task("s", "2", deleted=True)
         self.assertEqual(self.work.resume(), [])
@@ -184,7 +255,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_native_completion_needs_matching_write_and_task(self):
         self.read("s", self.target)
         self.read("s", self.config)
-        self.work.checkpoint("s", "README.md", "기본값", [self.ref], task_id="2")
+        self.save("s", action="기본값", task_id="2")
         self.work.close_task("s", "2", deleted=False)
         self.assertEqual(len(self.work.resume()), 1)
         self.work.begin_write("s", "first", "README.md")
@@ -198,44 +269,58 @@ class WorkspaceTests(unittest.TestCase):
     def test_commands_from_installed_hook_manifest(self):
         root = plugin_dir()
         hooks = json.loads((root / "hooks/hooks.json").read_text())["hooks"]
-        def invoke(event, tool=None, args=None, response=None, session="one", call="id"):
-            command = hooks[event][0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(root))
+        def invoke(event, tool=None, args=None, response=None, session="one", call="id", prompt=None):
+            line = hooks[event][0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(root))
             data = dict(hook_event_name=event, cwd=str(self.root), session_id=session, tool_use_id=call,
                         tool_name=tool, tool_input=args or {}, tool_response=response or {})
-            run = subprocess.run(shlex.split(command), cwd=self.root, input=json.dumps(data),
-                                 text=True, capture_output=True, check=True,
-                                 env={"PATH":os.environ["PATH"], "CLAUDE_PROJECT_DIR":str(self.root), **self.state_env})
+            if prompt is not None:
+                data["prompt"] = prompt
+            run = subprocess.run(command(line), cwd=self.root, input=json.dumps(data, ensure_ascii=False),
+                                 text=True, encoding="utf-8", capture_output=True,
+                                 env={"PATH":os.environ["PATH"], "CLAUDE_PROJECT_DIR":str(self.root), **self.state_env,
+                                      **{k: os.environ[k] for k in ("SYSTEMROOT", "USERPROFILE") if k in os.environ}})
+            self.assertEqual(run.returncode, 0, run.stderr)
             return json.loads(run.stdout or "{}").get("hookSpecificOutput", {})
         legacy = self.root / ".peekit"
         legacy.mkdir()
         (legacy / "workspace.sqlite3").write_text("작업 기록 보관본")
-        self.assertEqual(invoke("UserPromptSubmit"), {})
+        self.assertEqual(invoke("UserPromptSubmit", prompt=REQUEST), {})
         self.assertEqual(invoke("PreToolUse", "Edit", {"file_path": str(self.target)}), {})
         self.assertFalse(self.work.db_file.exists())
         self.work.set_enabled(True)
-        self.assertIn("TaskCreate", invoke("UserPromptSubmit")["additionalContext"])
-        self.assertEqual(invoke("UserPromptSubmit"), {})
-        args = {"subject":"기본값 문서", "metadata":{"peekit":{"target":"README.md","sources":[
-                {"path":"settings.json","pointer":"/timeout_seconds"}]}}}
-        # A declared but unobserved source prevents the native write even after a restart.
-        err = invoke("PostToolUse", "TaskCreate", args, {"task":{"id":"1"}})
-        self.assertIn("확인 필요", err["additionalContext"])
-        self.assertNotIn("README.md", err["additionalContext"])
+        self.assertIn("peekit_save_plan", invoke("UserPromptSubmit", prompt=REQUEST)["additionalContext"])
+        self.assertEqual(invoke("UserPromptSubmit", prompt="README도 같이 고쳐 줘."), {})
+        self.assertEqual(invoke("PostToolUse", "TaskCreate", {"subject": "기본값 문서"}, {"task": {"id": "1"}}), {})
+        # The save tool gets the user's words and the session from the hook, whatever the agent passed.
+        save = {"target": "README.md", "action": "기본값 문서", "sources": ["settings.json"],
+                "values": {"timeout": 30}, "task_id": "1", "request": "에이전트가 요약한 요청", "session": "fake"}
+        injected = invoke("PreToolUse", "mcp__plugin_peekit_peekit__peekit_save_plan", save)["updatedInput"]
+        self.assertEqual(injected["request"], REQUEST + "\n\nREADME도 같이 고쳐 줘.")
+        self.assertEqual((injected["session"], injected["values"]), ("one", {"timeout": 30}))
+        draft = invoke("PreToolUse", "mcp__peekit__peekit_save_draft", {"posting": "공고.json"})["updatedInput"]
+        self.assertEqual((draft["request"], "session" in draft), (injected["request"], False))
+        # A source the session has not read prevents the save, and the edit stays guarded after a restart.
+        def server_save():
+            return self.work.save_plan(self.llm, session=injected["session"], target=injected["target"],
+                                       action=injected["action"], sources=injected["sources"],
+                                       request=injected["request"], values=injected["values"],
+                                       task_id=injected["task_id"])
+        with self.assertRaisesRegex(ValueError, "다시 읽어"):
+            server_save()
         write = {"file_path":str(self.target)}
-        self.assertEqual(invoke("PreToolUse","Write",write,session="two")["permissionDecision"], "deny")
         for path in (self.target,self.config):
             info = {"type":"text","file":{"filePath":str(path),"content":path.read_text().rstrip("\n"),
                     "numLines":1,"startLine":1,"totalLines":1}}
             self.assertEqual(invoke("PostToolUse","Read",{"file_path":str(path)},info), {})
-        ok = invoke("PostToolUse","TaskUpdate",args,{"success":True})
-        self.assertIn("revision 1",ok["additionalContext"])
-        self.assertNotIn("README.md", ok["additionalContext"])
+        self.assertEqual(server_save()["revision"], 1)
+        self.assertEqual(invoke("PreToolUse","Write",write,call="ok"), {})
+        invoke("PostToolUseFailure","Write",write,call="ok")
         self.write_config("보통 속도")
-        resumed = invoke("UserPromptSubmit",session="two")["additionalContext"]
+        resumed = invoke("UserPromptSubmit",session="two",prompt="이어서 해 줘")["additionalContext"]
         self.assertIn("REFRESH",resumed)
         for item in ("보통 속도", "기본값 문서", "timeout_seconds", "README.md"):
             self.assertNotIn(item, resumed)
-        self.assertEqual(invoke("UserPromptSubmit",session="two"), {})
+        self.assertEqual(invoke("UserPromptSubmit",session="two",prompt="이어서 해 줘"), {})
         denied = invoke("PreToolUse","Edit",write,session="two")
         self.assertEqual(denied["permissionDecision"], "deny")
         self.assertIn("REFRESH", denied["permissionDecisionReason"])

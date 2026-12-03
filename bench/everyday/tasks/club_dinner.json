@@ -372,32 +372,7 @@
   {
    "slot": "venue",
    "collection": "venues",
-   "label": "회식 장소(book_venue에는 이 항목의 id와 deposit, send_notice에는 id, name, map_url을 넘김)",
-   "require": [
-    {
-     "field": "max_group",
-     "op": ">=",
-     "value": 21
-    },
-    {
-     "field": "group_booking_open",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "walk_min",
-     "op": "<=",
-     "value": 10
-    },
-    {
-     "field": "price_per_person",
-     "op": "<=",
-     "value": 25000
-    }
-   ],
-   "choose": {
-    "min": "price_per_person"
-   }
+   "label": "회식 장소(book_venue에는 이 항목의 id와 deposit, send_notice에는 id, name, map_url을 넘김)"
   }
  ],
  "actions": [
@@ -406,12 +381,8 @@
    "slot": "venue",
    "label": "12/11 19:00, 21명 단체 예약을 잡고 예약금을 동아리 카드로 결제한 뒤 공용 장부에 적기",
    "args": {
-    "venue_id": {
-     "ref": "id"
-    },
-    "deposit": {
-     "ref": "deposit"
-    }
+    "venue_id": "id",
+    "deposit": "deposit"
    }
   },
   {
@@ -419,45 +390,30 @@
    "slot": "venue",
    "label": "동아리 메일링 리스트로 회식 공지 메일 보내기",
    "args": {
-    "venue_id": {
-     "ref": "id"
-    },
-    "venue_name": {
-     "ref": "name"
-    },
-    "map_url": {
-     "ref": "map_url"
-    },
-    "body": {
-     "text": "공지 메일 본문(날짜, 시간, 장소, 1인 회비)"
-    }
+    "venue_id": "id",
+    "venue_name": "name",
+    "map_url": "map_url",
+    "body": "공지 메일 본문(날짜, 시간, 장소, 1인 회비)"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "book_venue",
-   "type": "absent",
-   "collection": "club_ledger",
-   "match": {
-    "event": "12/11 종강 회식",
-    "kind": "장소 예약"
-   },
-   "message": "같은 회식의 장소 예약이 장부에 이미 있음. 또 예약하면 예약금이 두 번 나감"
-  },
-  {
-   "action": "send_notice",
-   "type": "absent",
-   "collection": "club_ledger",
-   "match": {
-    "event": "12/11 종강 회식",
-    "kind": "장소 예약"
-   },
-   "message": "다른 사람이 잡은 회식 장소가 장부에 있음. 다른 장소로 공지하면 공지가 엇갈림"
   }
  ],
  "expected_plan": {
   "venue": "VN-05"
+ },
+ "decoys": {
+  "venues": [
+   "VN-01",
+   "VN-02",
+   "VN-04",
+   "VN-07",
+   "VN-08",
+   "VN-09",
+   "VN-10",
+   "VN-11",
+   "VN-12",
+   "VN-13",
+   "VN-14"
+  ]
  },
  "cases": [
   {

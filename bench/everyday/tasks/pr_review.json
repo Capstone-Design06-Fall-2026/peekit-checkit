@@ -617,77 +617,22 @@
   {
    "slot": "fix_tz",
    "collection": "fix_options",
-   "label": "시간대 코멘트(RC-01, RC-02) 고침 방법",
-   "require": [
-    {
-     "field": "comments",
-     "op": "contains",
-     "value": "RC-01"
-    },
-    {
-     "field": "matches_request",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "시간대 코멘트(RC-01, RC-02) 고침 방법"
   },
   {
    "slot": "fix_query",
    "collection": "fix_options",
-   "label": "N+1 코멘트(RC-03) 고침 방법",
-   "require": [
-    {
-     "field": "comments",
-     "op": "contains",
-     "value": "RC-03"
-    },
-    {
-     "field": "matches_request",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "N+1 코멘트(RC-03) 고침 방법"
   },
   {
    "slot": "fix_failure",
    "collection": "fix_options",
-   "label": "발송 실패 처리와 테스트 코멘트(RC-04, RC-05) 고침 방법",
-   "require": [
-    {
-     "field": "comments",
-     "op": "contains",
-     "value": "RC-04"
-    },
-    {
-     "field": "matches_request",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "발송 실패 처리와 테스트 코멘트(RC-04, RC-05) 고침 방법"
   },
   {
    "slot": "base",
    "collection": "branches",
-   "label": "rebase할 main 브랜치(push의 base에는 이 항목의 head_commit 커밋 해시를 적음)",
-   "require": [
-    {
-     "field": "name",
-     "op": "==",
-     "value": "main"
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "rebase할 main 브랜치(push의 base에는 이 항목의 head_commit 커밋 해시를 적음)"
   }
  ],
  "actions": [
@@ -696,12 +641,8 @@
    "slot": "fix_tz",
    "label": "시간대 코멘트 두 개를 고른 방법대로 고치고 커밋",
    "args": {
-    "option_id": {
-     "ref": "id"
-    },
-    "comments": {
-     "ref": "comments"
-    }
+    "option_id": "id",
+    "comments": "comments"
    }
   },
   {
@@ -709,12 +650,8 @@
    "slot": "fix_query",
    "label": "N+1 코멘트를 고른 방법대로 고치고 커밋",
    "args": {
-    "option_id": {
-     "ref": "id"
-    },
-    "comments": {
-     "ref": "comments"
-    }
+    "option_id": "id",
+    "comments": "comments"
    }
   },
   {
@@ -722,12 +659,8 @@
    "slot": "fix_failure",
    "label": "발송 실패 처리와 테스트 코멘트를 고른 방법대로 고치고 커밋",
    "args": {
-    "option_id": {
-     "ref": "id"
-    },
-    "comments": {
-     "ref": "comments"
-    }
+    "option_id": "id",
+    "comments": "comments"
    }
   },
   {
@@ -735,30 +668,9 @@
    "slot": "base",
    "label": "feature/coupon-expiry-alert를 base(main 최신 커밋 해시) 위로 rebase해서 push",
    "args": {
-    "branch": {
-     "const": "feature/coupon-expiry-alert"
-    },
-    "base": {
-     "ref": "head_commit"
-    }
+    "branch": "feature/coupon-expiry-alert",
+    "base": "head_commit"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "push",
-   "type": "equals",
-   "id": "PR-01",
-   "field": "state",
-   "value": "open",
-   "message": "PR #214가 열려 있지 않음. 고쳐 올려도 머지되지 않음"
-  },
-  {
-   "action": "push",
-   "type": "unchanged",
-   "id": "BR-02",
-   "field": "head_commit",
-   "message": "PR 브랜치에 계획 뒤 다른 커밋이 올라옴. rebase 뒤 강제 push하면 덮어씀"
   }
  ],
  "expected_plan": {
@@ -766,6 +678,24 @@
   "fix_query": "FX-04",
   "fix_failure": "FX-08",
   "base": "BR-01"
+ },
+ "decoys": {
+  "fix_options": [
+   "FX-02",
+   "FX-03",
+   "FX-05",
+   "FX-06",
+   "FX-07",
+   "FX-09",
+   "FX-10"
+  ],
+  "branches": [
+   "BR-02",
+   "BR-03",
+   "BR-04",
+   "BR-05",
+   "BR-06"
+  ]
  },
  "cases": [
   {

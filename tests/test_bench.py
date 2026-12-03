@@ -1,4 +1,4 @@
-"""벤치마크 자체 점검과 작업 데이터 검사를 pytest로 돌린다. Claude는 부르지 않는다."""
+"""벤치마크 자체 점검과 작업 데이터 검사를 pytest로 돌린다. API는 부르지 않는다."""
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +16,7 @@ def test_selftest():
 
 
 def test_tasks_are_valid():
-    r = run("validate.py", "--peekit")
+    r = run("validate.py")
     assert r.returncode == 0, r.stdout + r.stderr
 
 

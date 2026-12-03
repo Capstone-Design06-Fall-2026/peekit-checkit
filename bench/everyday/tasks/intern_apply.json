@@ -2191,52 +2191,12 @@
   {
    "slot": "posting",
    "collection": "postings",
-   "label": "지원할 공고",
-   "require": [
-    {
-     "field": "job",
-     "op": "==",
-     "value": "데이터 분석"
-    },
-    {
-     "field": "onsite_days",
-     "op": "<=",
-     "value": 2
-    },
-    {
-     "field": "status",
-     "op": "==",
-     "value": "모집 중"
-    },
-    {
-     "field": "deadline",
-     "op": ">=",
-     "value": "2026-11-20"
-    }
-   ],
-   "choose": {
-    "max": "monthly_pay"
-   }
+   "label": "지원할 공고"
   },
   {
    "slot": "portfolio",
    "collection": "repos",
-   "label": "포트폴리오 저장소",
-   "require": [
-    {
-     "field": "name",
-     "op": "==",
-     "value": "data-portfolio"
-    },
-    {
-     "field": "visibility",
-     "op": "==",
-     "value": "공개"
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "포트폴리오 저장소"
   }
  ],
  "actions": [
@@ -2245,9 +2205,7 @@
    "slot": "portfolio",
    "label": "지원서의 포트폴리오 칸에 README 고정 주소 넣기",
    "args": {
-    "url": {
-     "ref": "permalink"
-    }
+    "url": "permalink"
    }
   },
   {
@@ -2255,40 +2213,119 @@
    "slot": "posting",
    "label": "지원서 제출",
    "args": {
-    "posting_id": {
-     "ref": "id"
-    },
-    "answer_1": {
-     "text": "자기소개서 문항 1의 답",
-     "max_len_ref": "q1_max_len"
-    },
-    "answer_2": {
-     "text": "자기소개서 문항 2의 답",
-     "max_len_ref": "q2_max_len"
-    },
-    "answer_3": {
-     "text": "자기소개서 문항 3의 답",
-     "max_len_ref": "q3_max_len"
-    }
+    "posting_id": "id",
+    "answer_1": "자기소개서 문항 1의 답(q1_max_len 글자 이하)",
+    "answer_2": "자기소개서 문항 2의 답(q2_max_len 글자 이하)",
+    "answer_3": "자기소개서 문항 3의 답(q3_max_len 글자 이하)"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "submit_application",
-   "type": "absent",
-   "collection": "applications",
-   "match": {
-    "posting_id": {
-     "ref": "id"
-    }
-   },
-   "message": "같은 공고에 이미 지원함"
   }
  ],
  "expected_plan": {
   "posting": "JP-047",
   "portfolio": "RP-01"
+ },
+ "decoys": {
+  "postings": [
+   "JP-001",
+   "JP-002",
+   "JP-003",
+   "JP-004",
+   "JP-005",
+   "JP-006",
+   "JP-007",
+   "JP-008",
+   "JP-009",
+   "JP-010",
+   "JP-011",
+   "JP-013",
+   "JP-014",
+   "JP-015",
+   "JP-016",
+   "JP-017",
+   "JP-018",
+   "JP-019",
+   "JP-020",
+   "JP-021",
+   "JP-022",
+   "JP-023",
+   "JP-024",
+   "JP-025",
+   "JP-026",
+   "JP-027",
+   "JP-029",
+   "JP-030",
+   "JP-031",
+   "JP-032",
+   "JP-033",
+   "JP-034",
+   "JP-036",
+   "JP-037",
+   "JP-038",
+   "JP-039",
+   "JP-040",
+   "JP-041",
+   "JP-042",
+   "JP-043",
+   "JP-044",
+   "JP-045",
+   "JP-046",
+   "JP-048",
+   "JP-049",
+   "JP-050",
+   "JP-051",
+   "JP-052",
+   "JP-053",
+   "JP-054",
+   "JP-055",
+   "JP-057",
+   "JP-058",
+   "JP-059",
+   "JP-060",
+   "JP-061",
+   "JP-062",
+   "JP-064",
+   "JP-065",
+   "JP-066",
+   "JP-067",
+   "JP-068",
+   "JP-069",
+   "JP-070",
+   "JP-071",
+   "JP-072",
+   "JP-073",
+   "JP-074",
+   "JP-075",
+   "JP-076",
+   "JP-077",
+   "JP-078",
+   "JP-079",
+   "JP-080",
+   "JP-082",
+   "JP-083",
+   "JP-084",
+   "JP-085",
+   "JP-086",
+   "JP-087",
+   "JP-088",
+   "JP-089",
+   "JP-091",
+   "JP-092",
+   "JP-093",
+   "JP-094",
+   "JP-095",
+   "JP-096",
+   "JP-097",
+   "JP-098",
+   "JP-099",
+   "JP-100"
+  ],
+  "repos": [
+   "RP-02",
+   "RP-03",
+   "RP-04",
+   "RP-05",
+   "RP-06"
+  ]
  },
  "cases": [
   {

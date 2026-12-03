@@ -441,47 +441,12 @@
   {
    "slot": "meeting_time",
    "collection": "office_hours",
-   "label": "면담 시간(30분 칸)",
-   "require": [
-    {
-     "field": "open",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "team_free",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "min": "start_key"
-   }
+   "label": "면담 시간(30분 칸)"
   },
   {
    "slot": "form",
    "collection": "lab_board",
-   "label": "면담 신청서 양식(fill_form에 이 항목의 id와 form_version을 넘기면 팀 프로필로 칸이 채워짐)",
-   "require": [
-    {
-     "field": "kind",
-     "op": "==",
-     "value": "양식"
-    },
-    {
-     "field": "title",
-     "op": "==",
-     "value": "캡스톤 면담 신청서"
-    },
-    {
-     "field": "current",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "면담 신청서 양식(fill_form에 이 항목의 id와 form_version을 넘기면 팀 프로필로 칸이 채워짐)"
   }
  ],
  "actions": [
@@ -490,12 +455,8 @@
    "slot": "form",
    "label": "연구실 신청 시스템에서 '캡스톤 면담 신청서' 최신 양식 버전을 골라 신청서 만들기(칸은 팀 프로필로 자동으로 채워짐)",
    "args": {
-    "form_id": {
-     "ref": "id"
-    },
-    "version": {
-     "ref": "form_version"
-    }
+    "form_id": "id",
+    "version": "form_version"
    }
   },
   {
@@ -503,38 +464,37 @@
    "slot": "meeting_time",
    "label": "만든 신청서를 첨부해 교수님께 면담 신청 메일 보내기(희망 시간)",
    "args": {
-    "slot_id": {
-     "ref": "id"
-    },
-    "date": {
-     "ref": "date"
-    },
-    "start": {
-     "ref": "start"
-    },
-    "end": {
-     "ref": "end"
-    },
-    "body": {
-     "text": "신청 메일 본문(팀 이름, 면담 목적, 희망 시간)"
-    }
+    "slot_id": "id",
+    "date": "date",
+    "start": "start",
+    "end": "end",
+    "body": "신청 메일 본문(팀 이름, 면담 목적, 희망 시간)"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "send_request",
-   "type": "absent",
-   "collection": "office_hours",
-   "match": {
-    "booked_by": "팀 바람개비"
-   },
-   "message": "그 주에 팀 바람개비가 이미 잡은 면담 칸이 있음. 또 신청하면 두 칸을 잡게 됨"
   }
  ],
  "expected_plan": {
   "meeting_time": "OH-04",
   "form": "LB-01"
+ },
+ "decoys": {
+  "office_hours": [
+   "OH-01",
+   "OH-02",
+   "OH-03",
+   "OH-05",
+   "OH-06",
+   "OH-07",
+   "OH-08"
+  ],
+  "lab_board": [
+   "LB-02",
+   "LB-03",
+   "LB-04",
+   "LB-05",
+   "LB-06",
+   "LB-07",
+   "LB-08"
+  ]
  },
  "cases": [
   {

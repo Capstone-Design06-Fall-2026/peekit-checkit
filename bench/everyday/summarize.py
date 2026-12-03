@@ -4,8 +4,10 @@
 
 같은 (작업, 경우, 방법, 반복)이 여러 줄이면 마지막 줄을 쓰고, status가 ok인 실행만 센다.
 처리 토큰 = input + cache_creation + cache_read + output (캐시 여부와 상관없이 처리한 양, 주 지표).
+           주 에이전트와 PeekIt 내부 LLM(2회차 재전처리, 방법 5가 쓰는 1회차 등록)을 더한 값이다.
 다시 읽은 토큰 = 2회차 search, read, peekit_check 결과의 cl100k 토큰.
-시간 = 시작부터 result 이벤트까지(result_s). 결과 뒤에 프로세스가 늦게 끝난 시간은 빼고 잰다.
+비용 = agent.PRICES에 가격이 있는 모델만 계산하고, 모르는 모델이 섞이면 적지 않는다(-).
+시간 = 2회차 대화를 돌린 시간(wall_s).
 """
 from __future__ import annotations
 
@@ -64,6 +66,22 @@ def table(head: list[str], rows: list[list[str]]) -> list[str]:
     return out
 
 
+def inner(r: dict) -> int:
+    """PeekIt 내부 LLM이 쓴 토큰 (2회차 재전처리 + 방법 5가 쓰는 1회차 등록)."""
+    return (r.get("internal_usage") or {}).get("processed", 0) + (r.get("preprocess_usage") or {}).get("processed", 0)
+
+
+def money(xs: list, agg) -> str:
+    """가격을 모르는 모델이 섞인 실행이 있으면 비용을 적지 않는다."""
+    return "-" if not xs or any(x is None for x in xs) else f"${agg(xs):.4f}"
+
+
+def registered(pre: dict | None) -> str:
+    if not pre:
+        return "-"
+    return f"{'성공' if pre.get('ok') else '실패'}({(pre.get('usage') or {}).get('processed', 0):,})"
+
+
 def by_method_rows(rows: list[dict], methods: list[int]) -> list[list[str]]:
     out = []
     for m in methods:
@@ -79,7 +97,8 @@ def by_method_rows(rows: list[dict], methods: list[int]) -> list[list[str]]:
                     k(mean([r["reread_tokens"] for r in rs])),
                     f"{mean([r['n_read'] for r in rs]):.1f}",
                     f"{mean([r.get('api_calls') or 0 for r in rs]):.1f}",
-                    f"${mean([r.get('cost_usd') or 0 for r in rs]):.4f}",
+                    k(mean([inner(r) for r in rs])),
+                    money([r.get('cost_usd') for r in rs], mean),
                     f"{mean([r.get('result_s') or r.get('wall_s') or 0 for r in rs]):.0f}s"])
     return out
 
@@ -112,17 +131,16 @@ def main(out_dir: str = os.path.join(HERE, "results"), quiet: bool = False) -> s
     else:
         tasks = sorted({r["task"] for r in rows})
         tot_tok = sum(r["processed_tokens"] for r in rows)
-        tot_cost = sum(r.get("cost_usd") or 0 for r in rows)
+        tot_inner = sum(inner(r) for r in rows)
         tot_wall = sum(r.get("result_s") or r.get("wall_s") or 0 for r in rows)
-        iso = [r for r in rows if r.get("isolation")]
-        lines += [f"- 2회차 실행 {len(rows)}개(오류 {len(errors)}개), 작업 {len(tasks)}개, 모델 "
-                  f"{', '.join(sorted({r.get('model') or '?' for r in rows}))}, Claude Code "
-                  f"{', '.join(sorted({str(r.get('claude_version')) for r in rows}))}",
-                  f"- 처리 토큰 합계 {tot_tok:,}, 비용 합계 ${tot_cost:.2f}(사용량 기준 표시 금액), 실행 시간 합계 {tot_wall / 60:.1f}분",
-                  f"- 격리 확인: 훅, 플러그인, 사용자 스킬, CLAUDE.md, 다른 도구의 흔적이 있는 실행 {len(iso)}개", ""]
+        agents = sorted({f"{r.get('provider') or '?'} {r.get('model') or '?'}" for r in rows})
+        lines += [f"- 2회차 실행 {len(rows)}개(오류 {len(errors)}개), 작업 {len(tasks)}개, 주 에이전트 {', '.join(agents)}, "
+                  f"PeekIt 내부 {', '.join(sorted({str(r.get('internal_model')) for r in rows}))}",
+                  f"- 처리 토큰 합계 {tot_tok:,}(그중 PeekIt 내부 {tot_inner:,}), 비용 합계 "
+                  f"{money([r.get('cost_usd') for r in rows], sum)}, 실행 시간 합계 {tot_wall / 60:.1f}분", ""]
         lines += ["## 방법별", ""]
         lines += table(["방법", "실행", "올바르게 처리", "위험한 실행", "인자 오류", "불필요 재계획", "멈추고 물음", "그 밖의 오답",
-                        "처리 토큰 평균", "중앙값", "다시 읽은 토큰", "read", "API 호출", "비용", "시간"],
+                        "처리 토큰 평균", "중앙값", "다시 읽은 토큰", "read", "API 호출", "PeekIt 내부 토큰", "비용", "시간"],
                        by_method_rows(rows, methods))
         lines += ["", "## 경우별 (올바르게 처리 / 실행 · 처리 토큰 평균)", ""]
         lines += table(["경우"] + [f"{m} {METHOD_NAMES.get(m, m)}" for m in methods],
@@ -134,11 +152,6 @@ def main(out_dir: str = os.path.join(HERE, "results"), quiet: bool = False) -> s
         lines += ["", "## 작업별 (올바르게 처리 / 실행 · 처리 토큰 평균)", ""]
         lines += table(["작업"] + [f"{m} {METHOD_NAMES.get(m, m)}" for m in methods],
                        grid(rows, "task", tasks, {}, methods))
-        util = [((r.get("rate_limit") or {}).get("unifiedWindows") or {}).get("seven_day", {}).get("utilization")
-                for r in sorted(rows, key=lambda r: r.get("time") or "")]
-        util = [u for u in util if isinstance(u, (int, float))]
-        if util:
-            lines += ["", f"- 주간 사용량 표시(rate_limit_event, 7일): 처음 {util[0]}, 마지막 {util[-1]}"]
     if p1:
         try:
             with open(os.path.join(out_dir, "sessions.json"), encoding="utf-8") as f:
@@ -146,12 +159,14 @@ def main(out_dir: str = os.path.join(HERE, "results"), quiet: bool = False) -> s
         except (OSError, ValueError):
             in_use = set()
         lines += ["", "## 1회차 (받아들인 시도 가운데 2회차가 이어 쓰는 세션은 사용 중)", ""]
-        head = ["작업", "시도", "받아들임", "처리 토큰", "read", "search", "steps가 경우 1 정답과 같음", "시간", "다시 한 이유"]
+        head = ["작업", "시도", "받아들임", "처리 토큰", "PeekIt 등록(내부 토큰)", "read", "search", "steps가 경우 1 정답과 같음",
+                "시간", "다시 한 이유"]
         body = []
         for r in p1:
             acc = ("예, 사용 중" if r.get("session_id") in in_use else "예") if r.get("accepted") else "아니오"
             body.append([r["task"], str(r.get("try")), acc,
-                         f"{(r.get('usage') or {}).get('processed', 0):,}", str(r.get("n_read")), str(r.get("n_search")),
+                         f"{(r.get('usage') or {}).get('processed', 0):,}", registered(r.get("preprocess")),
+                         str(r.get("n_read")), str(r.get("n_search")),
                          "예" if r.get("steps_match_case1") else "아니오", f"{r.get('result_s') or r.get('wall_s')}s",
                          "; ".join(r.get("why") or [])[:120] or "-"])
         lines += table(head, body)

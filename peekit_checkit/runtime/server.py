@@ -12,13 +12,19 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-if not __package__:  # Claude launches an isolated script from the installed plugin cache.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    __package__ = "core"
+if not __package__:  # Claude launches an isolated script from the plugin cache, whose folder has another name.
+    import importlib.util
+    _root = Path(__file__).resolve().parents[1]
+    _spec = importlib.util.spec_from_file_location("peekit_checkit", _root / "__init__.py",
+                                                   submodule_search_locations=[str(_root)])
+    sys.modules["peekit_checkit"] = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(sys.modules["peekit_checkit"])
+    __package__ = "peekit_checkit.runtime"
+from ..core.engine import STRENGTH
+from ..core.llm import LLMError
 from .drafts import DraftWorkspace
 from .source_config import configured_registry
 from .workspace import Workspace
-from .world import STRENGTH
 
 
 def text(value: dict | list) -> str:
@@ -31,7 +37,8 @@ TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 �
 
 def create_server(workspace: DraftWorkspace) -> MCPServer:
     server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.1", log_level="WARNING",
-                       instructions="PeekIt checks normal workspace edits via host hooks. Draft tools are for internship applications.")
+                       instructions="PeekIt checks a saved plan before its workspace edit runs. Save the plan with "
+                                    "peekit_save_plan. Draft tools are for internship applications.")
     work = Workspace(workspace.root, registry=configured_registry(workspace.root))
     active = None
     verdict = None
@@ -43,7 +50,7 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
         def invoke(*args, **kwargs):
             try:
                 return fn(*args, **kwargs)
-            except (ValueError, OSError, sqlite3.OperationalError) as err:
+            except (ValueError, OSError, sqlite3.OperationalError, LLMError) as err:
                 raise ToolError(str(err)) from err
         return server.tool(structured_output=False)(invoke)
 
@@ -111,6 +118,21 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
                      "content": snap.data.decode("utf-8", "replace")})
 
     @tool
+    def peekit_save_plan(target: str, action: str, sources: list[str], revision: int = 0,
+                         values: dict | None = None, request: str = "", task_id: str = "", session: str = "") -> str:
+        """Save the plan for the next edit to a workspace file, after reading the target (if it exists) and
+        its sources. action is a short title; sources are the files or external uris you read for it; values
+        are what the edit will write, by name. request is the user's request in their words (the host fills it
+        when PeekIt's hooks run). PeekIt works out what the plan relies on and checks it before the edit. Pass
+        the returned revision when you save the plan again. Leave session empty."""
+        require_enabled()
+        result = work.save_plan(workspace.llm, session=session or None, target=target, action=action,
+                                sources=sources, request=request, values=values, revision=revision,
+                                task_id=task_id or None)
+        result.pop("usage")
+        return text(result)
+
+    @tool
     def peekit_set_mode(on: bool) -> str:
         """Enable or disable draft validation for this session."""
         nonlocal active, verdict
@@ -166,12 +188,13 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
 
     @tool
     def peekit_save_draft(posting: str, materials: list[str], evidence: str, revision: int,
-                          answers: dict[str, str]) -> str:
+                          answers: dict[str, str], request: str = "") -> str:
         """Save local draft answers keyed by q1, q2, etc. Send just edited or rechecked answers.
-        Pass materials, evidence and revision from open/check. This never submits an application."""
+        Pass materials, evidence and revision from open/check, and the user's request in their words (the host
+        fills it when PeekIt's hooks run). This never submits an application."""
         nonlocal active, verdict, draft_updated
         require_enabled()
-        result = workspace.save(posting, materials, evidence, revision, answers)
+        result = workspace.save(posting, materials, evidence, revision, answers, request)
         active, verdict = result["posting"], None
         draft_updated = time.time_ns()
         return text(result)

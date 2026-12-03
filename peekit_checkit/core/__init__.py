@@ -1,13 +1,19 @@
+"""The pure core: preprocessing (the internal model) -> rules -> dependencies -> Peek -> Check -> verdict.
+
+Nothing here knows about MCP, hooks or storage. Real use (peekit_checkit.runtime) and the benchmark both
+call preprocess() with the same kind of input and check() before the plan runs.
+"""
 from collections.abc import Sequence
 from pathlib import Path
 
 from .contracts import ToolContract, capture as capture_contracts, check as check_contracts
-from .evidence import FileRef
+from .engine import check, describe, register
 from .github_source import GitHubSource
 from .http_source import HttpSource
-from .sources import LocalFileSource, PeekResult, SourceProvider, SourceRef, SourceRegistry, SourceSnapshot
+from .llm import AnthropicLLM, LLMError
+from .preprocess import PlanInput, Preprocessed, preprocess
+from .sources import LocalFileSource, PeekResult, SourceProvider, SourceRegistry, SourceSnapshot
 from .webdav_source import WebDavCalendarSource
-from .workspace import Workspace
 
 
 def default_registry(
@@ -29,19 +35,24 @@ def default_registry(
 
 
 __all__ = [
-    "FileRef",
+    "AnthropicLLM",
     "GitHubSource",
     "HttpSource",
+    "LLMError",
     "LocalFileSource",
     "PeekResult",
+    "PlanInput",
+    "Preprocessed",
     "SourceProvider",
-    "SourceRef",
     "SourceRegistry",
     "SourceSnapshot",
     "ToolContract",
     "WebDavCalendarSource",
-    "Workspace",
     "capture_contracts",
+    "check",
     "check_contracts",
     "default_registry",
+    "describe",
+    "preprocess",
+    "register",
 ]

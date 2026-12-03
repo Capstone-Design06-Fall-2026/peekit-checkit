@@ -359,66 +359,28 @@
   {
    "slot": "mover",
    "collection": "quotes",
-   "label": "이사 견적",
-   "require": [
-    {
-     "field": "available_1220",
-     "op": "==",
-     "value": "가능"
-    },
-    {
-     "field": "ladder_included",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "min": "total_price"
-   }
+   "label": "이사 견적"
   }
  ],
- "budget": {
-  "limit": 400000,
-  "currency": "KRW",
-  "terms": [
-   {
-    "slot": "mover",
-    "field": "total_price",
-    "times": 1,
-    "rate": 1.0
-   }
-  ]
- },
  "actions": [
   {
    "action": "book_mover",
    "slot": "mover",
    "label": "고른 견적으로 이사 예약(예약금 송금)",
    "args": {
-    "quote_id": {
-     "ref": "id"
-    },
-    "total_price": {
-     "ref": "total_price"
-    },
-    "deposit": {
-     "ref": "deposit"
-    }
+    "quote_id": "id",
+    "total_price": "total_price",
+    "deposit": "deposit"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "book_mover",
-   "type": "equals",
-   "id": "SC-01",
-   "field": "date",
-   "value": "2026-12-20",
-   "message": "새 집 입주 날짜가 바뀜"
   }
  ],
  "expected_plan": {
   "mover": "QT-02"
+ },
+ "decoys": {
+  "quotes": [
+   "QT-01"
+  ]
  },
  "cases": [
   {

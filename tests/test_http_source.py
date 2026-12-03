@@ -9,7 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from peekit_checkit import HttpSource, LocalFileSource, SourceRef, SourceRegistry, Workspace
+from fake_llm import FakeLLM, spec, value, watch
+from peekit_checkit import HttpSource, LocalFileSource, SourceRegistry, Workspace
+
+REQUEST = "공고의 마감일을 초안에 적어 줘."
 
 
 class Site:
@@ -107,8 +110,9 @@ class HttpSourceTests(unittest.TestCase):
         (self.root / "draft.md").write_text("초안\n", encoding="utf-8")
         work.observe("s", "draft.md", "초안\n")
         work.observe_source("s", url)
-        work.checkpoint("s", "draft.md", "지원서 수정",
-                        [SourceRef(url, "/deadline"), SourceRef(url, "/q2_max_len", "condition")])
+        rules = spec(bindings=[value("deadline", url, "/deadline")], watches=[watch(url, "/q2_max_len", "글자 수 제한")])
+        work.save_plan(FakeLLM(rules), session="s", target="draft.md", action="지원서 수정", sources=[url],
+                       request=REQUEST, values={"deadline": "2026-12-01"})
         self.site.methods.clear()
         self.assertEqual(work.resume()[0]["verdict"], "KEEP")
         self.assertEqual(self.site.methods, ["HEAD"])
@@ -137,14 +141,15 @@ class HttpSourceTests(unittest.TestCase):
         (self.root / "draft.md").write_text("초안\n", encoding="utf-8")
         work.observe("s", "draft.md", "초안\n")
         work.observe_source("s", url)
-        work.checkpoint("s", "draft.md", "지원서 수정", [SourceRef(url, "/deadline")])
+        work.save_plan(FakeLLM(spec(bindings=[value("deadline", url, "/deadline")])), session="s", target="draft.md",
+                       action="지원서 수정", sources=[url], request=REQUEST, values={"deadline": "2026-12-01"})
 
         self.assertEqual(work.resume()[0]["verdict"], "KEEP")
 
         self.site.last_modified["/mixed"] = "Fri, 04 Dec 2026 01:00:00 GMT"
         self.put("/mixed", {"deadline": "2026-12-10"}, etag='"v2"')
         res, = work.resume()
-        self.assertEqual((res["verdict"], res["changes"][0]["value"]), ("REFRESH", "2026-12-10"))
+        self.assertEqual((res["verdict"], res["changes"][0]["value"]), ("REFRESH", {"deadline": "2026-12-10"}))
 
 
 if __name__ == "__main__":

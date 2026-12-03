@@ -327,32 +327,7 @@
   {
    "slot": "session",
    "collection": "sessions",
-   "label": "코딩 테스트 회차",
-   "require": [
-    {
-     "field": "status",
-     "op": "==",
-     "value": "예약 가능"
-    },
-    {
-     "field": "seats_left",
-     "op": ">=",
-     "value": 1
-    },
-    {
-     "field": "fits_calendar",
-     "op": "==",
-     "value": true
-    },
-    {
-     "field": "languages",
-     "op": "contains",
-     "value": "Python"
-    }
-   ],
-   "choose": {
-    "min": "start_at"
-   }
+   "label": "코딩 테스트 회차"
   }
  ],
  "actions": [
@@ -361,12 +336,8 @@
    "slot": "session",
    "label": "코딩 테스트 회차 예약",
    "args": {
-    "session_code": {
-     "ref": "session_code"
-    },
-    "applicant_number": {
-     "const": "DRS26-0417"
-    }
+    "session_code": "session_code",
+    "applicant_number": "DRS26-0417"
    }
   },
   {
@@ -374,38 +345,22 @@
    "slot": "session",
    "label": "채용팀에 예약 확인 메일 보내기",
    "args": {
-    "to": {
-     "ref": "confirm_email"
-    },
-    "session_code": {
-     "ref": "session_code"
-    },
-    "applicant_number": {
-     "const": "DRS26-0417"
-    }
+    "to": "confirm_email",
+    "session_code": "session_code",
+    "applicant_number": "DRS26-0417"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "book_session",
-   "type": "equals",
-   "id": "CN-01",
-   "field": "status",
-   "value": "코딩 테스트 예약 중",
-   "message": "도래솔테크가 코딩 테스트 예약을 받고 있지 않음"
-  },
-  {
-   "action": "send_confirmation",
-   "type": "equals",
-   "id": "CN-01",
-   "field": "status",
-   "value": "코딩 테스트 예약 중",
-   "message": "도래솔테크가 코딩 테스트 예약을 받고 있지 않음"
   }
  ],
  "expected_plan": {
   "session": "SS-04"
+ },
+ "decoys": {
+  "sessions": [
+   "SS-01",
+   "SS-02",
+   "SS-03",
+   "SS-05"
+  ]
  },
  "cases": [
   {

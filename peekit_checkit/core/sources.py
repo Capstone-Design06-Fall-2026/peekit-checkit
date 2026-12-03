@@ -2,7 +2,7 @@
 
 Any local or external source implements SourceProvider (peek/read/observe) and is
 dispatched by URI scheme through SourceRegistry. Local workspace paths without a
-scheme default to LocalFileSource so existing FileRef callers stay compatible.
+scheme default to LocalFileSource.
 """
 from __future__ import annotations
 
@@ -12,42 +12,14 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from .evidence import (
-    FileRef,
     file_name,
     file_version,
     fingerprint,
     observed_version,
-    validate_pointer,
 )
 
 SCHEME_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]+)://")
 PeekStatus = Literal["ok", "missing", "versionless"]
-
-
-@dataclass(frozen=True)
-class SourceRef:
-    """Dependency on any registered source URI, optionally narrowed by a JSON Pointer."""
-    uri: str
-    pointer: str | None = None
-    use: str = "value"
-
-    def __post_init__(self):
-        if not isinstance(self.uri, str) or not self.uri.strip():
-            raise ValueError("근거 소스 URI가 필요합니다.")
-        if self.use not in ("value", "condition"):
-            raise ValueError("근거 용도는 value 또는 condition입니다.")
-        validate_pointer(self.pointer)
-
-
-def to_source_ref(ref: FileRef | SourceRef | dict[str, Any]) -> SourceRef:
-    if isinstance(ref, SourceRef):
-        return ref
-    if isinstance(ref, FileRef):
-        return SourceRef(uri=ref.path, pointer=ref.pointer, use=ref.use)
-    if isinstance(ref, dict):
-        uri = ref.get("uri") if "uri" in ref else ref.get("path")
-        return SourceRef(uri=uri, pointer=ref.get("pointer"), use=ref.get("use", "value"))
-    raise TypeError(f"지원하지 않는 근거 참조 형식입니다: {type(ref).__name__}")
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,8 @@
-"""Local internship draft checkpoints. A saved revision records the inputs the author saw."""
+"""Local internship draft checkpoints. A saved revision records the inputs the author saw.
+
+What a draft relies on (the posting still open, the question limits, the materials the answers are based on)
+is not written here: each save goes through the core's preprocessing, and every review is the engine's check.
+"""
 
 from __future__ import annotations
 
@@ -7,13 +11,16 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from datetime import date
 from pathlib import Path
 
-from .evidence import changed_files, file_name, fingerprint
+from ..core import engine
+from ..core.evidence import changed_files, file_name, fingerprint
+from ..core.llm import AnthropicLLM
+from ..core.preprocess import PlanInput, preprocess
+from ..core.sources import LocalFileSource, SourceRegistry
 from .state import ProjectState
-from .world import World, satisfies
-from .rules import PeekIt
+
+OLD_FORMAT = "이전 형식으로 저장된 초안입니다. 다시 저장해 주세요."
 
 
 def digest(value) -> str:
@@ -32,13 +39,9 @@ def load_posting(path: Path) -> dict:
     if not isinstance(item.get("detail", ""), str):
         raise ValueError("공고 본문(detail)은 문자열이어야 합니다.")
     fields = item["fields"]
-    required = {"id": item.get("id"), "company": fields.get("company"),
-                "status": fields.get("status"), "deadline": fields.get("deadline")}
-    for name, value in required.items():
+    for name, value in {"id": item.get("id"), "company": fields.get("company")}.items():
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"공고의 {name} 값이 비어 있습니다.")
-    if date.fromisoformat(fields["deadline"]).isoformat() != fields["deadline"]:
-        raise ValueError("마감일은 YYYY-MM-DD로 적어 주세요.")
     keys = questions(fields)
     if not keys:
         raise ValueError("공고에 자기소개서 문항(q1 등)이 필요합니다.")
@@ -51,70 +54,18 @@ def load_posting(path: Path) -> dict:
     return {"id": item["id"], "fields": fields, "detail": item.get("detail", "")}
 
 
-def draft_decision(before: dict | None, current: dict, answers: dict, today: date) -> dict:
-    """Apply the benchmark's Peek/Check rules to one real posting, then check its writing sources."""
-    post = current["posting"]
-    fields = post["fields"]
-    old_post = before["posting"] if before else post
-    old_fields = old_post["fields"]
-    slot = {"slot": "posting", "collection": "postings", "require": [
-        {"field": "status", "op": "==", "value": "모집 중"},
-        {"field": "deadline", "op": ">=", "value": today.isoformat()},
-    ]}
-    args = {"deadline": {"ref": "deadline"}}
-    for key in questions(fields):
-        args[key] = {"text": fields[key], "max_len_ref": f"{key}_max_len"}
-    schema = {"slots": [slot], "actions": [{"action": "draft", "slot": "posting", "args": args}]}
-
-    def world(record: dict) -> World:
-        value = World({"collections": {"postings": {"items": [record]}}})
-        value.get(record["id"])["version"] = digest(record)
-        return value
-
-    base, now = world(old_post), world(post)
-    ok, _ = satisfies(now.get(post["id"]), slot)  # A deadline can pass with no file edit.
-    if not ok:
-        return {"verdict": "BLOCK", "reasons": ["공고의 모집 상태나 마감일을 다시 확인해 주세요."]}
-    if old_post["id"] != post["id"]:
-        return {"verdict": "BLOCK", "reasons": ["같은 파일의 공고 ID가 바뀌었습니다."]}
-    if before is None:
-        return {"verdict": None, "reasons": ["저장된 초안이 없습니다."]}
-
-    plan = {"choices": {"posting": post["id"]}, "steps": [{"action": "draft", "args": answers}]}
-    result = PeekIt(schema, base, base, plan).check(now)
-    old_materials, materials = before["materials"], current["materials"]
-    changed_sources = changed_files(old_materials, materials)
-    changed_fields = sorted(k for k in old_fields.keys() | fields.keys() if old_fields.get(k) != fields.get(k))
-    limits = {f"{k}_max_len" for k in questions(old_fields) + questions(fields)}
-    writing_fields = [k for k in changed_fields if k != "deadline" and k not in limits]
-    if old_post["detail"] != post["detail"]:
-        writing_fields.append("detail")
-
-    reasons = result["blocks"] + result["replans"] + result["refresh"]
-    if changed_sources:
-        reasons.append("작성 근거 변경: " + ", ".join(changed_sources))
-    if writing_fields:
-        reasons.append("공고 내용 변경: " + ", ".join(writing_fields))
-    for key in changed_fields:
-        if key in limits and not result["replans"]:
-            reasons.append(f"{key}: {old_fields.get(key)} → {fields.get(key)}")
-    if result["verdict"] == "BLOCK":
-        code = "BLOCK"
-    elif changed_sources or writing_fields or result["replans"]:
-        code = "REPLAN"
-    elif changed_fields:
-        code = "REFRESH"
-    else:
-        code = "KEEP"
-    return {"verdict": code, "reasons": reasons, "changed_sources": changed_sources,
-            "changed_fields": {k: fields.get(k) for k in changed_fields}}
+def changed_fields(before: dict, current: dict) -> dict:
+    old, new = before["posting"]["fields"], current["posting"]["fields"]
+    return {k: new.get(k) for k in sorted(old.keys() | new.keys()) if old.get(k) != new.get(k)}
 
 
 class DraftWorkspace:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, llm=None, registry: SourceRegistry | None = None):
         self.root = root.resolve(strict=True)
         self.state = ProjectState(self.root)
         self.db_file = self.state.folder / "drafts.sqlite3"
+        self.llm = llm if llm is not None else AnthropicLLM()
+        self.registry = registry if registry is not None else SourceRegistry(default=LocalFileSource(self.root))
 
     def name(self, name: str) -> str:
         # Older draft databases use canonical paths as their keys.
@@ -126,7 +77,9 @@ class DraftWorkspace:
         try:
             db.execute("""CREATE TABLE IF NOT EXISTS drafts (
                 posting TEXT PRIMARY KEY, revision INTEGER NOT NULL, snapshot TEXT NOT NULL,
-                answers TEXT NOT NULL, request_hash TEXT NOT NULL)""")
+                answers TEXT NOT NULL, request_hash TEXT NOT NULL, registration TEXT)""")
+            if "registration" not in {row[1] for row in db.execute("PRAGMA table_info(drafts)")}:
+                db.execute("ALTER TABLE drafts ADD COLUMN registration TEXT")
             return db
         except BaseException:
             db.close()
@@ -145,8 +98,21 @@ class DraftWorkspace:
             row = db.execute("SELECT * FROM drafts WHERE posting = ?", (name,)).fetchone()
         if row is None:
             return None
+        registration = json.loads(row["registration"]) if row["registration"] else engine.invalid({}, [OLD_FORMAT])
         return {"revision": row["revision"], "snapshot": json.loads(row["snapshot"]),
-                "answers": json.loads(row["answers"])}
+                "answers": json.loads(row["answers"]), "registration": registration}
+
+    def decision(self, saved: dict | None, current: dict) -> dict:
+        """The engine's verdict on the saved plan, plus what changed in the posting and materials as data."""
+        if saved is None:
+            return {"verdict": None, "reasons": ["저장된 초안이 없습니다."]}
+        before = saved["snapshot"]
+        if before["posting"]["id"] != current["posting"]["id"]:
+            return {"verdict": "BLOCK", "reasons": ["같은 파일의 공고 ID가 바뀌었습니다."]}
+        result = engine.check(saved["registration"], self.registry)
+        return {"verdict": result["verdict"], "reasons": result["blocks"] + result["replans"] + result["refresh"],
+                "changed_sources": changed_files(before["materials"], current["materials"]),
+                "changed_fields": changed_fields(before, current)}
 
     def resume(self) -> list[dict]:
         """Present saved applications through the same workspace resume and UI contract."""
@@ -212,7 +178,7 @@ class DraftWorkspace:
             elif selected:
                 blocked["last_saved_answers"] = {k: answers[k] for k in question_ids or [] if k in answers}
             return blocked
-        decision = draft_decision(before, snapshot, answers, date.today())
+        decision = self.decision(saved, snapshot)
         fields = snapshot["posting"]["fields"]
         keys = questions(fields)
         if set(question_ids or []) - set(keys):
@@ -236,45 +202,69 @@ class DraftWorkspace:
                 result["removed_answers"] = removed
         return result
 
-    def save(self, posting: str, materials: list[str], evidence: str, revision: int, updates: dict[str, str]) -> dict:
+    def save(self, posting: str, materials: list[str], evidence: str, revision: int, updates: dict[str, str],
+             request: str = "") -> dict:
+        """Check the answers against the form, preprocess what the draft relies on, then store it. The model call
+        runs outside the database transaction; the transaction checks again that nothing moved meanwhile."""
         name = self.name(posting)
         request_hash = digest([name, sorted(materials), evidence, revision, updates])
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM drafts WHERE posting = ?", (name,)).fetchone()
-            if row and row["request_hash"] == request_hash:
-                return {"posting": name, "revision": row["revision"]}
-            snapshot, _ = self.sources(name, materials, set())
-            if digest([name, snapshot]) != evidence:
-                raise ValueError("읽은 뒤 자료가 바뀌었습니다. 현재 자료를 확인하고 다시 저장해 주세요.")
-            if revision != (row["revision"] if row else 0):
-                raise ValueError("다른 세션에서 초안을 먼저 저장했습니다. 현재 초안을 다시 열어 주세요.")
-            before = json.loads(row["snapshot"]) if row else None
-            previous = json.loads(row["answers"]) if row else {}
-            check = draft_decision(before, snapshot, previous, date.today())
+        saved = self.saved(name)
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT revision, request_hash FROM drafts WHERE posting = ?", (name,)).fetchone()
+        if row and row["request_hash"] == request_hash:
+            return {"posting": name, "revision": row["revision"]}
+        if revision != (saved["revision"] if saved else 0):
+            raise ValueError("다른 세션에서 초안을 먼저 저장했습니다. 현재 초안을 다시 열어 주세요.")
+        paths = [self.name(p) for p in materials]
+        observed = [self.registry.read(p) for p in [name, *paths]]
+        snapshot, _ = self.sources(name, materials, set())
+        if digest([name, snapshot]) != evidence:
+            raise ValueError("읽은 뒤 자료가 바뀌었습니다. 현재 자료를 확인하고 다시 저장해 주세요.")
+        before = saved["snapshot"] if saved else None
+        previous = saved["answers"] if saved else {}
+        if saved and not saved["registration"].get("invalid"):
+            check = self.decision(saved, snapshot)
             if check["verdict"] == "BLOCK":
                 raise ValueError("저장 보류: " + ", ".join(check["reasons"]))
-            fields = snapshot["posting"]["fields"]
-            keys = questions(fields)
-            if updates.keys() - set(keys):
-                raise ValueError("현재 공고에 없는 문항이 포함돼 있습니다.")
-            answers = {k: previous[k] for k in keys if k in previous}
-            answers.update(updates)
-            if before:
-                old = before["posting"]
-                sources_changed = before["materials"] != snapshot["materials"]
-                form_keys = set(keys) | set(questions(old["fields"]))
-                editorial = set(check["changed_fields"]) - {"deadline", *form_keys, *(f"{k}_max_len" for k in form_keys)}
-                review_all = sources_changed or old["detail"] != snapshot["posting"]["detail"] or bool(editorial)
-                unreviewed = [k for k in answers if k not in updates
-                              and (review_all or old["fields"].get(k) != fields[k])]
-                if unreviewed:
-                    raise ValueError("바뀐 근거로 답을 재확인해 주세요: " + ", ".join(unreviewed))
-            for key, answer in answers.items():
-                limit = fields.get(f"{key}_max_len")
-                if not answer.strip() or (limit is not None and len(answer) > limit):
-                    raise ValueError(f"{key} 답변이 비어 있거나 글자 수 제한({limit})을 넘었습니다.")
-            db.execute("INSERT OR REPLACE INTO drafts VALUES (?, ?, ?, ?, ?)",
+        fields = snapshot["posting"]["fields"]
+        keys = questions(fields)
+        if updates.keys() - set(keys):
+            raise ValueError("현재 공고에 없는 문항이 포함돼 있습니다.")
+        answers = {k: previous[k] for k in keys if k in previous}
+        answers.update(updates)
+        if before:
+            old = before["posting"]
+            form_keys = set(keys) | set(questions(old["fields"]))
+            editorial = set(changed_fields(before, snapshot)) - {"deadline", *form_keys,
+                                                                 *(f"{k}_max_len" for k in form_keys)}
+            review_all = (before["materials"] != snapshot["materials"] or old["detail"] != snapshot["posting"]["detail"]
+                          or bool(editorial))
+            unreviewed = [k for k in answers if k not in updates and (review_all or old["fields"].get(k) != fields[k])]
+            if unreviewed:
+                raise ValueError("바뀐 근거로 답을 재확인해 주세요: " + ", ".join(unreviewed))
+        for key, answer in answers.items():
+            limit = fields.get(f"{key}_max_len")
+            if not answer.strip() or (limit is not None and len(answer) > limit):
+                raise ValueError(f"{key} 답변이 비어 있거나 글자 수 제한({limit})을 넘었습니다.")
+        if not isinstance(request, str) or not request.strip():
+            raise ValueError("사용자의 요청이 필요합니다.")
+        plan = {"choices": {}, "steps": [{"action": "save_draft", "target": name, "args": answers}]}
+        context = (f"The plan saves local answers to the application questions of the posting {name}; it never "
+                   "submits. args are the answers by question id. The other sources are the applicant's own "
+                   "materials the answers are based on.")
+        out = preprocess(PlanInput(request=request, plan=plan, observed=observed, context=context),
+                         self.registry, self.llm)
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT revision FROM drafts WHERE posting = ?", (name,)).fetchone()
+            if revision != (row["revision"] if row else 0):
+                raise ValueError("다른 세션에서 초안을 먼저 저장했습니다. 현재 초안을 다시 열어 주세요.")
+            current, _ = self.sources(name, materials, set())
+            if digest([name, current]) != evidence:
+                raise ValueError("읽은 뒤 자료가 바뀌었습니다. 현재 자료를 확인하고 다시 저장해 주세요.")
+            db.execute("INSERT OR REPLACE INTO drafts VALUES (?, ?, ?, ?, ?, ?)",
                        (name, revision + 1, json.dumps(snapshot, ensure_ascii=False),
-                        json.dumps(previous | answers, ensure_ascii=False), request_hash))
-        return {"posting": name, "revision": revision + 1}
+                        json.dumps(previous | answers, ensure_ascii=False), request_hash,
+                        json.dumps(out.registration, ensure_ascii=False)))
+        return {"posting": name, "revision": revision + 1, "registered": out.ok, "errors": out.errors,
+                "warnings": out.warnings}

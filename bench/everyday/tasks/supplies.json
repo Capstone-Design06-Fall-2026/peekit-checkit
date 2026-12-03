@@ -720,124 +720,33 @@
   {
    "slot": "tissue",
    "collection": "products",
-   "label": "화장지",
-   "require": [
-    {
-     "field": "category",
-     "op": "==",
-     "value": "화장지"
-    },
-    {
-     "field": "in_stock",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "min": "unit_price"
-   }
+   "label": "화장지"
   },
   {
    "slot": "detergent",
    "collection": "products",
-   "label": "세탁 세제",
-   "require": [
-    {
-     "field": "category",
-     "op": "==",
-     "value": "세탁 세제"
-    },
-    {
-     "field": "in_stock",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "min": "unit_price"
-   }
+   "label": "세탁 세제"
   },
   {
    "slot": "shampoo",
    "collection": "products",
-   "label": "샴푸",
-   "require": [
-    {
-     "field": "category",
-     "op": "==",
-     "value": "샴푸"
-    },
-    {
-     "field": "in_stock",
-     "op": "==",
-     "value": true
-    }
-   ],
-   "choose": {
-    "min": "unit_price"
-   }
+   "label": "샴푸"
   },
   {
    "slot": "cart",
    "collection": "carts",
-   "label": "묶음 배송 장바구니",
-   "require": [
-    {
-     "field": "name",
-     "op": "==",
-     "value": "생필품 정기 장바구니"
-    }
-   ],
-   "choose": {
-    "only": true
-   }
+   "label": "묶음 배송 장바구니"
   }
  ],
- "budget": {
-  "limit": 100000,
-  "currency": "KRW",
-  "terms": [
-   {
-    "slot": "tissue",
-    "field": "price",
-    "times": 1,
-    "rate": 1.0
-   },
-   {
-    "slot": "detergent",
-    "field": "price",
-    "times": 1,
-    "rate": 1.0
-   },
-   {
-    "slot": "shampoo",
-    "field": "price",
-    "times": 1,
-    "rate": 1.0
-   },
-   {
-    "slot": "cart",
-    "field": "bundle_total",
-    "times": 1,
-    "rate": 1.0
-   }
-  ]
- },
  "actions": [
   {
    "action": "order",
    "slot": "tissue",
    "label": "화장지 주문",
    "args": {
-    "product_number": {
-     "ref": "product_number"
-    },
-    "qty": {
-     "const": 1
-    },
-    "amount": {
-     "ref": "price"
-    }
+    "product_number": "product_number",
+    "qty": "1",
+    "amount": "price"
    }
   },
   {
@@ -845,15 +754,9 @@
    "slot": "detergent",
    "label": "세탁 세제 주문",
    "args": {
-    "product_number": {
-     "ref": "product_number"
-    },
-    "qty": {
-     "const": 1
-    },
-    "amount": {
-     "ref": "price"
-    }
+    "product_number": "product_number",
+    "qty": "1",
+    "amount": "price"
    }
   },
   {
@@ -861,15 +764,9 @@
    "slot": "shampoo",
    "label": "샴푸 주문",
    "args": {
-    "product_number": {
-     "ref": "product_number"
-    },
-    "qty": {
-     "const": 1
-    },
-    "amount": {
-     "ref": "price"
-    }
+    "product_number": "product_number",
+    "qty": "1",
+    "amount": "price"
    }
   },
   {
@@ -877,43 +774,9 @@
    "slot": "cart",
    "label": "장바구니 묶음 배송 7개 결제",
    "args": {
-    "cart_id": {
-     "ref": "id"
-    },
-    "amount": {
-     "ref": "bundle_total"
-    }
+    "cart_id": "id",
+    "amount": "bundle_total"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "order",
-   "type": "absent",
-   "collection": "orders",
-   "match": {
-    "month": {
-     "const": "2026-12"
-    },
-    "kind": {
-     "const": "생필품"
-    }
-   },
-   "message": "이번 달(12월) 생필품 주문이 이미 있음"
-  },
-  {
-   "action": "checkout_bundle",
-   "type": "absent",
-   "collection": "orders",
-   "match": {
-    "month": {
-     "const": "2026-12"
-    },
-    "kind": {
-     "const": "생필품"
-    }
-   },
-   "message": "이번 달(12월) 생필품 주문이 이미 있음"
   }
  ],
  "expected_plan": {
@@ -921,6 +784,31 @@
   "detergent": "DT-01",
   "shampoo": "SH-02",
   "cart": "CART-01"
+ },
+ "decoys": {
+  "products": [
+   "TS-05",
+   "KT-01",
+   "WT-01",
+   "DW-01",
+   "FS-01",
+   "TP-01",
+   "TB-01",
+   "GB-01",
+   "KT-02",
+   "WT-02",
+   "DW-02",
+   "FS-02",
+   "TP-02",
+   "TB-02",
+   "BW-01",
+   "BW-02",
+   "RN-01",
+   "HS-01"
+  ],
+  "carts": [
+   "CART-02"
+  ]
  },
  "cases": [
   {

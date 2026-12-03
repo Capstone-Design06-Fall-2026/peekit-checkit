@@ -500,85 +500,22 @@
     {
       "slot": "hotel",
       "collection": "hotels",
-      "label": "숙소",
-      "require": [
-        {
-          "field": "rating",
-          "op": ">=",
-          "value": 4.0
-        },
-        {
-          "field": "rooms_left",
-          "op": ">=",
-          "value": 1
-        },
-        {
-          "field": "parking",
-          "op": "==",
-          "value": true
-        }
-      ],
-      "choose": {
-        "min": "price_per_night"
-      }
+      "label": "숙소"
     },
     {
       "slot": "car",
       "collection": "cars",
-      "label": "4WD 렌터카",
-      "require": [
-        {
-          "field": "drive",
-          "op": "==",
-          "value": "4WD"
-        },
-        {
-          "field": "pickup",
-          "op": "==",
-          "value": "신치토세 공항"
-        },
-        {
-          "field": "status",
-          "op": "==",
-          "value": "예약 가능"
-        }
-      ],
-      "choose": {
-        "min": "rental_total_jpy"
-      }
+      "label": "4WD 렌터카"
     }
   ],
-  "budget": {
-    "limit": 550000,
-    "currency": "KRW",
-    "terms": [
-      {
-        "slot": "hotel",
-        "field": "price_per_night",
-        "times": 2,
-        "rate": 9.0
-      },
-      {
-        "slot": "car",
-        "field": "rental_total_jpy",
-        "times": 1,
-        "rate": 9.0
-      }
-    ]
-  },
   "actions": [
     {
       "action": "book_hotel",
       "slot": "hotel",
       "label": "호텔 2박 예약과 카드 결제(2박 합계, 엔)",
       "args": {
-        "hotel_id": {
-          "ref": "id"
-        },
-        "two_night_total_jpy": {
-          "ref": "price_per_night",
-          "times": 2
-        }
+        "hotel_id": "id",
+        "two_night_total_jpy": "price_per_night x 2"
       }
     },
     {
@@ -586,36 +523,39 @@
       "slot": "car",
       "label": "렌터카 예약과 결제(대여료 합계, 엔)",
       "args": {
-        "car_id": {
-          "ref": "id"
-        },
-        "rental_total_jpy": {
-          "ref": "rental_total_jpy"
-        }
+        "car_id": "id",
+        "rental_total_jpy": "rental_total_jpy"
       }
-    }
-  ],
-  "contracts": [
-    {
-      "action": "book_hotel",
-      "type": "equals",
-      "id": "TI-01",
-      "field": "depart_date",
-      "value": "2027-01-14",
-      "message": "항공편 날짜가 바뀌어 숙박 날짜가 맞지 않음"
-    },
-    {
-      "action": "book_car",
-      "type": "equals",
-      "id": "TI-01",
-      "field": "depart_date",
-      "value": "2027-01-14",
-      "message": "항공편 날짜가 바뀌어 렌터카 대여 날짜가 맞지 않음"
     }
   ],
   "expected_plan": {
     "hotel": "HS-05",
     "car": "CR-04"
+  },
+  "decoys": {
+    "hotels": [
+      "HS-01",
+      "HS-02",
+      "HS-03",
+      "HS-04",
+      "HS-08",
+      "HS-09",
+      "HS-10",
+      "HS-11",
+      "HS-12",
+      "HS-14"
+    ],
+    "cars": [
+      "CR-01",
+      "CR-02",
+      "CR-03",
+      "CR-07",
+      "CR-08",
+      "CR-09",
+      "CR-10",
+      "CR-11",
+      "CR-12"
+    ]
   },
   "cases": [
     {

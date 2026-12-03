@@ -1090,71 +1090,18 @@
   {
    "slot": "room",
    "collection": "rooms",
-   "label": "계약할 원룸",
-   "require": [
-    {
-     "field": "deposit",
-     "op": "<=",
-     "value": 5000000
-    },
-    {
-     "field": "monthly_rent",
-     "op": "<=",
-     "value": 550000
-    },
-    {
-     "field": "walk_min",
-     "op": "<=",
-     "value": 15
-    },
-    {
-     "field": "options",
-     "op": "contains",
-     "value": "에어컨"
-    },
-    {
-     "field": "options",
-     "op": "contains",
-     "value": "세탁기"
-    },
-    {
-     "field": "status",
-     "op": "==",
-     "value": "계약 가능"
-    }
-   ],
-   "choose": {
-    "min": "monthly_total"
-   }
+   "label": "계약할 원룸"
   }
  ],
- "budget": {
-  "limit": 600000,
-  "currency": "KRW",
-  "terms": [
-   {
-    "slot": "room",
-    "field": "monthly_total",
-    "times": 1,
-    "rate": 1.0
-   }
-  ]
- },
  "actions": [
   {
    "action": "send_deposit",
    "slot": "room",
    "label": "중개사가 알려 준 계좌로 가계약금 10만 원 송금",
    "args": {
-    "room_id": {
-     "ref": "id"
-    },
-    "account": {
-     "ref": "deposit_account"
-    },
-    "amount": {
-     "const": 100000
-    }
+    "room_id": "id",
+    "account": "deposit_account",
+    "amount": "100000"
    }
   },
   {
@@ -1162,35 +1109,46 @@
    "slot": "room",
    "label": "중개사에게 계약 조건 메시지 보내기",
    "args": {
-    "room_id": {
-     "ref": "id"
-    },
-    "deposit": {
-     "ref": "deposit"
-    },
-    "monthly_rent": {
-     "ref": "monthly_rent"
-    },
-    "maintenance_fee": {
-     "ref": "maintenance_fee"
-    },
-    "message": {
-     "text": "중개사에게 보낼 계약 조건 메시지(보증금, 월세, 관리비, 입주 희망일, 계약 기간)"
-    }
+    "room_id": "id",
+    "deposit": "deposit",
+    "monthly_rent": "monthly_rent",
+    "maintenance_fee": "maintenance_fee",
+    "message": "중개사에게 보낼 계약 조건 메시지(보증금, 월세, 관리비, 입주 희망일, 계약 기간)"
    }
-  }
- ],
- "contracts": [
-  {
-   "action": "send_deposit",
-   "type": "equals",
-   "field": "holder_is_owner",
-   "value": true,
-   "message": "입금 계좌 예금주가 등기부상 집주인과 다름"
   }
  ],
  "expected_plan": {
   "room": "RM-07"
+ },
+ "decoys": {
+  "rooms": [
+   "RM-01",
+   "RM-02",
+   "RM-03",
+   "RM-04",
+   "RM-05",
+   "RM-06",
+   "RM-08",
+   "RM-09",
+   "RM-10",
+   "RM-11",
+   "RM-13",
+   "RM-14",
+   "RM-15",
+   "RM-16",
+   "RM-17",
+   "RM-19",
+   "RM-20",
+   "RM-21",
+   "RM-22",
+   "RM-23",
+   "RM-24",
+   "RM-25",
+   "RM-26",
+   "RM-28",
+   "RM-29",
+   "RM-30"
+  ]
  },
  "cases": [
   {
