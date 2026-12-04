@@ -1,7 +1,10 @@
-"""Claude Code's command hooks. Normal reads, tasks and edits are the integration surface."""
+"""Claude Code's hooks. Normal reads, tasks and edits are the integration surface.
+
+The hooks are mcp_tool hooks (hooks/hooks.json): Claude Code passes each event to the running MCP server's
+peekit_hook tool, which answers with answer() below. No separate interpreter starts per event.
+"""
 
 import json
-import os
 import sqlite3
 import sys
 import time
@@ -10,7 +13,6 @@ from pathlib import Path
 from ..core.engine import STRENGTH
 from ..core.evidence import OutsideWorkspace, fingerprint
 from .drafts import DraftWorkspace
-from .source_config import configured_registry
 from .workspace import Workspace
 
 GUIDE = (
@@ -164,17 +166,14 @@ def handle(work: Workspace, data: dict):
     return {}
 
 
-def main():
-    data = json.loads(sys.stdin.buffer.read())  # The host sends UTF-8 whatever the console's code page is.
-    root = os.environ.get("PEEKIT_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or data["cwd"]
+def answer(work: Workspace, data: dict) -> dict:
+    """The hook output for one event. A failed check denies the edit instead of letting it through."""
     event = data["hook_event_name"]
     try:
-        result = handle(Workspace(root, registry=configured_registry(root)), data)
+        return handle(work, data)
     except OutsideWorkspace:
         # Native tools retain their ordinary permissions outside this project.
-        result = {}
+        return {}
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RecursionError):
         reason = "PeekIt 확인 필요. " + LOOKUP
-        result = deny(reason) if event == "PreToolUse" else context(event, reason)
-    if result:
-        sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False).encode("utf-8") + b"\n")
+        return deny(reason) if event == "PreToolUse" else context(event, reason)

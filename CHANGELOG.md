@@ -20,7 +20,7 @@
 - 초안 저장(`peekit_save_draft`)에 사용자의 요청(`request`)이 필요하다. 예전 형식의 초안은 다시 저장해야 한다.
 - `FileRef`, `SourceRef`, `selected_value`, `value_hash`, `to_source_ref`를 공개 API에서 뺐다.
 - `anthropic`이 기본 의존성이 되었다. 키는 환경변수 `ANTHROPIC_API_KEY`로만 받는다.
-- 훅의 표준 입출력을 UTF-8로 고정했다(Windows 한국어 콘솔의 cp949 문제).
+- 플러그인 훅이 `python3 -I hooks/workspace.py` 명령 대신 MCP 서버의 `peekit_hook` 도구를 부른다(`mcp_tool` 훅, Claude Code 2.1.118 이상). 이벤트마다 인터프리터를 새로 띄우지 않고 `PATH`의 `python3`에도 기대지 않는다. `peekit_hook`은 `_meta.ui.visibility`가 `["app"]`이라 모델에게는 보이지 않는다. `hooks/workspace.py`와 `runtime.host.main`은 없어졌다.
 - 벤치마크(`bench/everyday`)는 `claude -p` 대신 이 프로세스가 API로 돌리는 에이전트를 쓴다(Anthropic, OpenAI). 도구 환경도 같은 프로세스 안에서 돈다. 주 에이전트와 PeekIt 내부 LLM의 사용량을 모두 잰다. `validate.py --peekit`는 없어졌다. 벤치 의존성(`openai`)은 의존성 그룹 `bench`에 둔다(`uv run --group bench`).
 
 - 설치하면 최상위 패키지 `peekit_checkit` 하나만 생긴다. 예전의 `peekit`(`ui/`를 다른 이름으로 올리던 것)과 `checkit`는 없어졌다.

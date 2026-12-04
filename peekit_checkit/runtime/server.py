@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
+from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -22,6 +23,7 @@ if not __package__:  # Claude launches an isolated script from the plugin cache,
     __package__ = "peekit_checkit.runtime"
 from ..core.engine import STRENGTH
 from ..core.llm import LLMError
+from . import host
 from .drafts import DraftWorkspace
 from .source_config import configured_registry
 from .workspace import Workspace
@@ -90,6 +92,18 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
         if enabled:
             state["actions"] = [{"id": "check", "label": "작업 근거 확인", "style": "primary"}]
         return text(state)
+
+    # Only Claude Code's mcp_tool hooks (hooks/hooks.json) call this. A tool without "model" in its UI
+    # visibility is not offered to the model.
+    @server.tool(structured_output=False, meta={"ui": {"visibility": ["app"]}})
+    def peekit_hook(hook_event_name: str, session_id: str, cwd: str, agent_id: str = "", prompt: str = "",
+                    tool_name: str = "", tool_input: dict | None = None, tool_response: Any = None,
+                    tool_use_id: str = "") -> str:
+        """Answer one Claude Code hook event with its hook output (JSON)."""
+        return text(host.answer(work, {
+            "hook_event_name": hook_event_name, "session_id": session_id, "cwd": cwd, "agent_id": agent_id,
+            "prompt": prompt, "tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,
+            "tool_use_id": tool_use_id}))
 
     @tool
     def peekit_status(include_pending: bool = False, offset: int = 0) -> str:

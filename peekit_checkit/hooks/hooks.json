@@ -7,8 +7,15 @@
       {
         "hooks": [
           {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/workspace.py\""
+            "type": "mcp_tool",
+            "server": "plugin:peekit:peekit",
+            "tool": "peekit_hook",
+            "input": {
+              "hook_event_name": "${hook_event_name}",
+              "session_id": "${session_id}",
+              "cwd": "${cwd}",
+              "prompt": "${prompt}"
+            }
           }
         ]
       }
@@ -18,8 +25,19 @@
         "matcher": "Read|TaskCreate|TaskUpdate|Edit|Write|mcp__.*peekit__peekit_read_source",
         "hooks": [
           {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/workspace.py\""
+            "type": "mcp_tool",
+            "server": "plugin:peekit:peekit",
+            "tool": "peekit_hook",
+            "input": {
+              "hook_event_name": "${hook_event_name}",
+              "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
+              "cwd": "${cwd}",
+              "tool_name": "${tool_name}",
+              "tool_input": "${tool_input}",
+              "tool_response": "${tool_response}",
+              "tool_use_id": "${tool_use_id}"
+            }
           }
         ]
       }
@@ -29,8 +47,18 @@
         "matcher": "Edit|Write|mcp__.*peekit__peekit_save_(plan|draft)",
         "hooks": [
           {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/workspace.py\""
+            "type": "mcp_tool",
+            "server": "plugin:peekit:peekit",
+            "tool": "peekit_hook",
+            "input": {
+              "hook_event_name": "${hook_event_name}",
+              "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
+              "cwd": "${cwd}",
+              "tool_name": "${tool_name}",
+              "tool_input": "${tool_input}",
+              "tool_use_id": "${tool_use_id}"
+            }
           }
         ]
       }
@@ -40,8 +68,18 @@
         "matcher": "Edit|Write",
         "hooks": [
           {
-            "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/workspace.py\""
+            "type": "mcp_tool",
+            "server": "plugin:peekit:peekit",
+            "tool": "peekit_hook",
+            "input": {
+              "hook_event_name": "${hook_event_name}",
+              "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
+              "cwd": "${cwd}",
+              "tool_name": "${tool_name}",
+              "tool_input": "${tool_input}",
+              "tool_use_id": "${tool_use_id}"
+            }
           }
         ]
       }

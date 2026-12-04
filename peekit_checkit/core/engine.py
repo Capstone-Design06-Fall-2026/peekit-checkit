@@ -9,7 +9,7 @@ value each rule saw. check() peeks those versions, re-reads only the sources tha
 - an action argument copied from a changed value: REFRESH (with the new arguments)
 - otherwise KEEP
 
-The engine uses only the standard library because Claude Code hooks run it with a bare `python3 -I`.
+The engine uses only the standard library.
 """
 from __future__ import annotations
 

@@ -38,7 +38,7 @@ PeekIt은 계획을 저장할 때 내부 LLM(Claude Haiku 5.5, `claude-haiku-5-5
 
 ## 구성
 
-- `peekit_checkit/`: 배포되는 패키지. 코어(`core/`: 전처리, 판정 엔진, 소스), 런타임(`runtime/`: MCP 서버, 작업 상태, 훅 처리), Claude Code 플러그인(`.claude-plugin/`, `hooks/`)
+- `peekit_checkit/`: 배포되는 패키지. 코어(`core/`: 전처리, 판정 엔진, 소스), 런타임(`runtime/`: MCP 서버, 작업 상태, 훅 처리), Claude Code 플러그인(`.claude-plugin/`, `hooks/`: 훅은 MCP 서버의 숨은 도구 `peekit_hook`을 부르는 `mcp_tool` 훅이다)
 - `bench/`: 실험 스크립트. 레포를 클론해서 실행한다. 배포 패키지에는 들어가지 않는다. `bench/everyday/`에서 `uv run --group bench python run.py ...`(`openai`는 의존성 그룹 `bench`에만 있다). 주 에이전트는 API로 직접 돌린다(`--provider anthropic|openai`). 키는 `ANTHROPIC_API_KEY`(Anthropic 에이전트와 PeekIt 내부 LLM), `OPENAI_API_KEY`(OpenAI 에이전트)
 - `tests/`: `uv run pytest`
 

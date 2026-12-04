@@ -1,15 +1,17 @@
+import asyncio
 import json
 import os
-import shlex
 import shutil
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from fake_llm import FakeLLM, condition, spec, value, watch
 from peekit_checkit import Workspace, plugin_dir
@@ -21,12 +23,11 @@ REQUEST = "설정 파일의 제한 시간을 README에 적어 줘."
 TIMEOUT = spec(bindings=[value("timeout", "settings.json", "/timeout_seconds")])
 
 
-def command(line: str) -> list[str]:
-    """The manifest runs python3. Use this interpreter where that name does not exist."""
-    argv = shlex.split(line)
-    if argv[0] == "python3" and shutil.which("python3") is None:
-        argv[0] = sys.executable
-    return argv
+def fill(template: dict, data: dict) -> dict:
+    """The arguments Claude Code passes an mcp_tool hook: a whole "${field}" becomes that field of the hook
+    input with its JSON type, or "" when the event has no such field."""
+    return {k: data.get(v[2:-1], "") if v.startswith("${") and v.endswith("}") else v
+            for k, v in template.items()}
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -266,68 +267,108 @@ class WorkspaceTests(unittest.TestCase):
         self.work.close_task("s", "2", deleted=False)
         self.assertEqual(self.work.resume(), [])
 
-    def test_commands_from_installed_hook_manifest(self):
+    def test_hooks_from_installed_manifest_reach_the_plugin_server(self):
         root = plugin_dir()
+        plugin = json.loads((root / ".claude-plugin/plugin.json").read_text())
+        (key, manifest), = plugin["mcpServers"].items()
         hooks = json.loads((root / "hooks/hooks.json").read_text())["hooks"]
-        def invoke(event, tool=None, args=None, response=None, session="one", call="id", prompt=None):
-            line = hooks[event][0]["hooks"][0]["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(root))
-            data = dict(hook_event_name=event, cwd=str(self.root), session_id=session, tool_use_id=call,
-                        tool_name=tool, tool_input=args or {}, tool_response=response or {})
-            if prompt is not None:
-                data["prompt"] = prompt
-            run = subprocess.run(command(line), cwd=self.root, input=json.dumps(data, ensure_ascii=False),
-                                 text=True, encoding="utf-8", capture_output=True,
-                                 env={"PATH":os.environ["PATH"], "CLAUDE_PROJECT_DIR":str(self.root), **self.state_env,
-                                      **{k: os.environ[k] for k in ("SYSTEMROOT", "USERPROFILE") if k in os.environ}})
-            self.assertEqual(run.returncode, 0, run.stderr)
-            return json.loads(run.stdout or "{}").get("hookSpecificOutput", {})
-        legacy = self.root / ".peekit"
-        legacy.mkdir()
-        (legacy / "workspace.sqlite3").write_text("작업 기록 보관본")
-        self.assertEqual(invoke("UserPromptSubmit", prompt=REQUEST), {})
-        self.assertEqual(invoke("PreToolUse", "Edit", {"file_path": str(self.target)}), {})
-        self.assertFalse(self.work.db_file.exists())
-        self.work.set_enabled(True)
-        self.assertIn("peekit_save_plan", invoke("UserPromptSubmit", prompt=REQUEST)["additionalContext"])
-        self.assertEqual(invoke("UserPromptSubmit", prompt="README도 같이 고쳐 줘."), {})
-        self.assertEqual(invoke("PostToolUse", "TaskCreate", {"subject": "기본값 문서"}, {"task": {"id": "1"}}), {})
-        # The save tool gets the user's words and the session from the hook, whatever the agent passed.
-        save = {"target": "README.md", "action": "기본값 문서", "sources": ["settings.json"],
-                "values": {"timeout": 30}, "task_id": "1", "request": "에이전트가 요약한 요청", "session": "fake"}
-        injected = invoke("PreToolUse", "mcp__plugin_peekit_peekit__peekit_save_plan", save)["updatedInput"]
-        self.assertEqual(injected["request"], REQUEST + "\n\nREADME도 같이 고쳐 줘.")
-        self.assertEqual((injected["session"], injected["values"]), ("one", {"timeout": 30}))
-        draft = invoke("PreToolUse", "mcp__peekit__peekit_save_draft", {"posting": "공고.json"})["updatedInput"]
-        self.assertEqual((draft["request"], "session" in draft), (injected["request"], False))
-        # A source the session has not read prevents the save, and the edit stays guarded after a restart.
-        def server_save():
-            return self.work.save_plan(self.llm, session=injected["session"], target=injected["target"],
-                                       action=injected["action"], sources=injected["sources"],
-                                       request=injected["request"], values=injected["values"],
-                                       task_id=injected["task_id"])
-        with self.assertRaisesRegex(ValueError, "다시 읽어"):
-            server_save()
-        write = {"file_path":str(self.target)}
-        for path in (self.target,self.config):
-            info = {"type":"text","file":{"filePath":str(path),"content":path.read_text().rstrip("\n"),
-                    "numLines":1,"startLine":1,"totalLines":1}}
-            self.assertEqual(invoke("PostToolUse","Read",{"file_path":str(path)},info), {})
-        self.assertEqual(server_save()["revision"], 1)
-        self.assertEqual(invoke("PreToolUse","Write",write,call="ok"), {})
-        invoke("PostToolUseFailure","Write",write,call="ok")
+        command = manifest["command"]
+        if command == "python3" and shutil.which("python3") is None:
+            command = sys.executable
+        params = StdioServerParameters(
+            command=command, args=[a.replace("${CLAUDE_PLUGIN_ROOT}", str(root)) for a in manifest["args"]],
+            cwd=self.root, env={"PEEKIT_PYTHON": sys.executable, "PATH": os.environ["PATH"],
+                                "CLAUDE_PROJECT_DIR": str(self.root), **self.state_env,
+                                **{k: os.environ[k] for k in ("SYSTEMROOT", "USERPROFILE") if k in os.environ}})
+
+        async def exercise():
+            async with stdio_client(params) as streams, ClientSession(*streams) as client:
+                await client.initialize()
+
+                async def invoke(event, tool=None, args=None, response=None, session="one", call="id", prompt=None):
+                    hook, = hooks[event][0]["hooks"]
+                    self.assertEqual((hook["type"], hook["server"]), ("mcp_tool", f"plugin:{plugin['name']}:{key}"))
+                    data = dict(hook_event_name=event, cwd=str(self.root), session_id=session, tool_use_id=call,
+                                tool_name=tool, tool_input=args or {}, tool_response=response or {})
+                    if prompt is not None:
+                        data["prompt"] = prompt
+                    result = await client.call_tool(hook["tool"], fill(hook["input"], data))
+                    self.assertFalse(result.is_error, result.content)
+                    return json.loads(result.content[0].text).get("hookSpecificOutput", {})
+
+                # The model is not offered the hook tool.
+                listed = {t.name: t for t in (await client.list_tools()).tools}
+                self.assertEqual(listed[hooks["PreToolUse"][0]["hooks"][0]["tool"]].meta, {"ui": {"visibility": ["app"]}})
+                self.assertTrue(all("ui" not in (t.meta or {}) for name, t in listed.items() if name != "peekit_hook"))
+
+                legacy = self.root / ".peekit"
+                legacy.mkdir()
+                (legacy / "workspace.sqlite3").write_text("작업 기록 보관본")
+                self.assertEqual(await invoke("UserPromptSubmit", prompt=REQUEST), {})
+                self.assertEqual(await invoke("PreToolUse", "Edit", {"file_path": str(self.target)}), {})
+                self.assertFalse(self.work.db_file.exists())
+                self.work.set_enabled(True)
+                self.assertIn("peekit_save_plan", (await invoke("UserPromptSubmit", prompt=REQUEST))["additionalContext"])
+                self.assertEqual(await invoke("UserPromptSubmit", prompt="README도 같이 고쳐 줘."), {})
+                self.assertEqual(await invoke("PostToolUse", "TaskCreate", {"subject": "기본값 문서"}, {"task": {"id": "1"}}), {})
+                # The save tool gets the user's words and the session from the hook, whatever the agent passed.
+                save = {"target": "README.md", "action": "기본값 문서", "sources": ["settings.json"],
+                        "values": {"timeout": 30}, "task_id": "1", "request": "에이전트가 요약한 요청", "session": "fake"}
+                injected = (await invoke("PreToolUse", "mcp__plugin_peekit_peekit__peekit_save_plan", save))["updatedInput"]
+                self.assertEqual(injected["request"], REQUEST + "\n\nREADME도 같이 고쳐 줘.")
+                self.assertEqual((injected["session"], injected["values"]), ("one", {"timeout": 30}))
+                draft = (await invoke("PreToolUse", "mcp__peekit__peekit_save_draft", {"posting": "공고.json"}))["updatedInput"]
+                self.assertEqual((draft["request"], "session" in draft), (injected["request"], False))
+
+                def server_save():
+                    return self.work.save_plan(self.llm, session=injected["session"], target=injected["target"],
+                                               action=injected["action"], sources=injected["sources"],
+                                               request=injected["request"], values=injected["values"],
+                                               task_id=injected["task_id"])
+                # A source the session has not read prevents the save.
+                with self.assertRaisesRegex(ValueError, "다시 읽어"):
+                    server_save()
+                for path in (self.target, self.config):
+                    info = {"type": "text", "file": {"filePath": str(path), "content": path.read_text().rstrip("\n"),
+                                                     "numLines": 1, "startLine": 1, "totalLines": 1}}
+                    self.assertEqual(await invoke("PostToolUse", "Read", {"file_path": str(path)}, info), {})
+                self.assertEqual(server_save()["revision"], 1)
+                write = {"file_path": str(self.target)}
+                self.assertEqual(await invoke("PreToolUse", "Write", write, call="ok"), {})
+                await invoke("PostToolUseFailure", "Write", write, call="ok")
+            return write
+
+        write = asyncio.run(exercise())
         self.write_config("보통 속도")
-        resumed = invoke("UserPromptSubmit",session="two",prompt="이어서 해 줘")["additionalContext"]
-        self.assertIn("REFRESH",resumed)
-        for item in ("보통 속도", "기본값 문서", "timeout_seconds", "README.md"):
-            self.assertNotIn(item, resumed)
-        self.assertEqual(invoke("UserPromptSubmit",session="two",prompt="이어서 해 줘"), {})
-        denied = invoke("PreToolUse","Edit",write,session="two")
-        self.assertEqual(denied["permissionDecision"], "deny")
-        self.assertIn("REFRESH", denied["permissionDecisionReason"])
-        for item in ("보통 속도", "기본값 문서", "timeout_seconds", "README.md"):
-            self.assertNotIn(item, denied["permissionDecisionReason"])
-        self.work.set_enabled(False)
-        self.assertEqual(invoke("PreToolUse","Edit",write,session="two"), {})
+
+        async def after_restart():
+            # The edit stays guarded in a new server process.
+            async with stdio_client(params) as streams, ClientSession(*streams) as client:
+                await client.initialize()
+
+                async def invoke(event, tool=None, args=None, session="two", prompt=None):
+                    hook, = hooks[event][0]["hooks"]
+                    data = dict(hook_event_name=event, cwd=str(self.root), session_id=session, tool_use_id="id",
+                                tool_name=tool, tool_input=args or {})
+                    if prompt is not None:
+                        data["prompt"] = prompt
+                    result = await client.call_tool(hook["tool"], fill(hook["input"], data))
+                    return json.loads(result.content[0].text).get("hookSpecificOutput", {})
+
+                resumed = (await invoke("UserPromptSubmit", prompt="이어서 해 줘"))["additionalContext"]
+                self.assertIn("REFRESH", resumed)
+                for item in ("보통 속도", "기본값 문서", "timeout_seconds", "README.md"):
+                    self.assertNotIn(item, resumed)
+                self.assertEqual(await invoke("UserPromptSubmit", prompt="이어서 해 줘"), {})
+                denied = await invoke("PreToolUse", "Edit", write)
+                self.assertEqual(denied["permissionDecision"], "deny")
+                self.assertIn("REFRESH", denied["permissionDecisionReason"])
+                for item in ("보통 속도", "기본값 문서", "timeout_seconds", "README.md"):
+                    self.assertNotIn(item, denied["permissionDecisionReason"])
+                self.work.set_enabled(False)
+                self.assertEqual(await invoke("PreToolUse", "Edit", write), {})
+
+        asyncio.run(after_restart())
 
 
 if __name__ == "__main__":
