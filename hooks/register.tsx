@@ -1544,7 +1544,7 @@ async function startSession($: any): Promise<void> {
   autoOpen = $.clock.after(AUTO_PANE_MS, () => {
     void autoPane($)
   })
-  deskDir = `${$.plugin.root}/../.peekit-desktop`
+  deskDir = `${$.plugin.root}/.peekit-desktop`
   deskLast = ''
   deskTint = ''
   desk?.cancel()

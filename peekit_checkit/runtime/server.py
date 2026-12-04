@@ -3,7 +3,6 @@
 import json
 import os
 import sqlite3
-import sys
 import time
 from datetime import datetime
 from functools import wraps
@@ -13,14 +12,6 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-if not __package__:  # Claude launches an isolated script from the plugin cache, whose folder has another name.
-    import importlib.util
-    _root = Path(__file__).resolve().parents[1]
-    _spec = importlib.util.spec_from_file_location("peekit_checkit", _root / "__init__.py",
-                                                   submodule_search_locations=[str(_root)])
-    sys.modules["peekit_checkit"] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules["peekit_checkit"])
-    __package__ = "peekit_checkit.runtime"
 from ..core.engine import STRENGTH
 from ..core.llm import LLMError
 from . import host

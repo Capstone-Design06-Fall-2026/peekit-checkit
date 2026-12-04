@@ -6,7 +6,10 @@ AI 에이전트의 실행 전 검증: 계획에 쓴 외부 정보 가운데 바�
 
 ```sh
 uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit peekit-checkit   # MCP 서버 (stdio)
+claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-checkit        # Claude Code 플러그인
 ```
+
+Claude Code 플러그인은 레포 전체다. 플러그인이 MCP 서버를 `uv run --project <플러그인 폴더> --no-dev peekit-checkit`으로 띄우므로 `PATH`에 uv가 있어야 한다. 처음 뜰 때 플러그인 폴더에 가상환경을 만든다. 클론한 레포를 그대로 쓰려면 `claude --plugin-dir <레포 경로>`로 띄운다.
 
 PeekIt은 계획을 저장할 때 내부 LLM(Claude Haiku 5.5, `claude-haiku-5-5`)으로 그 계획이 기대는 조건, 인자의 근거, 예산, 계약을 만든다(전처리). 키는 환경변수 `ANTHROPIC_API_KEY`에서 읽는다. 키가 없거나 전처리에 실패한 계획은 등록되지만 실행 직전 검사에서 BLOCK으로 막힌다.
 
@@ -38,7 +41,8 @@ PeekIt은 계획을 저장할 때 내부 LLM(Claude Haiku 5.5, `claude-haiku-5-5
 
 ## 구성
 
-- `peekit_checkit/`: 배포되는 패키지. 코어(`core/`: 전처리, 판정 엔진, 소스), 런타임(`runtime/`: MCP 서버, 작업 상태, 훅 처리), Claude Code 플러그인(`.claude-plugin/`, `hooks/`: 훅은 MCP 서버의 숨은 도구 `peekit_hook`을 부르는 `mcp_tool` 훅이다)
+- `peekit_checkit/`: 배포되는 패키지. 코어(`core/`: 전처리, 판정 엔진, 소스), 런타임(`runtime/`: MCP 서버, 작업 상태, 훅 처리)
+- `.claude-plugin/`, `hooks/`, `types/`, `desktop/`: Claude Code 플러그인. 훅은 MCP 서버의 숨은 도구 `peekit_hook`을 부르는 `mcp_tool` 훅이다. 배포 패키지에는 들어가지 않는다.
 - `bench/`: 실험 스크립트. 레포를 클론해서 실행한다. 배포 패키지에는 들어가지 않는다. `bench/everyday/`에서 `uv run --group bench python run.py ...`(`openai`는 의존성 그룹 `bench`에만 있다). 주 에이전트는 API로 직접 돌린다(`--provider anthropic|openai`). 키는 `ANTHROPIC_API_KEY`(Anthropic 에이전트와 PeekIt 내부 LLM), `OPENAI_API_KEY`(OpenAI 에이전트)
 - `tests/`: `uv run pytest`
 

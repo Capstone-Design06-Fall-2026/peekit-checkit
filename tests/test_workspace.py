@@ -1,22 +1,21 @@
 import asyncio
 import json
 import os
-import shutil
 import sqlite3
-import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession
 from mcp.client.stdio import stdio_client
 
 from fake_llm import FakeLLM, condition, spec, value, watch
-from peekit_checkit import Workspace, plugin_dir
+from peekit_checkit import Workspace
 from peekit_checkit.core.evidence import OutsideWorkspace
-from peekit_checkit.runtime import start
+from plugin import hooks as plugin_hooks
+from plugin import manifest, server_params
 
 REQUEST = "설정 파일의 제한 시간을 README에 적어 줘."
 # What the internal model writes for that request: the README states the configured timeout.
@@ -85,13 +84,6 @@ class WorkspaceTests(unittest.TestCase):
             self.work.resume()
         self.work.set_enabled(False)
         self.assertFalse(self.work.enabled())
-
-    def test_launcher_requires_an_installed_runtime(self):
-        with patch.dict(os.environ, {"PEEKIT_PYTHON": ""}), patch.object(start, "find_spec", return_value=None), \
-                patch.object(start.shutil, "which", return_value=None) as lookup:
-            with self.assertRaisesRegex(SystemExit, "PEEKIT_PYTHON"):
-                start.interpreter()
-            lookup.assert_called_once_with("peekit-checkit")
 
     def save(self, session, target="README.md", action="기본 제한 시간 수정", values=None, revision=0, **kw):
         values = {"timeout": json.loads(self.config.read_text())["timeout_seconds"]} if values is None else values
@@ -268,18 +260,11 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.work.resume(), [])
 
     def test_hooks_from_installed_manifest_reach_the_plugin_server(self):
-        root = plugin_dir()
-        plugin = json.loads((root / ".claude-plugin/plugin.json").read_text())
-        (key, manifest), = plugin["mcpServers"].items()
-        hooks = json.loads((root / "hooks/hooks.json").read_text())["hooks"]
-        command = manifest["command"]
-        if command == "python3" and shutil.which("python3") is None:
-            command = sys.executable
-        params = StdioServerParameters(
-            command=command, args=[a.replace("${CLAUDE_PLUGIN_ROOT}", str(root)) for a in manifest["args"]],
-            cwd=self.root, env={"PEEKIT_PYTHON": sys.executable, "PATH": os.environ["PATH"],
-                                "CLAUDE_PROJECT_DIR": str(self.root), **self.state_env,
-                                **{k: os.environ[k] for k in ("SYSTEMROOT", "USERPROFILE") if k in os.environ}})
+        plugin = manifest()
+        (key,) = plugin["mcpServers"]
+        hooks = plugin_hooks()
+        params = server_params(self.root, {"CLAUDE_PROJECT_DIR": str(self.root), **self.state_env,
+                                           **{k: os.environ[k] for k in ("USERPROFILE",) if k in os.environ}})
 
         async def exercise():
             async with stdio_client(params) as streams, ClientSession(*streams) as client:

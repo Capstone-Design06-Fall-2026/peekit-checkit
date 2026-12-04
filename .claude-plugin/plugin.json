@@ -5,10 +5,13 @@
   "types": "./types/index.d.ts",
   "mcpServers": {
     "peekit": {
-      "command": "python3",
+      "command": "uv",
       "args": [
-        "-I",
-        "${CLAUDE_PLUGIN_ROOT}/runtime/start.py"
+        "run",
+        "--project",
+        "${CLAUDE_PLUGIN_ROOT}",
+        "--no-dev",
+        "peekit-checkit"
       ]
     }
   }

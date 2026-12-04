@@ -15,7 +15,8 @@
 ### 바뀐 점 (호환되지 않음)
 
 - 손으로 쓴 규칙을 없앴다. `core/rules.py`(`PeekIt`), `core/world.py`, 작업 파일의 규칙(조건, 인자 계산, 예산, 계약), 초안 저장의 고정 규칙이 모두 전처리로 바뀌었다.
-- 런타임 모듈을 `peekit_checkit/runtime/`으로 옮겼다(`server`, `workspace`, `drafts`, `host`, `source_config`, `start`, `state`). 실행 명령은 `peekit_checkit.runtime.server:main`, 플러그인은 `runtime/start.py`를 띄운다.
+- 런타임 모듈을 `peekit_checkit/runtime/`으로 옮겼다(`server`, `workspace`, `drafts`, `host`, `source_config`, `state`). 실행 명령은 `peekit_checkit.runtime.server:main`이다.
+- Claude Code 플러그인을 레포 루트로 옮겼다(`.claude-plugin/`, `hooks/`, `types/`, `desktop/`). 배포 패키지에는 플러그인 파일이 들어가지 않는다. 플러그인은 레포를 마켓플레이스로 삼아 설치하고(`claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-checkit`), MCP 서버는 `uv run --project ${CLAUDE_PLUGIN_ROOT} --no-dev peekit-checkit`으로 뜬다. `PATH`에 uv가 있어야 한다. `runtime/start.py`, 환경변수 `PEEKIT_PYTHON`, `plugin_dir()`는 없어졌다.
 - 작업에 `metadata.peekit`을 넣던 방식 대신 `peekit_save_plan`을 쓴다. 예전 형식으로 저장된 대기 작업은 다시 등록하라는 안내와 함께 막힌다(작업 상태 스키마 5).
 - 초안 저장(`peekit_save_draft`)에 사용자의 요청(`request`)이 필요하다. 예전 형식의 초안은 다시 저장해야 한다.
 - `FileRef`, `SourceRef`, `selected_value`, `value_hash`, `to_source_ref`를 공개 API에서 뺐다.
@@ -28,7 +29,7 @@
   - `from peekit.core.<모듈> import ...` → `from peekit_checkit.core.<모듈> import ...`
   - `from checkit.peekit import PeekIt`는 대신할 것이 없다(손으로 쓴 규칙을 없앴다).
 - 실행 명령 `peekit-server` → `peekit-checkit`. 이제 `uvx peekit-checkit`으로 MCP 서버를 바로 띄울 수 있다.
-- 소스 폴더 `ui/` → `peekit_checkit/`. Claude Code 플러그인 경로도 함께 바뀐다.
+- 소스 폴더 `ui/` → `peekit_checkit/`.
 - `checkit/env.py`는 벤치마크 전용이므로 `bench/everyday/env.py`로 옮겼다. 배포 패키지에는 들어가지 않는다.
 - 추가 의존성 `ui`를 없앴다. 기본 의존성과 같아서 설치되는 것이 없었다.
 - 개발 환경은 uv로 맞춘다. `pip install -e ".[dev]"` 대신 `uv sync`(또는 `uv run ...`)를 쓴다. 추가 의존성 `dev`는 `[dependency-groups]`로 옮겨서 `peekit-checkit[dev]`로는 설치할 수 없다.

@@ -26,7 +26,7 @@ import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BRIDGE = HERE.parent.parent / '.peekit-desktop'
+BRIDGE = HERE.parent / '.peekit-desktop'
 FONT_FILE = HERE / 'fonts' / 'Jua-Regular.ttf'
 
 KEY = '#ff00fe'  # 투명하게 빼는 색. 그림에 쓰지 않는 색

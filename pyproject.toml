@@ -26,12 +26,5 @@ dev = ["pytest>=8", "tiktoken>=0.7"]
 packages = ["peekit_checkit", "peekit_checkit.core", "peekit_checkit.runtime"]
 include-package-data = false
 
-[tool.setuptools.package-data]
-peekit_checkit = [
-    ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
-    "hooks/*.ts", "hooks/*.tsx", "hooks/hooks.json", "types/*.d.ts",
-    "desktop/*.pyw", "desktop/fonts/*.ttf", "desktop/fonts/OFL.txt",
-]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]

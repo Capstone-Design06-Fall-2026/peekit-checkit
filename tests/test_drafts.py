@@ -3,8 +3,6 @@
 import asyncio
 import json
 import os
-import shutil
-import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -13,14 +11,15 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession
 from mcp.client.stdio import stdio_client
 
 from fake_llm import FakeLLM, condition, planned_args, spec, text, watch
-from peekit_checkit import Workspace, plugin_dir
+from peekit_checkit import Workspace
 from peekit_checkit.core import engine
 from peekit_checkit.runtime.drafts import DraftWorkspace
 from peekit_checkit.runtime.host import handle
+from plugin import server_params
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -225,20 +224,10 @@ class DraftTests(unittest.TestCase):
         self.assertNotIn("글" * 800, json.dumps(results, ensure_ascii=False))
 
     def test_plugin_stdio_and_restart(self):
-        plugin = plugin_dir()
-        manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text())["mcpServers"]["peekit"]
-        command = manifest["command"]
-        if command == "python3" and shutil.which("python3") is None:
-            command = sys.executable
         # No credentials reach the server (its home is the temporary folder): every save's preprocessing fails,
         # and a draft without rules must block rather than pass.
         home = str(self.root.parent)
-        env = {"PEEKIT_PYTHON": sys.executable, "PATH": os.environ.get("PATH", ""), "HOME": home,
-               "USERPROFILE": home, **self.state_env,
-               **{k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}}
-        params = StdioServerParameters(command=command,
-                                       args=[x.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin)) for x in manifest["args"]],
-                                       cwd=self.root, env=env)
+        params = server_params(self.root, {"HOME": home, "USERPROFILE": home, **self.state_env})
 
         @asynccontextmanager
         async def session():
