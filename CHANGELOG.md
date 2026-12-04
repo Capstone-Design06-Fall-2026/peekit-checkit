@@ -21,7 +21,7 @@
 - `FileRef`, `SourceRef`, `selected_value`, `value_hash`, `to_source_ref`를 공개 API에서 뺐다.
 - `anthropic`이 기본 의존성이 되었다. 키는 환경변수 `ANTHROPIC_API_KEY`로만 받는다.
 - 훅의 표준 입출력을 UTF-8로 고정했다(Windows 한국어 콘솔의 cp949 문제).
-- 벤치마크(`bench/everyday`)는 `claude -p` 대신 이 프로세스가 API로 돌리는 에이전트를 쓴다(Anthropic, OpenAI). 도구 환경도 같은 프로세스 안에서 돈다. 주 에이전트와 PeekIt 내부 LLM의 사용량을 모두 잰다. `validate.py --peekit`는 없어졌다. 벤치 의존성(`openai`)은 패키지와 따로 `bench/everyday/pyproject.toml`에 둔다.
+- 벤치마크(`bench/everyday`)는 `claude -p` 대신 이 프로세스가 API로 돌리는 에이전트를 쓴다(Anthropic, OpenAI). 도구 환경도 같은 프로세스 안에서 돈다. 주 에이전트와 PeekIt 내부 LLM의 사용량을 모두 잰다. `validate.py --peekit`는 없어졌다. 벤치 의존성(`openai`)은 의존성 그룹 `bench`에 둔다(`uv run --group bench`).
 
 - 설치하면 최상위 패키지 `peekit_checkit` 하나만 생긴다. 예전의 `peekit`(`ui/`를 다른 이름으로 올리던 것)과 `checkit`는 없어졌다.
   - `from peekit import ...` → `from peekit_checkit import ...`

@@ -1,4 +1,4 @@
-"""일상 시나리오 토큰 실험 실행기. bench/everyday에서 uv run으로 돌린다(이 폴더의 pyproject.toml이 벤치 환경).
+"""일상 시나리오 토큰 실험 실행기. bench/everyday에서 uv run --group bench로 돌린다(openai는 그룹 bench에만 있음).
 
     python run.py validate                     작업 파일 검사 (validate.py와 같음)
     python run.py plan  [--tasks a,b]          1회차: 작업마다 한 번. save_plan의 choices가 expected_plan과 다르면 다시(최대 3번).
