@@ -12,9 +12,9 @@
     python run.py summary [--out DIR]          요약 표 (summarize.py)
     python run.py regrade [--out DIR]          answer만 고친 뒤 기록으로 다시 채점 (changes가 바뀐 실행은 건너뜀)
 
-공통 옵션: --provider anthropic|openai, --model(기본 claude-haiku-5-5 / gpt-5.4-mini), --internal-model(PeekIt 전처리,
-          기본 claude-haiku-5-5), --out DIR(기본 results), --jobs 4, --max-turns 40, --retries 2,
-          --force(이미 끝난 실행도 다시), --dry-run(할 일만 보여 줌)
+공통 옵션: --provider anthropic|openai, --model(기본 claude-haiku-5-5 / gpt-5.4-mini), --out DIR(기본 results),
+          --jobs 4, --max-turns 40, --retries 2, --force(이미 끝난 실행도 다시), --dry-run(할 일만 보여 줌).
+          PeekIt 전처리는 실제 사용과 같은 코어 모델(claude-haiku-5-5)로만 돈다.
 키: ANTHROPIC_API_KEY(Anthropic 주 에이전트와 PeekIt 내부 LLM), OPENAI_API_KEY(OpenAI 주 에이전트)
 
 주 에이전트는 이 프로세스가 API로 직접 돌리는 도구 호출 반복이다(agent.py). 도구 환경(server.py)도 같은 프로세스 안에 있다.
@@ -110,7 +110,7 @@ class Runner:
         os.makedirs(self.logs, exist_ok=True)
         self.model = opts.model or agent.PROVIDERS[opts.provider]
         self.agent = None if opts.dry_run else agent.make_agent(opts.provider, self.model)
-        self.llm = AnthropicLLM(opts.internal_model)
+        self.llm = AnthropicLLM(INTERNAL_MODEL)
         self.done = 0
         self.total = 0
 
@@ -325,7 +325,7 @@ class Runner:
                "session1": sess["session_id"], "world_hash": world_hash(task, case),
                "plan_hash": sess.get("plan_hash"), "tools_hash": sess.get("tools_hash"),
                "registration_id": sess.get("registration_id") if method == 5 else None,
-               "provider": self.o.provider, "model": self.model, "internal_model": self.o.internal_model,
+               "provider": self.o.provider, "model": self.model, "internal_model": INTERNAL_MODEL,
                "prompt": prompt, "changed_read": changed_read,
                "usage": u, "internal_usage": iu, "preprocess_usage": pu,
                "main_processed_tokens": u["processed"],
@@ -504,7 +504,6 @@ def main() -> None:
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
     ap.add_argument("--provider", choices=sorted(agent.PROVIDERS), default="anthropic")
     ap.add_argument("--model", help="주 에이전트 모델 (기본: anthropic claude-haiku-5-5, openai gpt-5.4-mini)")
-    ap.add_argument("--internal-model", default=INTERNAL_MODEL, help="PeekIt 전처리 모델")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--max-turns", type=int, default=40, help="실행 하나에서 주 에이전트 API 호출 상한(폭주 방지)")
     ap.add_argument("--retries", type=int, default=2, help="API 오류를 새 기록으로 다시 하는 횟수")
@@ -541,7 +540,7 @@ def main() -> None:
             list(pool.map(r.repreprocess, [str(t) for t in tasks]))
         return
     print(f"출력: {r.out}  작업 {len(tasks)}개  경우 {cases}  방법 {methods}  반복 {o.reps}  병렬 {o.jobs}  "
-          f"주 에이전트 {o.provider} {r.model}  PeekIt 내부 {o.internal_model}", flush=True)
+          f"주 에이전트 {o.provider} {r.model}  PeekIt 내부 {INTERNAL_MODEL}", flush=True)
     r.run([str(t) for t in tasks], do1=o.cmd in ("plan", "all"), do2=o.cmd in ("run", "all"),
           cases=cases, methods=methods, reps=o.reps)
     if o.cmd in ("run", "all") and not o.dry_run:
