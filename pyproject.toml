@@ -19,11 +19,7 @@ peekit-checkit = "peekit_checkit.runtime.server:main"
 tokens = ["tiktoken>=0.7"]
 
 [dependency-groups]
-dev = [
-    "openai>=3.63.0",
-    "pytest>=8",
-    "tiktoken>=0.7",
-]
+dev = ["pytest>=8", "tiktoken>=0.7"]
 
 [tool.setuptools]
 packages = ["peekit_checkit", "peekit_checkit.core", "peekit_checkit.runtime"]
