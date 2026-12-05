@@ -62,7 +62,7 @@ getetag를 버전으로 쓴다. 버전이 같으면 본문을 받지 않는다.
 **Acceptance Scenarios**:
 
 1. **Given** 버전 헤더가 그대로, **When** 검사, **Then** 본문을 다시 받지 않는다.
-2. **Given** 버전 헤더가 없거나 HEAD를 지원하지 않음(405, 501), **When** Peek, **Then** `versionless`이고 검사할 때마다 본문을 다시 읽는다. 스냅숏 버전은 GET 응답의 ETag나 Last-Modified이고(GitHub은 ETag만 본다), 그것도 없으면 본문 지문이다.
+2. **Given** 버전 헤더가 없거나 HEAD를 지원하지 않음(405, 501), **When** Peek, **Then** `versionless`이고 검사할 때마다 본문을 다시 읽는다. 스냅숏 버전은 GET 응답의 ETag나 Last-Modified이고(GitHub과 WebDAV는 ETag만 본다. WebDAV의 Peek은 HEAD 대신 PROPFIND다), 그것도 없으면 본문 지문이다.
 3. **Given** 404, 410, **When** Peek, **Then** `missing`이다.
 4. **Given** 약한 ETag(`W/`), **When** 버전을 만들면, **Then** `W/`를 떼고 비교한다(압축된 GET이 ETag를 약하게 바꾸는 경우).
 
@@ -137,8 +137,8 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 
 ### Measurable Outcomes
 
-- **SC-001**: 버전이 그대로인 외부 소스는 검사에서 본문을 한 번도 받지 않는다.
-- **SC-002**: 인증 헤더가 HTTP 평문 요청이나 리다이렉트 대상에 실린 적이 없다.
+- **SC-001**: Peek 버전이 등록 버전과 같은 외부 소스는 검사에서 본문을 한 번도 받지 않는다(`versionless`는 바뀐 것으로 본다). 단 엔진이 REPLAN 후보를 찾느라 그 소스를 `collection`으로 읽는 경우(001 FR-003)는 예외다.
+- **SC-002**: 런타임이 `sources.json`에서 붙인 인증 헤더가 HTTP 평문 요청이나 리다이렉트 대상에 실린 적이 없다(코어 API에 직접 넣은 고정 헤더는 FR-005대로 예외).
 - **SC-003**: `tests/test_sources.py`, `test_http_source.py`, `test_github_source.py`, `test_webdav_source.py`, `test_external_runtime.py`가 모두 통과한다.
 
 ## Assumptions

@@ -36,7 +36,7 @@ revision을 돌려준다.
 
 1. **Given** 사용하기가 켜짐, **When** target, action, sources, values, request로 저장하면, **Then** `{target, revision, registered, errors, warnings}`를 돌려주고 revision이 1 오른다.
 2. **Given** 전처리가 실패함, **When** 저장하면, **Then** 계획은 저장되고 `registered: false`이며, 다시 저장하거나 계획이 닫힐 때까지(FR-011, 연결된 작업 삭제 포함) 그 대상의 수정은 BLOCK이다.
-3. **Given** 대기 계획이 있음, **When** 다른 revision으로 저장하면, **Then** "작업 버전이 달라졌습니다" 오류다.
+3. **Given** 대기 계획이 있음, **When** 다른 revision으로 저장하면, **Then** "작업 버전이 달라졌습니다" 오류다. 단 제목, 기준선, 등록이 모두 같은 저장(Edge Cases)이면 revision 검사 없이 기존 revision을 돌려준다.
 4. **Given** request가 비었거나 sources가 비었거나 target이 sources에 들어 있음, **When** 저장하면, **Then** 오류다.
 5. **Given** target이 외부 주소(`https://` 등), **When** 저장하면, **Then** 거부한다(constitution V).
 
@@ -155,7 +155,7 @@ revision을 돌려준다.
 - **FR-007**: 상태는 사용자 상태 폴더(`%LOCALAPPDATA%\peekit\<작업 폴더 해시>` 또는 `$XDG_STATE_HOME/peekit/<해시>`, 기본 `~/.local/state/peekit/<해시>`)에 두고, 작업 폴더의 파일을 상태로 읽지 않아야 한다.
 - **FR-008**: 작업 폴더마다 명시적으로 켜야(동의 파일) 동작하고, 끄기는 DB 없이도 되어야 한다.
 - **FR-009**: 작업 상태 DB는 스키마 버전(현재 5)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다.
-- **FR-010**: 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 한다.
+- **FR-010**: `include_pending` 없이 부른 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 한다.
 - **FR-011**: 계획은 `finish_write(complete=True)`, 쓰기 버전이 확인된 작업 완료, 작업 삭제 가운데 하나로만 닫는다.
 - **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다.
 
@@ -170,8 +170,8 @@ revision을 돌려준다.
 
 ### Measurable Outcomes
 
-- **SC-001**: 계획이 기대는 값이 바뀌어 엔진 판정이 KEEP이 아니게 된 수정은 예약 없이 거부된다. 바뀐 소스에서 계획과 상관없는 필드만 달라졌으면 KEEP으로 통과한다.
-- **SC-002**: 전처리가 실패한 계획의 대상은 다시 저장하거나 계획이 닫히기(FR-011) 전까지 한 번도 수정되지 않는다.
+- **SC-001**: 계획이 기대는 값이 바뀌어 엔진 판정이 KEEP이 아니게 된 수정은 예약 없이 거부된다. 바뀐 소스에서 계획과 상관없는 필드만 달라졌고 대상 파일이 기준선 그대로면(FR-004) KEEP으로 통과한다.
+- **SC-002**: 사용하기가 켜진 동안, 전처리가 실패한 계획의 대상은 다시 저장하거나 계획이 닫히기(FR-011) 전까지 한 번도 수정되지 않는다.
 - **SC-003**: 작업 폴더를 복사하거나 받아도 사용하기는 꺼진 상태로 시작한다.
 - **SC-004**: `tests/test_workspace.py`, `tests/test_drafts.py`, `tests/test_external_runtime.py`가 모두 통과한다.
 
