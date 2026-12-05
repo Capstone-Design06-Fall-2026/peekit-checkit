@@ -26,19 +26,21 @@ Claude Code 플러그인은 MCP 서버(002)를 Claude Code에 붙이는 어댑�
 ### User Story 1 - 수정 직전에 훅이 PeekIt 판정으로 막는다 (Priority: P1)
 
 Claude가 Edit이나 Write를 부르면 PreToolUse 훅이 서버의 `begin_write`(002)를 부른다. KEEP이 아니면 수정을 거부하고
-이유와 다음 할 일을 알려 준다.
+이유와 다음 할 일을 알려 준다. Bash나 외부 MCP 도구를 부르면 서버의 계약 실행 직전 검사(002 US7)를 부르고, BLOCK이면
+실행을 거부한다.
 
 **Why this priority**: Claude Code에서 낡은 판단으로 파일을 고치는 것을 실제로 막는 지점이다.
 
-**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_hooks_from_installed_manifest_reach_the_plugin_server`, `tests/test_external_runtime.py::ExternalRuntimeTests::test_changed_external_source_blocks_the_file_edit`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_hooks_from_installed_manifest_reach_the_plugin_server`, `tests/test_external_runtime.py::ExternalRuntimeTests::test_changed_external_source_blocks_the_file_edit`, `tests/test_contracts.py::RuntimeContractTests`
 
 **Acceptance Scenarios**:
 
 1. **Given** 사용하기가 켜지고 대기 계획의 수정 직전 검사(002 US2)가 KEEP이 아님, **When** Edit의 PreToolUse, **Then** `permissionDecision: deny`와 "PeekIt <판정>. ..." 이유를 돌려준다. 근거 소스가 바뀌었어도 다시 평가해 KEEP이면 통과시킨다.
 2. **Given** 훅 처리 중 예외(DB, 형식 오류 등), **When** PreToolUse, **Then** 수정을 거부한다("PeekIt 확인 필요"). 다른 이벤트에서는 맥락으로만 알린다.
-3. **Given** 작업 폴더 밖 파일(절대 경로), **When** Edit, **Then** 관여하지 않는다(Claude Code의 원래 권한을 따른다). 작업 폴더 안의 심볼릭 링크가 밖을 가리키거나 경로가 `..`로 밖으로 나가면 2번처럼 거부한다(003 US1).
-4. **Given** 사용하기가 꺼짐, **When** 어떤 이벤트든, **Then** 빈 출력이다.
-5. **Given** Edit/Write 성공이나 실패, **When** PostToolUse/PostToolUseFailure, **Then** `finish_write(complete=False)`로 쓴 내용의 버전을 기록하거나 예약을 푼다. 계획은 TaskUpdate의 completed로 닫힌다(002 US4).
+3. **Given** 사용하기가 켜지고 Bash나 외부 MCP 도구(PeekIt 도구가 아닌 `mcp__*`)의 PreToolUse, **When** 서버의 계약 실행 직전 검사(002 US7)가 BLOCK이면, **Then** `permissionDecision: deny`와 "PeekIt BLOCK. ..." 이유를 돌려준다. 대기 중인 계약이 없거나 모두 성립하면 빈 출력이다.
+4. **Given** 작업 폴더 밖 파일(절대 경로), **When** Edit, **Then** 관여하지 않는다(Claude Code의 원래 권한을 따른다). 작업 폴더 안의 심볼릭 링크가 밖을 가리키거나 경로가 `..`로 밖으로 나가면 2번처럼 거부한다(003 US1).
+5. **Given** 사용하기가 꺼짐, **When** 어떤 이벤트든, **Then** 빈 출력이다.
+6. **Given** Edit/Write 성공이나 실패, **When** PostToolUse/PostToolUseFailure, **Then** `finish_write(complete=False)`로 쓴 내용의 버전을 기록하거나 예약을 푼다. 계획은 TaskUpdate의 completed로 닫힌다(002 US4).
 
 ---
 
@@ -55,7 +57,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 1. **Given** UserPromptSubmit, **When** 프롬프트가 오면, **Then** 세션 요청 기록에 더하고, 처음이면 사용 안내(GUIDE)를, 대기 수정이 있으면 판정별 개수만 맥락으로 넣는다. 지난번과 같으면 아무것도 넣지 않는다.
 2. **Given** Read의 PostToolUse, **When** 파일 전체를 잘림 없이 읽었으면, **Then** 그 내용의 버전을 세션 읽기로 기록한다. 부분 읽기는 버전 없이 기록한다.
 3. **Given** `peekit_read_source`의 PostToolUse, **When** 결과가 오면, **Then** 돌려준 uri와 버전을 세션 읽기로 기록한다.
-4. **Given** `peekit_save_plan`/`peekit_save_draft`의 PreToolUse, **When** 호출하면, **Then** 입력의 `request`를 주 세션의 사용자 요청으로 채운다(`updatedInput`, 주 세션 요청이 없으면 입력값 유지). `peekit_save_plan`에는 `session`도 이 세션으로 채운다(`peekit_save_draft`에는 session 인자가 없다). 서브에이전트는 주 세션의 요청을 쓴다.
+4. **Given** `peekit_save_plan`/`peekit_save_draft`의 PreToolUse, **When** 호출하면, **Then** 입력의 `request`를 주 세션의 사용자 요청으로 채운다(`updatedInput`, 주 세션 요청이 없으면 입력값 유지). `peekit_save_plan`에는 `session`도 이 세션으로 채운다(`peekit_save_draft`에는 session 인자가 없다). 서브에이전트는 주 세션의 요청을 쓴다. `peekit_save_contract`에는 `session`만 채우고 `request`는 넣지 않는다.
 5. **Given** TaskCreate/TaskUpdate의 PostToolUse, **When** 작업이 생기거나 completed/deleted가 되면, **Then** 서버의 작업 기록을 갱신한다(002 US4).
 6. **Given** 훅이 넣는 맥락, **When** 만들면, **Then** 파일 값이나 공고 글은 넣지 않고 엔진이 정한 판정 코드와 개수만 넣는다.
 
@@ -125,8 +127,8 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 - **FR-001**: 훅은 `mcp_tool` 훅으로 서버 `plugin:peekit:peekit`의 `peekit_hook`을 불러야 한다(Claude Code 2.1.118 이상). 이벤트마다 인터프리터를 띄우지 않는다.
 - **FR-002**: `peekit_hook`은 UI visibility가 `["app"]`이라 모델에게 보이지 않아야 한다.
-- **FR-003**: 훅 대상은 UserPromptSubmit, PostToolUse(`Read|TaskCreate|TaskUpdate|Edit|Write|...peekit_read_source`), PreToolUse(`Edit|Write|...peekit_save_(plan|draft)`), PostToolUseFailure(`Edit|Write`)다.
-- **FR-004**: PreToolUse의 처리 실패는 수정을 거부해야 한다(fail-safe).
+- **FR-003**: 훅 대상은 UserPromptSubmit, PostToolUse(`Read|TaskCreate|TaskUpdate|Edit|Write|...peekit_read_source`), PreToolUse(`Edit|Write|Bash|mcp__.*`), PostToolUseFailure(`Edit|Write`)다.
+- **FR-004**: PreToolUse의 처리 실패는 수정이나 실행을 거부해야 한다(fail-safe).
 - **FR-005**: 훅이 모델에게 넣는 맥락은 판정 코드, 개수, 안내 글만 담고 파일이나 외부 소스의 값을 담지 않아야 한다.
 - **FR-006**: UI는 MCP 서버의 `peekit_status`, `peekit_set_mode`, `peekit_action`(연습은 `peekit_practice`)만 부르고, 판정 규칙을 갖지 않아야 한다.
 - **FR-007**: 연결할 때 서버의 UI 계약 번호가 `CONTRACT`(1)와 다르면 상태를 버리고 연결 오류로 표시해야 한다.
@@ -157,5 +159,6 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 - **연습 도구**: UI의 `TOOLS.practice`(`peekit_practice`)는 가짜 서버에만 있고 실제 서버(002)에는 없다. 실제 서버의 상태는 `practice: false`다.
 - **훅 처리가 잡지 않는 예외**: `host.answer()`는 `OSError`, `sqlite3.Error`, `ValueError`, `TypeError`, `KeyError`, `RecursionError`만 거부로 바꾼다. GitHub 근거의 `gh` 시간 초과(`subprocess.TimeoutExpired`)는 `peekit_hook` 도구 오류로 빠져나가며, 이때 Claude Code가 Edit을 막는지는 보장되지 않는다(FR-004 위반 가능).
 - **절약량 표시**: 실제 서버는 `savings.tokens`를 `null`로 주므로 절약 화면은 실제 수치를 보이지 않는다. 원격 화면(VS Code, 데스크톱)의 SVG 절약 패널은 한도 게이지를 측정값이 아니라 시안의 예시 비율(사용량 40%, 절약량 22%)로 그린다. 터미널의 게이지는 `savings.peek`와 `savings.tokens`로 계산한다.
+- **모든 Bash와 MCP 호출에 훅이 실행됨**: PreToolUse 대상이 `Bash|mcp__.*`라서, 사용하기가 꺼져 있거나 계약이 없어도 Bash와 MCP 호출마다 `peekit_hook`이 한 번 불린다. 이때 내부 LLM은 부르지 않는다.
 - **훅 어댑터의 위치**: `runtime/host.py`는 Claude Code 전용인데 배포 패키지(`peekit_checkit/runtime/`) 안에 있다. 다른 에이전트용 어댑터를 더할 때 위치를 정해야 한다(constitution II).
 - **CLI 테스트 실행**: `tests/peekit.test.tsx`는 `claude-code/testing` 러너가 필요하고 `uv run pytest`나 CI에서는 돌지 않는다.

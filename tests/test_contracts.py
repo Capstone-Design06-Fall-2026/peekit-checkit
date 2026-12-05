@@ -1,12 +1,18 @@
-"""Tool contracts (equals / unchanged / absent) checked against registered sources."""
+"""Tool contracts (equals / unchanged / absent) checked against registered sources and runtime PreToolUse hooks."""
 
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from peekit_checkit import LocalFileSource, SourceRegistry, ToolContract
+from fake_llm import FakeLLM
+from peekit_checkit import LocalFileSource, SourceRegistry, ToolContract, Workspace
 from peekit_checkit.core import contracts
+from peekit_checkit.core.llm import LLMError
+from peekit_checkit.runtime import host
+from peekit_checkit.runtime.source_config import configured_registry
+
+OPEN = {"type": "equals", "uri": "posting.json", "pointer": "/status", "value": "모집 중"}
 
 
 class ContractTests(unittest.TestCase):
@@ -79,6 +85,67 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(len(result["changes"]), 3)
         with self.assertRaises(ValueError):
             contracts.check(self.registry, rules, [None])
+
+
+class RuntimeContractTests(unittest.TestCase):
+    """The PreToolUse hook on Bash and external MCP calls: the internal model picks the saved targets a call
+    performs, and their contracts are checked."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.status("모집 중")
+        self.work = Workspace(self.root, registry=configured_registry(self.root))
+        self.work.set_enabled(True)
+        self.work.save_contracts("git push", [OPEN], action="지원서 브랜치 올리기")
+
+    def status(self, value):
+        (self.root / "posting.json").write_text(json.dumps({"status": value}, ensure_ascii=False), encoding="utf-8")
+
+    def hook(self, llm, tool="Bash", args=None):
+        data = dict(hook_event_name="PreToolUse", cwd=str(self.root), session_id="s", tool_use_id="call",
+                    tool_name=tool, tool_input=args or {"command": "git -C repo push origin main"})
+        return host.handle(self.work, data, llm).get("hookSpecificOutput", {})
+
+    def test_a_call_the_model_picks_is_blocked_when_its_contract_breaks(self):
+        llm = FakeLLM({"targets": ["git push"]})
+        self.assertEqual(self.hook(llm), {})
+        self.status("마감")
+        out = self.hook(llm)
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("BLOCK", out["permissionDecisionReason"])
+        self.assertIn("git -C repo push origin main", llm.prompts[-1])
+        self.assertIn('"git push"', llm.prompts[-1])
+
+    def test_a_call_the_model_does_not_pick_passes(self):
+        self.status("마감")
+        llm = FakeLLM({"targets": []})
+        self.assertEqual(self.hook(llm, args={"command": "git status"}), {})
+        self.assertEqual(self.hook(llm, "mcp__calendar__create_event", {"title": "면접"}), {})
+        self.assertEqual(len(llm.prompts), 2)
+
+    def test_without_contracts_or_for_peekit_tools_the_model_is_not_asked(self):
+        llm = FakeLLM({"targets": ["git push"]})
+        self.status("마감")
+        self.assertEqual(self.hook(llm, "mcp__plugin_peekit_peekit__peekit_status", {}), {})
+        empty = tempfile.TemporaryDirectory()
+        self.addCleanup(empty.cleanup)
+        self.work = Workspace(Path(empty.name))
+        self.work.set_enabled(True)
+        self.assertEqual(self.hook(llm), {})
+        self.assertEqual(llm.prompts, [])
+
+    def test_without_an_answer_every_contract_is_checked(self):
+        llm = FakeLLM(LLMError("API 오류"))
+        self.assertEqual(self.hook(llm, args={"command": "ls"}), {})
+        self.status("마감")
+        self.assertEqual(self.hook(llm, args={"command": "ls"})["permissionDecision"], "deny")
+
+    def test_save_hook_fills_the_session(self):
+        tool = "mcp__plugin_peekit_peekit__peekit_save_contract"
+        out = self.hook(None, tool, {"target": "gh pr create", "contracts": [OPEN]})
+        self.assertEqual(out["updatedInput"]["session"], "s")
 
 
 if __name__ == "__main__":

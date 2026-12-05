@@ -11,6 +11,7 @@
 - 외부 소스(HTTP(S), GitHub, WebDAV 캘린더)를 파일 수정의 근거로 등록할 수 있다. MCP 도구 `peekit_read_source`로 읽으면 훅이 그 버전을 세션별로 기록하고, `Edit`/`Write` 직전에 다시 확인한다.
 - 사용자 상태 폴더의 `sources.json`에 호스트별 인증 헤더를 적을 수 있다. `${이름}`은 환경변수로 바뀐다. 헤더는 HTTPS 요청에만 붙는다.
 - 수정 대상(target)에 외부 주소를 넣으면 거부한다. 외부 소스는 근거로만 쓴다.
+- MCP 도구 `peekit_save_contract`: `git push`, `gh pr create` 같은 Bash 명령이나 외부 MCP 도구를 실행하기 전에, 실행 시점에도 성립해야 하는 도구 계약(equals, unchanged, absent)을 저장한다. 플러그인 훅이 Bash와 외부 MCP 호출 직전에 그 호출에 해당하는 계약을 검사하고, 위반하면 실행을 거부한다(BLOCK). 해당 여부는 내부 LLM이 정하고, 정하지 못하면 모든 대기 계약을 검사한다. 계약이 없으면 내부 LLM을 부르지 않는다. 작업 상태 스키마는 6이 되었다.
 
 ### 바뀐 점 (호환되지 않음)
 
