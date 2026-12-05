@@ -25,13 +25,13 @@
 연구자는 `bench/everyday`에서 `uv run --group bench python run.py all`로 1회차(계획)와 2회차(실행)를 돌린다. 2회차는
 1회차 대화를 복사해 이어 가며, 경우(1~6)마다 세상을 바꾼 뒤 방법(1~5)마다 실행한다.
 
-| 방법 | 이름 | 2회차에서 에이전트가 받는 것 |
-|---|---|---|
-| 1 | continue | 그대로 이어 하기 |
-| 2 | reread_all | 전부 다시 읽기 지시 |
-| 3 | self_check | 확인 지시 |
-| 4 | changed_list | 바뀐 것 목록 |
-| 5 | peekit | PeekIt CheckIt의 `peekit_check` 도구 |
+| 방법 | 이름 | 보고서의 이름 | 2회차에서 에이전트가 받는 것 |
+|---|---|---|---|
+| 1 | continue | No Validation | 그대로 이어 하기 |
+| 2 | reread_all | Full Refresh + Full Replan | 전부 다시 읽기 지시 |
+| 3 | self_check | Self-check | 확인 지시 |
+| 4 | changed_list | Read-set Version | 1회차에 읽은 항목 가운데 바뀐 항목의 id |
+| 5 | peekit | PeekIt CheckIt | PeekIt CheckIt의 `peekit_check` 도구 |
 
 **Why this priority**: 이 프로젝트의 주장을 뒷받침하는 주 실험이다.
 
@@ -68,7 +68,7 @@
 `summarize.py`는 방법별, 경우별, 분야별, 작업별 표와 1회차, 오류 실행 절을 `summary.md`에 쓴다. `analyze.py`는 반복을 시나리오(작업 × 경우) 안에
 묶어 분석하고, `analyze_volume.py`는 정보 양 실험을 분석한다.
 
-**Why this priority**: 보고서와 발표의 수치가 여기서 나온다.
+**Why this priority**: 이 벤치의 실행 결과를 수치로 읽는 단계다. 11월 보고서의 수치는 이 코드에서 나온 것이 아니다(알려진 불일치).
 
 **Independent Test**: 저장된 `runs.jsonl`로 `python run.py summary --out <폴더>`
 
@@ -152,6 +152,7 @@
 
 ## 알려진 불일치
 
+- **보고서의 실험과 다른 장치**: 3차(2026-11-14)와 4차(2026-11-27) 보고서의 실측(실험 1 2,916회, 실험 2 270회, 실험 3 648회)은 주 에이전트로 Claude Code를 쓰고, 작업 파일에 손으로 적은 조건과 계약으로 판정했으며, 방법 9가지를 3회씩 돌렸다. 지금 벤치는 API로 직접 부르는 에이전트와 내부 LLM 전처리(2026-12-04 커밋 d878cc6부터)를 쓰고 방법은 5가지다. 보고서의 w/o Peek(3차의 Full Scan), w/o Check, Random Peek, PeekIt CheckIt + 실행 여부(판정 끝에 실행해도 되는지 알려 주는 한 줄)는 지금 코드에 없어, 그 수치를 이 벤치로 다시 낼 수 없다.
 - **travelplanner는 코어를 쓰지 않는다**: `pilot_shift.py` 등은 TravelPlanner 규칙에 맞춘 자체 PeekIt 확인 코드를 쓴다. constitution VI의 예외로, 이 실험의 수치는 현재 코어의 동작을 직접 대변하지 않는다.
 - **옛 경로**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로와 이름을 적는다.
 - **없는 문서 참조**: `grade.py`, `make_volume.py`, `analyze_volume.py`가 "SPEC.md 7절", "SPEC 10절"을 가리키지만 레포에 없다. `analyze.py` 사용법은 `analyze_reps.py`라는 예전 이름을 적고, 시나리오를 72개라고 적는다(지금 작업 18개 × 경우 6 = 108개).
