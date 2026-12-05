@@ -39,7 +39,7 @@
 
 **Acceptance Scenarios**:
 
-1. **Given** `plan`, **When** 작업마다 1회차를 돌리면, **Then** 처음 시도를 포함해 최대 3번까지 돌리고, 받아들인 계획은 PeekIt이 전처리해 등록한다. `save_plan`을 부르지 않았거나, choices가 `expected_plan`과 다르거나, steps가 경우 1 정답과 다르거나, 1회차에 `act`나 `ask_user`를 불렀거나, API 오류나 미완료면 거부하고 다시 한다.
+1. **Given** `plan`, **When** 작업마다 1회차를 돌리면, **Then** 계획 시도를 처음 것을 포함해 최대 3번까지 하고(시도마다 API 오류는 따로 `--retries`만큼 새로 다시 하므로 주 에이전트 실행은 최대 3×(retries+1)번), 받아들인 계획은 PeekIt이 전처리해 등록한다. `save_plan`을 부르지 않았거나, choices가 `expected_plan`과 다르거나, steps가 경우 1 정답과 다르거나, 1회차에 `act`나 `ask_user`를 불렀거나, API 오류나 미완료면 거부하고 다시 한다.
 2. **Given** `run --cases --methods --reps`, **When** 2회차를 돌리면, **Then** 실행마다 `runs.jsonl`에 한 줄(작업, 경우, 방법, 반복, 사용량, 시간, 채점)을 남긴다.
 3. **Given** `preprocess`, **When** 코드를 고친 뒤 돌리면, **Then** 저장된 1회차 계획을 다시 전처리해 등록만 바꾸고, 그 뒤 `run`은 등록이 바뀐 방법 5 실행만 다시 한다.
 4. **Given** `--provider anthropic|openai`와 `--model`, **When** 돌리면, **Then** 주 에이전트를 그 API로 이 프로세스 안에서 돌린다(기본 Anthropic `claude-haiku-5-5`, OpenAI `gpt-5.4-mini`). 결과는 모델별 `--out` 폴더에 둔다.
@@ -156,5 +156,5 @@
 - **옛 경로**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로와 이름을 적는다.
 - **없는 문서 참조**: `grade.py`, `make_volume.py`, `analyze_volume.py`가 "SPEC.md 7절", "SPEC 10절"을 가리키지만 레포에 없다. `analyze.py` 사용법은 `analyze_reps.py`라는 예전 이름을 적고, 시나리오를 72개라고 적는다(지금 작업 18개 × 경우 6 = 108개).
 - **llmfree.py가 바로 멈춘다**: `llmfree.py`는 시작할 때 `bench/travelplanner/change_rules.md`의 해시를 확인하는데 이 파일이 레포에 없어 실행할 수 없다. 설계 문서(design_v4.md)도 레포에 없다.
-- **travelplanner 실행 환경**: `llmfree.py`, `verify_block.py`는 `multiprocessing`의 `fork`를 써서 Windows 네이티브 Python에서는 돌지 않는다(WSL에서 돌린다). `pandas`와 `tiktoken`을 쓰지만 `bench` 의존성 그룹에 `pandas`가 없다.
+- **travelplanner 실행 환경**: `llmfree.py`, `verify_block.py`는 `multiprocessing`의 `fork`를 써서 Windows 네이티브 Python에서는 돌지 않는다(WSL에서 돌린다). `pandas`와 `tiktoken`을 쓰지만 `bench` 의존성 그룹에는 둘 다 없다(`tiktoken`은 `dev` 그룹에만 있어 `--no-dev`로 돌리면 빠진다).
 - **기본 모델과 가격표**: 코드의 기본 주 에이전트는 Haiku 5.5인데, 운용은 sonnet, opus, terra, sol로 한다. 모델별 실행은 `--model`과 `--out`으로 맞춘다. `agent.PRICES`에는 `claude-haiku-5-5`와 `gpt-5.4-mini` 단가만 있어, 운용 모델로 돌리면 `summarize.py`의 비용은 `-`이고 `analyze.py`는 비용을 `$0`으로 적는다.

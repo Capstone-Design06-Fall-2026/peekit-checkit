@@ -35,7 +35,7 @@ revision을 돌려준다.
 **Acceptance Scenarios**:
 
 1. **Given** 사용하기가 켜짐, **When** target, action, sources, values, request로 저장하면, **Then** `{target, revision, registered, errors, warnings}`를 돌려주고 revision이 1 오른다.
-2. **Given** 전처리가 실패함, **When** 저장하면, **Then** 계획은 저장되고 `registered: false`이며, 다시 저장할 때까지 그 대상의 수정은 BLOCK이다.
+2. **Given** 전처리가 실패함, **When** 저장하면, **Then** 계획은 저장되고 `registered: false`이며, 다시 저장하거나 계획이 닫힐 때까지(FR-011, 연결된 작업 삭제 포함) 그 대상의 수정은 BLOCK이다.
 3. **Given** 대기 계획이 있음, **When** 다른 revision으로 저장하면, **Then** "작업 버전이 달라졌습니다" 오류다.
 4. **Given** request가 비었거나 sources가 비었거나 target이 sources에 들어 있음, **When** 저장하면, **Then** 오류다.
 5. **Given** target이 외부 주소(`https://` 등), **When** 저장하면, **Then** 거부한다(constitution V).
@@ -65,8 +65,8 @@ revision을 돌려준다.
 
 ### User Story 3 - 세션이 실제로 읽은 버전만 근거로 받는다 (Priority: P1)
 
-호스트 세션에서는 계획의 근거마다 그 세션이 읽은 버전과 지금 버전이 같아야 한다. 수정 대상도 그 세션이 읽은
-버전이어야 한다.
+호스트 세션에서는 계획의 근거마다 그 세션이 읽은 버전과 지금 버전이 같아야 한다. 수정 대상은 이미 있는
+파일이면 그 세션이 읽은 버전이어야 한다. 새 파일이거나, 같은 revision의 대기 계획에 기록된 기준선과 지금 버전이 같으면 다시 읽지 않아도 된다.
 
 **Why this priority**: 에이전트가 보지 않은 내용을 근거로 등록하면 판정이 의미를 잃는다.
 
@@ -151,7 +151,7 @@ revision을 돌려준다.
 - **FR-003**: 수정 대상은 작업 폴더 안의 파일만 받고, 외부 주소는 거부해야 한다.
 - **FR-004**: 수정 직전 검사는 대상 파일의 기준선과 엔진 판정을 함께 보고, 가장 센 판정을 내야 한다.
 - **FR-005**: 수정 예약은 대상마다 하나다. 120초가 지난 예약은 다른 `begin_write()`나 계획 저장이 무시하고 회수할 수 있다. 같은 세션과 호출 ID의 재시도는 허용한다. `finish_write()`는 만료 시각을 보지 않으므로, 회수되지 않은 예약이면 120초가 지나도 완료를 받아들인다.
-- **FR-006**: 호스트 세션이 있으면 근거와 대상 모두 그 세션이 완전히 읽은 버전이어야 한다.
+- **FR-006**: 호스트 세션이 있으면 근거는 그 세션이 완전히 읽은 버전이어야 한다. 대상은 이미 있는 파일이고 같은 revision의 대기 계획 기준선과 다를 때만 그 세션이 읽은 버전이어야 한다.
 - **FR-007**: 상태는 사용자 상태 폴더(`%LOCALAPPDATA%\peekit\<작업 폴더 해시>` 또는 `$XDG_STATE_HOME/peekit/<해시>`, 기본 `~/.local/state/peekit/<해시>`)에 두고, 작업 폴더의 파일을 상태로 읽지 않아야 한다.
 - **FR-008**: 작업 폴더마다 명시적으로 켜야(동의 파일) 동작하고, 끄기는 DB 없이도 되어야 한다.
 - **FR-009**: 작업 상태 DB는 스키마 버전(현재 5)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다.
@@ -171,7 +171,7 @@ revision을 돌려준다.
 ### Measurable Outcomes
 
 - **SC-001**: 계획이 기대는 값이 바뀌어 엔진 판정이 KEEP이 아니게 된 수정은 예약 없이 거부된다. 바뀐 소스에서 계획과 상관없는 필드만 달라졌으면 KEEP으로 통과한다.
-- **SC-002**: 전처리가 실패한 계획의 대상은 다시 저장하기 전까지 한 번도 수정되지 않는다.
+- **SC-002**: 전처리가 실패한 계획의 대상은 다시 저장하거나 계획이 닫히기(FR-011) 전까지 한 번도 수정되지 않는다.
 - **SC-003**: 작업 폴더를 복사하거나 받아도 사용하기는 꺼진 상태로 시작한다.
 - **SC-004**: `tests/test_workspace.py`, `tests/test_drafts.py`, `tests/test_external_runtime.py`가 모두 통과한다.
 
@@ -184,6 +184,7 @@ revision을 돌려준다.
 
 - **에이전트 비종속(constitution II)의 빈틈**: 수정 직전 검사(`begin_write`/`finish_write`), 세션 읽기 기록, 사용자 요청 채우기는 지금 Claude Code 훅(004)으로만 불린다. Codex, Antigravity 같은 다른 에이전트는 `peekit_save_plan`, `peekit_status`, `peekit_action`을 쓸 수 있지만, 세션이 없어(`session` 빈 값) 읽기 확인을 건너뛰고, 수정 직전 자동 차단도 없다. 이런 에이전트가 수정 직전에 부를 수 있는 MCP 도구가 아직 없다.
 - **작업 폴더 결정**: `CLAUDE_PROJECT_DIR`은 Claude Code 전용 환경변수다. 다른 에이전트는 `PEEKIT_WORKSPACE`나 현재 폴더에 기댄다.
+- **전처리 예외로 계획이 저장되지 않음 (FR-002 위반)**: 001의 "전처리의 잡히지 않는 예외"가 나면 `save_plan`이 `checkpoint()` 전에 오류로 끝나 BLOCK 계획이 남지 않는다. 그 대상에 이미 대기 계획이 없으면 수정은 일반 수정 경로로 간다.
 - **서버 안내 글**: 서버 `instructions`와 도구 설명이 "Draft tools are for internship applications"처럼 데모 도메인을 섞어 말한다.
 - **판정 기록**: `peekit_status`의 `history`는 서버 프로세스 메모리에만 있고 초안 도구에서만 쌓인다. 파일 계획의 검사와 훅 차단은 `last_check` 하나로만 보인다.
 - **fail-safe 2, 3번 미구현**: 001과 같다. 같은 대상의 연속 REPLAN이나 거부 횟수를 세지 않는다.
