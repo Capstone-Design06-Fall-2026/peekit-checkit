@@ -143,7 +143,7 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.assertEqual(lookup("api.example.com"), {})
         sources_config_path().parent.mkdir(parents=True, exist_ok=True)
         sources_config_path().write_text(json.dumps(
-            {"headers": {"api.example.com": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"}}}))
+            {"headers": {"api.example.com": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"}}}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "EXAMPLE_TOKEN"):
             lookup("api.example.com")
         with patch.dict(os.environ, {"EXAMPLE_TOKEN": "secret"}):
@@ -156,7 +156,7 @@ class ExternalRuntimeTests(unittest.TestCase):
             self.assertNotIn("Authorization", request.headers)
             with self.assertRaisesRegex(ValueError, "HTTPS"):
                 authorize(urllib.request.Request("http://api.example.com/issues/12"), lookup)
-        sources_config_path().write_text("{broken")
+        sources_config_path().write_text("{broken", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "소스 설정 파일"):
             lookup("api.example.com")
 

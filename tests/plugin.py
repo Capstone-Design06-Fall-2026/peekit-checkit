@@ -20,7 +20,7 @@ def hooks() -> dict:
 def server_params(cwd: Path, env: dict) -> StdioServerParameters:
     """The server gets only env and what uv needs. uv keeps its cache even when env moves the home folder."""
     (server,) = manifest()["mcpServers"].values()
-    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
     base = {"PATH": os.environ["PATH"], "UV_CACHE_DIR": cache,
             **{k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}}
     return StdioServerParameters(command=server["command"], cwd=cwd, env={**base, **env},
