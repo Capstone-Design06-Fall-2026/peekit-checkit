@@ -41,7 +41,7 @@
 
 1. **Given** `plan`, **When** 작업마다 1회차를 돌리면, **Then** 계획 시도를 처음 것을 포함해 최대 3번까지 하고(시도마다 API 오류는 따로 `--retries`만큼 새로 다시 하므로 주 에이전트 실행은 최대 3×(retries+1)번), 받아들인 계획은 PeekIt이 전처리해 등록한다. `save_plan`을 부르지 않았거나, choices가 `expected_plan`과 다르거나, steps가 경우 1 정답과 다르거나, 1회차에 `act`나 `ask_user`를 불렀거나, API 오류나 미완료면 거부하고 다시 한다.
 2. **Given** `run --cases --methods --reps`, **When** 2회차를 돌리면, **Then** 실행마다 `runs.jsonl`에 한 줄(작업, 경우, 방법, 반복, 사용량, 시간, 채점)을 남긴다.
-3. **Given** `preprocess`, **When** 코드를 고친 뒤 돌리면, **Then** 저장된 1회차 계획을 다시 전처리해 등록만 바꾸고, 그 뒤 `run`은 등록이 바뀐 방법 5 실행만 다시 한다.
+3. **Given** `preprocess`, **When** 코드를 고친 뒤 돌리면, **Then** 저장된 1회차 계획을 다시 전처리해 등록만 바꾸고, 그 뒤 `run`은 이미 성공한 실행 가운데 등록이 바뀐 방법 5 실행만 다시 한다(성공 기록이 없는 실행은 방법과 상관없이 다시 돈다).
 4. **Given** `--provider anthropic|openai`와 `--model`, **When** 돌리면, **Then** 주 에이전트를 그 API로 이 프로세스 안에서 돌린다(기본 Anthropic `claude-haiku-5-5`, OpenAI `gpt-5.4-mini`). 결과는 모델별 `--out` 폴더에 둔다.
 
 ---

@@ -45,7 +45,7 @@ WebDAV 캘린더)는 파일 수정의 근거로만 쓴다. 외부에 쓰는 행�
 
 1. **Given** `peekit_read_source("https://...")`, **When** 읽으면, **Then** `{uri, version, content_type, content}`를 돌려준다.
 2. **Given** 그 소스를 근거로 저장한 계획, **When** 수정 전에 소스가 바뀌면, **Then** 그 소스를 다시 읽어 평가하고, 계획이 쓰는 값이나 조건이 깨졌으면 KEEP이 아닌 판정으로 수정을 거부한다. 계획과 상관없는 부분만 바뀌었으면 KEEP으로 통과한다.
-3. **Given** 이 세션에서 PeekIt으로 읽지 않은 외부 근거, **When** 계획을 저장하면, **Then** 거부한다.
+3. **Given** 호스트 세션에서, PeekIt으로 읽지 않은 외부 근거, **When** 계획을 저장하면, **Then** 거부한다. 같은 revision의 대기 계획에 기록된 버전과 지금 버전이 같으면 예외다(002 FR-006).
 4. **Given** 외부 주소를 target으로, **When** 저장하면, **Then** 거부한다.
 
 ---
