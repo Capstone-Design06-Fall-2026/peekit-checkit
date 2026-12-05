@@ -158,7 +158,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **Spec(전처리 결과)**: `choices`, `conditions`, `watches`, `bindings`, `budget`, `contracts`.
 - **Registration**: 형식 번호, 계획, 정규화된 spec, 소스별 버전, 기준선(값, 바인딩, 총액, watch digest, 계약 상태, 고른 항목 id), 경고. 실패하면 `invalid` 이유 목록.
 - **Check 결과**: 판정, 발견 목록, 다시 읽은 소스, 새 인자.
-- **ToolContract** (`contracts.py`): 도구 소유자가 붙이는 equals, unchanged, absent 계약을 소스에 직접 거는 공개 API.
+- **ToolContract** (`contracts.py`): equals, unchanged, absent 계약을 소스에 직접 거는 공개 API. 런타임에서는 에이전트가 `peekit_save_contract`(002 US7)로 저장한다.
 
 ## Success Criteria *(mandatory)*
 
@@ -184,6 +184,6 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **`reread`의 뜻**: `reread`는 실제로 읽은 목록이 아니라 바뀐 것으로 본 등록 소스 목록이다. Peek이 실패하거나 사라져 읽지 않은 소스도 들어가고, 후보를 찾느라 읽은 등록 외 컬렉션은 빠진다.
 - **fail-safe 2, 3번 미구현**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드가 코어와 런타임 어디에도 없다. 지금은 매 검사가 독립이다.
 - **compare-and-execute**: 정의에서는 KEEP일 때 검증한 버전을 함께 보내 실행한다. 지금 엔진은 판정만 내고, 실행 쪽 버전 대조는 런타임의 파일 기준선 확인(002)에만 있다.
-- **계약 구현이 둘이다**: `contracts.py`의 `ToolContract`/`capture`/`check`는 공개 API로 내보내지만 런타임과 벤치는 쓰지 않는다. 실제 판정은 전처리가 만든 `spec.contracts`로 한다.
+- **계약 구현이 둘이다**: `contracts.py`의 `ToolContract`/`capture`/`check`는 런타임의 `peekit_save_contract`와 Bash, 외부 MCP 실행 직전 검사(002 US7)만 쓰고 벤치는 쓰지 않는다. 계획(`peekit_save_plan`)의 판정은 전처리가 만든 `spec.contracts`로 한다.
 - **판단 전제의 판정**: 정의는 판단 전제 위반을 REPLAN으로 두지만, 엔진은 바꿀 후보가 없는 경우(단일 소스 `conditions`, 후보 없는 choice, 바꿀 수 없는 예산 초과)를 BLOCK으로 올린다.
 - **없는 문서 참조**: `contracts.py` docstring이 가리키는 "world.py"는 레포에 없다(예전 손으로 쓴 규칙 코드). 벤치 docstring의 "SPEC.md"는 006에 적었다.

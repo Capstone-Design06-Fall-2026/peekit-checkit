@@ -30,8 +30,10 @@ TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 �
 
 def create_server(workspace: DraftWorkspace) -> MCPServer:
     server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.1", log_level="WARNING",
-                       instructions="PeekIt checks a saved plan before its workspace edit runs. Save the plan with "
-                                    "peekit_save_plan. Draft tools are for internship applications.")
+                       instructions="PeekIt checks a saved plan before its workspace edit runs (save with "
+                                    "peekit_save_plan) and tool contracts before irreversible Bash or external MCP "
+                                    "actions run (save with peekit_save_contract). Draft tools are for internship "
+                                    "applications.")
     work = Workspace(workspace.root, registry=configured_registry(workspace.root))
     active = None
     verdict = None
@@ -94,7 +96,7 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
         return text(host.answer(work, {
             "hook_event_name": hook_event_name, "session_id": session_id, "cwd": cwd, "agent_id": agent_id,
             "prompt": prompt, "tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,
-            "tool_use_id": tool_use_id}))
+            "tool_use_id": tool_use_id}, workspace.llm))
 
     @tool
     def peekit_status(include_pending: bool = False, offset: int = 0) -> str:
@@ -135,6 +137,18 @@ def create_server(workspace: DraftWorkspace) -> MCPServer:
                                 sources=sources, request=request, values=values, revision=revision,
                                 task_id=task_id or None)
         result.pop("usage")
+        return text(result)
+
+    @tool
+    def peekit_save_contract(target: str, contracts: list[dict[str, Any]], action: str = "",
+                             revision: int = 0, task_id: str = "", session: str = "") -> str:
+        """Save tool contracts for an irreversible action (a Bash command like "git push" or "gh pr create",
+        or an external MCP tool name). PeekIt captures each contract's baseline now and checks it right before
+        the action runs. Each contract is {type: "equals"|"unchanged"|"absent", uri, pointer?, value?, match?,
+        message?}. Pass the returned revision when updating contracts for the same target. Leave session empty."""
+        require_enabled()
+        result = work.save_contracts(target, contracts, action=action, session=session or None,
+                                     revision=revision, task_id=task_id or None)
         return text(result)
 
     @tool

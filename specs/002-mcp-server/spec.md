@@ -17,6 +17,8 @@ MCP 서버는 PeekIt CheckIt의 본체다. 에이전트와 외부 서비스 사�
   진입점은 `peekit_checkit.runtime.server:main`이다.
 - 작업 폴더: 환경변수 `PEEKIT_WORKSPACE`, 없으면 `CLAUDE_PROJECT_DIR`, 없으면 현재 폴더.
 - 흐름: 계획 등록(`peekit_save_plan`) → 의존관계 레지스트리(작업 상태) → 행동 직전 Peek/Check/판정 → 검증 기록.
+- 되돌릴 수 없는 행동(Bash 명령, 외부 MCP 도구 호출)에는 도구 계약을 저장(`peekit_save_contract`)하고, 실행 직전에
+  그 계약을 검사한다(US7, constitution V).
 
 Claude Code 훅으로 이 서버를 부르는 어댑터(`runtime/host.py`, `peekit_hook`)는 004에, 외부 소스는 003에 적는다.
 
@@ -108,7 +110,7 @@ revision을 돌려준다.
 
 **Acceptance Scenarios**:
 
-1. **Given** 처음 여는 작업 폴더나 그 복사본, **When** `peekit_status()`를 부르면, **Then** `mode: "off"` 상태를 돌려준다. `peekit_status(include_pending=true)`나 다른 7개 도구를 부르면 "사용하기를 먼저 켜 주세요" 오류다.
+1. **Given** 처음 여는 작업 폴더나 그 복사본, **When** `peekit_status()`를 부르면, **Then** `mode: "off"` 상태를 돌려준다. `peekit_status(include_pending=true)`나 다른 8개 도구를 부르면 "사용하기를 먼저 켜 주세요" 오류다.
 2. **Given** `peekit_set_mode(true)`, **When** 켜면, **Then** 이전 예약과 표시용 판정을 지우고 동의 파일을 만든다.
 3. **Given** 상태 DB를 읽을 수 없음, **When** `peekit_set_mode(false)`, **Then** 그래도 끌 수 있다.
 
@@ -134,6 +136,33 @@ revision을 돌려준다.
 
 ---
 
+### User Story 7 - 되돌릴 수 없는 행동에 도구 계약을 저장하고 실행 직전에 확인한다 (Priority: P2)
+
+에이전트가 `git push`, `gh pr create` 같은 Bash 명령이나 외부 MCP 도구를 실행하기 전에, 그 행동이 안전하려면 실행
+시점에도 성립해야 하는 조건(도구 계약, 001)을 `peekit_save_contract`로 저장한다. 서버는 저장할 때 각 계약의 기준선을
+기록하고, 실행 직전에 그 행동에 해당하는 계약만 검사해 위반하면 BLOCK한다. 수정 대상(target)이 아니므로 작업 폴더
+파일만 받는다는 제약(FR-003)과 상관없이 행동 이름을 대상으로 받는다.
+
+**Why this priority**: 되돌릴 수 없는 행동은 낡은 판단으로 실행하는 비용이 가장 크다(constitution III, V).
+
+**Independent Test**: `tests/test_contracts.py::RuntimeContractTests`
+
+**Acceptance Scenarios**:
+
+1. **Given** 행동 대상(예: `git push`)과 계약 목록(`equals`, `unchanged`, `absent`), **When** `peekit_save_contract`, **Then** 각 계약의 소스를 읽어 기준선을 저장하고 `target`, `revision`, `captured`(계약 수), `held`(저장 시점에 모두 성립했는지)를 돌려준다.
+2. **Given** 같은 대상에 대기 중인 계약, **When** 다른 revision으로 저장하면, **Then** "계약 버전이 달라졌습니다" 오류다. 내용이 같으면 revision을 올리지 않는다.
+3. **Given** 대기 중인 계약이 있고 Bash나 외부 MCP 도구의 호출, **When** 실행 직전 검사(`check_contracts`), **Then** 내부 LLM이 그 호출이 해당하는 계약 대상을 고르고, 고른 대상의 계약만 검사한다. 하나라도 위반하면 그 대상의 BLOCK 판정을 돌려준다.
+4. **Given** 대기 중인 계약이 없음, **When** 실행 직전 검사, **Then** 내부 LLM을 부르지 않고 통과한다.
+5. **Given** 내부 LLM 호출이 실패(`LLMError`)하거나 답의 형식이 틀림, **When** 실행 직전 검사, **Then** 대기 중인 계약을 모두 검사한다. 모두 성립하면 통과하고 하나라도 위반하면 BLOCK이다(constitution III).
+6. **Given** `task_id`와 함께 저장한 계약, **When** 그 작업이 completed나 deleted가 되면, **Then** 계약은 대기에서 빠진다.
+7. **Given** 대기 중인 계약, **When** `peekit_status(include_pending=true)`나 다음 세션의 이어 받기(US4), **Then** 파일 계획과 함께 계약 검사 결과(`kind: "contract"`)가 나온다.
+
+**비용(constitution IV)**: 대기 중인 계약이 있는 동안에는 Bash 호출과 외부 MCP 호출마다 내부 LLM을 한 번 부른다.
+명령 문자열을 규칙으로 해석하면 플래그, 래퍼, 셸 연결(`&&`, `|`)마다 규칙이 늘고 놓치는 경우가 생긴다. 계약이
+없으면 부르지 않으므로 평소 호출에는 비용이 없다.
+
+---
+
 ### Edge Cases
 
 - 같은 내용으로 다시 저장: 초안은 입력 해시가 같으면 전처리 없이 같은 revision을 돌려준다. 파일 계획은 전처리를 다시 돌린 뒤 등록 전체가 같을 때만 revision을 올리지 않는데, 실제 LLM의 등록에는 호출 사용량(소요 시간 포함)이 들어가 사실상 매번 revision이 오른다.
@@ -146,7 +175,7 @@ revision을 돌려준다.
 
 ### Functional Requirements
 
-- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`다.
+- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`, `peekit_save_contract`다.
 - **FR-002**: `peekit_save_plan`은 근거를 읽어 전처리하고, 실패해도 계획을 저장해 그 대상의 수정을 BLOCK해야 한다.
 - **FR-003**: 수정 대상은 작업 폴더 안의 파일만 받고, 외부 주소는 거부해야 한다.
 - **FR-004**: 수정 직전 검사는 대상 파일의 기준선과 엔진 판정을 함께 보고, 가장 센 판정을 내야 한다.
@@ -154,15 +183,18 @@ revision을 돌려준다.
 - **FR-006**: 호스트 세션이 있으면 근거는 그 세션이 완전히 읽은 버전이어야 한다. 같은 revision의 대기 계획에 기록된 근거 버전과 지금 버전이 같으면 예외다. 대상은 이미 있는 파일이고 같은 revision의 대기 계획 기준선과 다를 때만 그 세션이 읽은 버전이어야 한다.
 - **FR-007**: 상태는 사용자 상태 폴더(`%LOCALAPPDATA%\peekit\<작업 폴더 해시>` 또는 `$XDG_STATE_HOME/peekit/<해시>`, 기본 `~/.local/state/peekit/<해시>`)에 두고, 작업 폴더의 파일을 상태로 읽지 않아야 한다.
 - **FR-008**: 작업 폴더마다 명시적으로 켜야(동의 파일) 동작하고, 끄기는 DB 없이도 되어야 한다.
-- **FR-009**: 작업 상태 DB는 스키마 버전(현재 5)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다.
+- **FR-009**: 작업 상태 DB는 스키마 버전(현재 6)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다.
 - **FR-010**: `include_pending` 없이 부른 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 한다.
 - **FR-011**: 계획은 `finish_write(complete=True)`, 쓰기 버전이 확인된 작업 완료, 작업 삭제 가운데 하나로만 닫는다.
 - **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다.
+- **FR-013**: `peekit_save_contract`는 행동 대상마다 계약 목록과 기준선을 저장하고, 대기 중인 계약은 대상마다 하나다.
+- **FR-014**: Bash나 외부 MCP 도구의 실행 직전 검사는 그 호출에 해당하는 대기 계약만 검사하고, 해당 여부를 정하지 못하면 모든 대기 계약을 검사해야 한다. 위반이 있으면 BLOCK이다.
 
 ### Key Entities
 
-- **Workspace**: 작업 폴더 하나의 상태. 테이블 `plans`(대상별 대기 계획, revision, 기준선, 등록), `reads`(세션별 읽은 버전), `claims`(수정 예약), `tasks`(일반 작업과 계획 연결), `writes`(쓴 버전), `gaps`(다시 등록해야 하는 대상), `settings`(요청 기록, 마지막 검사).
+- **Workspace**: 작업 폴더 하나의 상태. 테이블 `plans`(대상별 대기 계획, revision, 기준선, 등록), `reads`(세션별 읽은 버전), `claims`(수정 예약), `tasks`(일반 작업과 계획 연결), `writes`(쓴 버전), `contracts`(행동 대상별 도구 계약과 기준선, revision, 대기 여부), `gaps`(다시 등록해야 하는 대상), `settings`(요청 기록, 마지막 검사).
 - **Plan**: 대상 파일, revision, 제목, 대상 기준선 버전, 엔진 등록(001), 대기 여부.
+- **Contract 기록**: 행동 대상(명령이나 도구 이름), revision, 제목, 계약 목록(001의 ToolContract), 저장 시점 기준선, 대기 여부.
 - **DraftWorkspace**: 공고별 초안. revision, 공고와 자료의 스냅숏, 답, 등록.
 - **ProjectState**: 작업 폴더 경로 해시로 정한 사용자 상태 폴더와 동의 파일.
 
@@ -173,7 +205,7 @@ revision을 돌려준다.
 - **SC-001**: 계획이 기대는 값이 바뀌어 엔진 판정이 KEEP이 아니게 된 수정은 예약 없이 거부된다. 바뀐 소스에서 계획과 상관없는 필드만 달라졌고 대상 파일이 기준선 그대로면(FR-004) KEEP으로 통과한다.
 - **SC-002**: 사용하기가 켜진 동안, 전처리가 실패한 계획의 대상은 다시 저장하거나 계획이 닫히기(FR-011) 전까지 한 번도 수정되지 않는다.
 - **SC-003**: 작업 폴더를 복사하거나 받아도 사용하기는 꺼진 상태로 시작한다.
-- **SC-004**: `tests/test_workspace.py`, `tests/test_drafts.py`, `tests/test_external_runtime.py`가 모두 통과한다.
+- **SC-004**: `tests/test_workspace.py`, `tests/test_drafts.py`, `tests/test_external_runtime.py`, `tests/test_contracts.py`가 모두 통과한다.
 
 ## Assumptions
 
@@ -183,6 +215,8 @@ revision을 돌려준다.
 ## 알려진 불일치
 
 - **에이전트 비종속(constitution II)의 빈틈**: 수정 직전 검사(`begin_write`/`finish_write`), 세션 읽기 기록, 사용자 요청 채우기는 지금 Claude Code 훅(004)으로만 불린다. Codex, Antigravity 같은 다른 에이전트는 `peekit_save_plan`, `peekit_status`, `peekit_action`을 쓸 수 있지만, 세션이 없어(`session` 빈 값) 읽기 확인을 건너뛰고, 수정 직전 자동 차단도 없다. 이런 에이전트가 수정 직전에 부를 수 있는 MCP 도구가 아직 없다.
+- **계약 실행 직전 검사도 훅에만 있음**: US7의 실행 직전 검사는 Claude Code 훅(004)으로만 불린다. 다른 에이전트는 계약을 저장하고 `peekit_status(include_pending=true)`로 결과를 볼 수는 있지만, 실행 직전 자동 차단은 없다(constitution II).
+- **task 없이 저장한 계약**: `task_id` 없이 저장한 계약은 같은 대상으로 다시 저장해 바꿀 수는 있지만 대기에서 뺄 방법이 없어, 계속 실행 직전 검사 대상으로 남는다.
 - **작업 폴더 결정**: `CLAUDE_PROJECT_DIR`은 Claude Code 전용 환경변수다. 다른 에이전트는 `PEEKIT_WORKSPACE`나 현재 폴더에 기댄다.
 - **전처리 예외로 계획이 저장되지 않음 (FR-002 위반)**: 001의 "전처리의 잡히지 않는 예외"가 나면 `save_plan`이 `checkpoint()` 전에 오류로 끝나 BLOCK 계획이 남지 않는다. 그 대상에 이미 대기 계획이 없으면 수정은 일반 수정 경로로 간다.
 - **서버 안내 글**: 서버 `instructions`와 도구 설명이 "Draft tools are for internship applications"처럼 데모 도메인을 섞어 말한다.
