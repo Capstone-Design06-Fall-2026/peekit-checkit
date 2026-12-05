@@ -43,21 +43,21 @@ class WorkspaceTests(unittest.TestCase):
         self.work = Workspace(self.root)
         self.write_config(30)
         self.target = self.root / "README.md"
-        self.target.write_text("30초\n")
+        self.target.write_text("30초\n", encoding="utf-8")
         self.llm = FakeLLM(TIMEOUT)
 
     def write_config(self, timeout, theme="light"):
         self.config = self.root / "settings.json"
-        self.config.write_text(json.dumps({"timeout_seconds": timeout, "theme": theme, "a/b": {"~n": [None]}}))
+        self.config.write_text(json.dumps({"timeout_seconds": timeout, "theme": theme, "a/b": {"~n": [None]}}), encoding="utf-8")
 
     def read(self, session, path):
-        return self.work.observe(session, path.name, path.read_text())
+        return self.work.observe(session, path.name, path.read_text(encoding="utf-8"))
 
     def test_project_copy_starts_off_and_old_records_stay_in_place(self):
         legacy = self.root / ".peekit"
         legacy.mkdir()
         old = legacy / "workspace.sqlite3"
-        old.write_text("이전 작업의 보관 파일")
+        old.write_text("이전 작업의 보관 파일", encoding="utf-8")
         self.assertFalse(self.work.enabled())
         self.assertFalse(self.work.db_file.exists())
         self.work.set_enabled(True)
@@ -72,7 +72,7 @@ class WorkspaceTests(unittest.TestCase):
         (other / ".peekit" / "workspace.sqlite3").write_bytes(self.work.db_file.read_bytes())
         self.assertFalse(Workspace(other).enabled())
         self.assertEqual(Workspace(other).resume(), [])
-        self.assertEqual(old.read_text(), "이전 작업의 보관 파일")
+        self.assertEqual(old.read_text(encoding="utf-8"), "이전 작업의 보관 파일")
 
     def test_opt_out_does_not_need_a_readable_database(self):
         self.work.set_enabled(True)
@@ -86,7 +86,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(self.work.enabled())
 
     def save(self, session, target="README.md", action="기본 제한 시간 수정", values=None, revision=0, **kw):
-        values = {"timeout": json.loads(self.config.read_text())["timeout_seconds"]} if values is None else values
+        values = {"timeout": json.loads(self.config.read_text(encoding="utf-8"))["timeout_seconds"]} if values is None else values
         return self.work.save_plan(self.llm, session=session, target=target, action=action,
                                    sources=["settings.json"], request=REQUEST, values=values,
                                    revision=revision, **kw)["revision"]
@@ -112,7 +112,7 @@ class WorkspaceTests(unittest.TestCase):
         self.read("next", self.config)
         self.assertEqual(self.save("next", action=result["action"], revision=1), 2)
         self.assertIsNone(self.work.begin_write("next", "new-call", "README.md"))
-        self.target.write_text("60초\n")
+        self.target.write_text("60초\n", encoding="utf-8")
         self.work.finish_write("next", "new-call", True)
         self.assertEqual(self.work.resume(), [])
 
@@ -121,7 +121,7 @@ class WorkspaceTests(unittest.TestCase):
                        bindings=[value("marker", "settings.json", "/a~1b/~0n/0")]), values={"marker": None})
         self.write_config(60)
         self.assertEqual(self.work.resume()[0]["verdict"], "REPLAN")
-        self.config.write_text('{"timeout_seconds": 60}')
+        self.config.write_text('{"timeout_seconds": 60}', encoding="utf-8")
         self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
         self.config.unlink()
         self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
@@ -195,7 +195,7 @@ class WorkspaceTests(unittest.TestCase):
         self.bind()
         with tempfile.TemporaryDirectory() as other:
             outside = Path(other) / "other.txt"
-            outside.write_text("private")
+            outside.write_text("private", encoding="utf-8")
             self.target.unlink()
             self.target.symlink_to(outside)
             self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
@@ -206,7 +206,7 @@ class WorkspaceTests(unittest.TestCase):
         self.bind()
         self.assertEqual(self.bind(), 1)
         self.assertEqual(self.work.resume()[0]["verdict"], "KEEP")
-        self.target.write_text("다른 편집자의 작업")
+        self.target.write_text("다른 편집자의 작업", encoding="utf-8")
         self.assertEqual(self.work.begin_write("s", "id", "README.md")["verdict"], "BLOCK")
         self.read("s", self.target)
         self.save("s", action="새 대상 재검토", revision=1)
@@ -252,7 +252,7 @@ class WorkspaceTests(unittest.TestCase):
         self.work.close_task("s", "2", deleted=False)
         self.assertEqual(len(self.work.resume()), 1)
         self.work.begin_write("s", "first", "README.md")
-        self.target.write_text("30초입니다.\n")
+        self.target.write_text("30초입니다.\n", encoding="utf-8")
         self.work.finish_write("s", "first", True, complete=False, content="30초입니다.\n")
         self.work.close_task("other", "2", deleted=False)
         self.assertEqual(len(self.work.resume()), 1)
@@ -288,7 +288,7 @@ class WorkspaceTests(unittest.TestCase):
 
                 legacy = self.root / ".peekit"
                 legacy.mkdir()
-                (legacy / "workspace.sqlite3").write_text("작업 기록 보관본")
+                (legacy / "workspace.sqlite3").write_text("작업 기록 보관본", encoding="utf-8")
                 self.assertEqual(await invoke("UserPromptSubmit", prompt=REQUEST), {})
                 self.assertEqual(await invoke("PreToolUse", "Edit", {"file_path": str(self.target)}), {})
                 self.assertFalse(self.work.db_file.exists())
@@ -314,7 +314,7 @@ class WorkspaceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "다시 읽어"):
                     server_save()
                 for path in (self.target, self.config):
-                    info = {"type": "text", "file": {"filePath": str(path), "content": path.read_text().rstrip("\n"),
+                    info = {"type": "text", "file": {"filePath": str(path), "content": path.read_text(encoding="utf-8").rstrip("\n"),
                                                      "numLines": 1, "startLine": 1, "totalLines": 1}}
                     self.assertEqual(await invoke("PostToolUse", "Read", {"file_path": str(path)}, info), {})
                 self.assertEqual(server_save()["revision"], 1)

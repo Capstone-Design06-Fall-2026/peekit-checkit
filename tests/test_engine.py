@@ -260,7 +260,7 @@ def test_schema_stays_small():
 
 def test_clock_conditions_are_checked_without_a_change(tmp_path):
     from peekit_checkit.core.sources import LocalFileSource
-    (tmp_path / "post.json").write_text(json.dumps({"status": "open", "deadline": "2026-12-10"}))
+    (tmp_path / "post.json").write_text(json.dumps({"status": "open", "deadline": "2026-12-10"}), encoding="utf-8")
     reg_ = SourceRegistry(default=LocalFileSource(tmp_path))
     spec = normalize({"choices": [], "watches": [], "bindings": [], "budget": {"limit": 0, "terms": []},
                       "contracts": [], "conditions": [
