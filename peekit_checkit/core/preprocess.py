@@ -43,7 +43,9 @@ conditions: requirements from the request on a single source that is not a choic
   posting must still be open). Use the value "\\"$today\\"" for "the date of execution" only when the request ties
   the requirement to the current date and gives no explicit date.
 watches: inputs whose any change means the plan must be reconsidered, such as reference material a written text
-  is based on. Never watch descriptions that do not affect the plan's choices or arguments.
+  is based on. Never watch descriptions that do not affect the plan's choices or arguments. A text source that is
+  not JSON (Markdown, code) is shown with line numbers; watch it with path "L12-L30" (or "L12") naming only the
+  lines the plan relies on, so changes elsewhere in the file keep the plan. Use "" only when the whole text matters.
 bindings: one entry per plan step argument whose value was copied or computed from source data. kind value: ref
   points to the field, times is the constant multiplier (1 when copied as is). kind total: the argument is the
   budget total. kind text: free text the agent writes; max_len is the field that limits its length (empty string
@@ -104,7 +106,11 @@ def _shown(snap: SourceSnapshot) -> str:
     doc = engine.document(snap)
     if isinstance(doc, list) and len(doc) > MAX_LIST:
         doc = doc[:MAX_LIST] + [f"(... {len(doc) - MAX_LIST} more elements with the same shape)"]
-    text = doc if isinstance(doc, str) else json.dumps(doc, ensure_ascii=False)
+    if isinstance(doc, str):
+        # Text that is not JSON is shown with line numbers, so a watch can name the lines the plan relies on.
+        text = "\n".join(f"{n}\t{line}" for n, line in enumerate(engine.text_lines(doc), 1))
+    else:
+        text = json.dumps(doc, ensure_ascii=False)
     if len(text) > MAX_SOURCE_CHARS:
         text = text[:MAX_SOURCE_CHARS] + f"\n(... cut, {len(text) - MAX_SOURCE_CHARS} more characters)"
     return text

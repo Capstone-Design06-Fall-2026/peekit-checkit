@@ -9,10 +9,12 @@ A ref names a value: "@room/fields/price" is a field of the item the plan chose 
 choice), and "everyday://item/RM-03#/fields/price" is a field of one source. A place names a source and a
 pointer in it ("uri#/pointer", or just "uri" for the whole value). Paths are JSON Pointers ("" is the whole
 value). normalize() turns both into {"slot", "source", "path"} and {"source", "path"} for the engine.
+A watch on a text source that is not JSON may name lines instead: "L12-L30" (or "L12"), as numbered when shown.
 """
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 OPS = ("==", "!=", ">=", "<=", ">", "<", "in", "contains", "len<=")
@@ -20,6 +22,7 @@ ORDERS = ("min", "max", "none")
 KINDS = ("value", "total", "text")
 CONTRACTS = ("absent", "equals", "unchanged")
 TODAY = "$today"
+LINES_RE = re.compile(r"L([0-9]+)(?:-L?([0-9]+))?")
 
 _STR = {"type": "string"}
 _NUM = {"type": "number"}
@@ -50,7 +53,9 @@ SCHEMA: dict = {
                            "value": _VALUE, "reason": _STR}}},
         "watches": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["source", "path", "reason"],
-            "properties": {"source": _STR, "path": _STR, "reason": _STR}}},
+            "properties": {"source": _STR, "path": {
+                "type": "string", "description": "JSON Pointer. 줄 번호가 붙은 텍스트 소스면 줄 범위 L12-L30도 됨"},
+                "reason": _STR}}},
         "bindings": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "required": ["step", "arg", "kind", "ref", "times", "max_len"],
@@ -99,6 +104,21 @@ def _pointer(path: Any, where: str) -> str:
     return path
 
 
+def line_range(path: str) -> tuple[int, int] | None:
+    """(first, last) line of a normalized line-range path, 1-based and inclusive; None for a JSON Pointer."""
+    m = LINES_RE.fullmatch(path)
+    return (int(m.group(1)), int(m.group(2) or m.group(1))) if m else None
+
+
+def _watch_path(path: Any, where: str) -> str:
+    if isinstance(path, str) and path.startswith("L"):
+        span = line_range(path)
+        if not span or not 1 <= span[0] <= span[1]:
+            raise SpecError(f"{where}: 줄 범위는 L12-L30이나 L12 형식이고, 1번째 줄부터 앞에서 뒤로 셉니다: {path!r}")
+        return f"L{span[0]}-L{span[1]}"
+    return _pointer(path, where)
+
+
 def _split(text: str) -> tuple[str, str]:
     """"uri#/pointer" -> (uri, pointer). The pointer starts at the first "#" followed by "/" or the end."""
     for i, ch in enumerate(text):
@@ -137,11 +157,11 @@ def _place(obj: Any, where: str, *, optional: bool = False) -> dict | None:
     return {"source": source, "path": _pointer(path, where)}
 
 
-def _source(obj: Any, where: str) -> dict:
+def _source(obj: Any, where: str, path=_pointer) -> dict:
     """The separate source and path fields of a condition or watch."""
     if not isinstance(obj, dict) or not obj.get("source"):
         raise SpecError(f"{where}: source가 비어 있습니다.")
-    return {"source": obj["source"], "path": _pointer(obj.get("path", ""), where)}
+    return {"source": obj["source"], "path": path(obj.get("path", ""), where)}
 
 
 def _number(x: Any, where: str, default: float = 1) -> float:
@@ -179,7 +199,7 @@ def normalize(raw: Any) -> dict:
         place = _source(c, where)
         out["conditions"].append({**place, **_condition(c, where), "reason": str(c.get("reason") or "")})
     for i, w in enumerate(raw.get("watches") or []):
-        out["watches"].append({**_source(w, f"watches[{i}]"), "reason": str(w.get("reason") or "")})
+        out["watches"].append({**_source(w, f"watches[{i}]", _watch_path), "reason": str(w.get("reason") or "")})
     for i, b in enumerate(raw.get("bindings") or []):
         where = f"bindings[{i}]"
         kind = b.get("kind")

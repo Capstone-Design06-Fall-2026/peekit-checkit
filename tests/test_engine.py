@@ -271,3 +271,73 @@ def test_clock_conditions_are_checked_without_a_change(tmp_path):
     assert engine.check(reg, reg_, today="2026-12-05")["verdict"] == "KEEP"
     late = engine.check(reg, reg_, today="2026-12-11")
     assert late["verdict"] == "BLOCK" and "마감 전" in late["blocks"][0]
+
+
+GUIDE = "# 설치\nuv sync\n\n# 제출 규칙\n- 파일 이름은 학번.pdf\n- 마감은 12월 11일\n\n# 문의\n조교 메일\n"
+
+
+def line_watch(path, source="guide.md"):
+    return normalize({"choices": [], "conditions": [], "bindings": [], "budget": {"limit": 0, "terms": []},
+                      "contracts": [], "watches": [{"source": source, "path": path, "reason": "제출 규칙"}]})
+
+
+def text_registry(tmp_path):
+    from peekit_checkit.core.sources import LocalFileSource
+    (tmp_path / "guide.md").write_text(GUIDE, encoding="utf-8")
+    (tmp_path / "post.json").write_text('{"status": "open"}', encoding="utf-8")
+    return SourceRegistry(default=LocalFileSource(tmp_path))
+
+
+def test_line_range_paths_in_watches():
+    assert line_watch("L5")["watches"][0]["path"] == "L5-L5"
+    assert line_watch("L5-L6")["watches"][0]["path"] == "L5-L6"
+    assert line_watch("L5-6")["watches"][0]["path"] == "L5-L6"
+    for bad in ("L0", "L6-L5", "L", "5-6", "L5-L6/x"):
+        with pytest.raises(SpecError):
+            line_watch(bad)
+
+
+def test_text_watch_replans_only_when_its_lines_change(tmp_path):
+    reg_ = text_registry(tmp_path)
+    plan = {"steps": [{"action": "write_report", "args": {}}]}
+    reg, errors, _ = engine.register(line_watch("L4-L6"), plan, reg_)
+    assert errors == []
+    reg = json.loads(json.dumps(reg))
+    guide = tmp_path / "guide.md"
+
+    guide.write_text(GUIDE.replace("조교 메일", "조교 메일 (답장 늦음)"), encoding="utf-8")
+    keep = engine.check(reg, reg_)
+    assert keep["verdict"] == "KEEP" and keep["reread"] == ["guide.md"]
+
+    guide.write_text("# 소개\n과제 안내\n\n" + GUIDE.replace("uv sync", "uv sync --frozen"), encoding="utf-8")
+    assert engine.check(reg, reg_)["verdict"] == "KEEP"     # the rule moved down three lines, unchanged
+
+    guide.write_text(GUIDE.replace("12월 11일", "12월 9일"), encoding="utf-8")
+    replan = engine.check(reg, reg_)
+    assert replan["verdict"] == "REPLAN"
+    assert replan["findings"][0]["path"] == "L4-L6" and "4-6번째 줄" in replan["replans"][0]
+
+    guide.write_text(GUIDE.replace("\n\n# 문의", "\n- 표지 필수\n\n# 문의"), encoding="utf-8")
+    assert engine.check(reg, reg_)["verdict"] == "KEEP"     # added right after the range, not inside it
+
+    guide.write_text('{"rules": []}', encoding="utf-8")
+    assert engine.check(reg, reg_)["verdict"] == "REPLAN"   # no longer text to compare by line
+
+    guide.unlink()
+    assert engine.check(reg, reg_)["verdict"] == "BLOCK"
+
+
+def test_line_ranges_need_text_lines_that_exist(tmp_path):
+    reg_ = text_registry(tmp_path)
+    plan = {"steps": [{"action": "write_report", "args": {}}]}
+    _, errors, _ = engine.register(line_watch("L1-L1", "post.json"), plan, reg_)
+    assert errors and "JSON이 아닌 텍스트" in errors[0]
+    _, errors, _ = engine.register(line_watch("L9-L10"), plan, reg_)
+    assert errors and "9줄" in errors[0]
+
+
+def test_prompt_numbers_the_lines_of_text_sources(tmp_path):
+    reg_ = text_registry(tmp_path)
+    text = prompt(PlanInput(request="보고서 작성", plan={"steps": []},
+                            observed=[reg_.read("guide.md"), reg_.read("post.json")]))
+    assert "5\t- 파일 이름은 학번.pdf" in text and '{"status": "open"}' in text

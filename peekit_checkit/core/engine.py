@@ -4,8 +4,8 @@ register() turns the preprocessed spec into dependencies: the version of every s
 value each rule saw. check() peeks those versions, re-reads only the sources that changed, and recomputes:
 
 - a broken tool contract, or a broken condition with no other candidate: BLOCK
-- a broken condition with candidates, a budget over its limit, a watched value that changed, or written text
-  over a lowered length limit: REPLAN
+- a broken condition with candidates, a budget over its limit, a watched value that changed (for a line range of
+  a text source: a line diff hunk that touches the range), or written text over a lowered length limit: REPLAN
 - an action argument copied from a changed value: REFRESH (with the new arguments)
 - otherwise KEEP
 
@@ -19,8 +19,9 @@ from datetime import date
 from typing import Any
 
 from .evidence import fingerprint, locate
+from .linediff import touches
 from .sources import SourceRegistry, SourceSnapshot
-from .spec import TODAY
+from .spec import TODAY, line_range
 
 VERDICTS = ("KEEP", "REFRESH", "REPLAN", "BLOCK")
 STRENGTH = {v: i for i, v in enumerate(VERDICTS)}
@@ -76,6 +77,12 @@ def document(snap: SourceSnapshot) -> Any:
         return json.loads(text)
     except ValueError:
         return text.replace("\r\n", "\n")
+
+
+def text_lines(text: str) -> list[str]:
+    """A text document's lines as an editor numbers them: a final newline does not start another line."""
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
 
 
 def get(value: Any, path: str) -> Any:
@@ -405,7 +412,19 @@ def register(spec: dict, plan: dict, registry: SourceRegistry, observed: Sequenc
         if why:
             errors.append(f"conditions[{i}] {c['source']}: 계획 시점에 이미 만족하지 않음: {why}")
     watches = []
+    texts: dict[str, str] = {}      # plan-time text of sources watched by line, for the line diff at check time
     for i, w in enumerate(spec["watches"]):
+        span = line_range(w["path"])
+        if span:
+            doc = sources.doc(w["source"])
+            if not isinstance(doc, str):
+                errors.append(f"watches[{i}]: 줄 범위 {w['path']}는 JSON이 아닌 텍스트 소스에만 쓸 수 있음 ({w['source']})")
+            elif span[1] > len(text_lines(doc)):
+                errors.append(f"watches[{i}]: {w['source']}는 {len(text_lines(doc))}줄이라 {w['path']}를 가리킬 수 없음")
+            else:
+                texts[w["source"]] = doc
+            watches.append(None)
+            continue
         v = get(sources.doc(w["source"]), w["path"])
         if v is MISSING:
             errors.append(f"watches[{i}] 경로를 찾을 수 없음: {w['source']}{w['path']} "
@@ -486,7 +505,7 @@ def register(spec: dict, plan: dict, registry: SourceRegistry, observed: Sequenc
     registration = {"format": FORMAT, "plan": {"steps": steps, "choices": dict(plan.get("choices") or {})},
                     "spec": spec, "versions": versions,
                     "base": {"values": base, "bindings": bindings, "total": total, "watches": watches,
-                             "contracts": contracts, "items": item_ids},
+                             "texts": texts, "contracts": contracts, "items": item_ids},
                     "warnings": warnings}
     if errors:
         registration["invalid"] = list(errors)
@@ -651,6 +670,14 @@ def _check(spec, base, steps, view, changed, missing, today, findings, note, act
             continue
         if w["source"] in missing:
             note("BLOCK", f"{name(w['source'])}: 계획의 근거가 사라짐", w["source"], w["path"])
+            continue
+        span = line_range(w["path"])
+        if span:
+            old, now = base.get("texts", {}).get(w["source"]), view.sources.doc(w["source"])
+            if not isinstance(old, str) or not isinstance(now, str) or touches(text_lines(old), text_lines(now), *span):
+                why = w["reason"] or "계획의 근거"
+                note("REPLAN", f"{name(w['source'])} {span[0]}-{span[1]}번째 줄: {why}이(가) 바뀌어 이 부분을 다시 정해야 함",
+                     w["source"], w["path"])
             continue
         v = get(view.sources.doc(w["source"]), w["path"])
         if v is MISSING or digest(v) != base["watches"][i]:
