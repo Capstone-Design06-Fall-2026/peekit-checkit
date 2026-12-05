@@ -1,0 +1,189 @@
+# Feature Specification: 판정 엔진 (전처리 → 등록 → Peek/Check)
+
+**Feature Branch**: `001-judgment-engine`
+
+**Created**: 2026-12-06
+
+**Status**: Baseline (2026-12-06 구현 기준)
+
+**Input**: 현재 구현 기준 spec. 대상 코드는 `peekit_checkit/core/`(`preprocess.py`, `spec.py`, `engine.py`, `llm.py`, `contracts.py`, `evidence.py`)
+
+## 개요
+
+AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 계획이 기댄 정보가 바뀌면 낡은 판단으로 실행하게 된다.
+전부 다시 읽고 다시 계획하면 안전하지만 비싸다. 판정 엔진은 계획이 기대는 조건을 미리 적어 두고, 실행 직전에
+바뀐 소스만 다시 읽어 KEEP, REFRESH, REPLAN, BLOCK 가운데 하나를 낸다.
+
+엔진은 MCP, 훅, 저장소를 모른다. 실제 사용(002)과 벤치마크(006)가 같은 입력으로 같은 엔진을 부른다.
+
+### 용어
+
+- **소스**: 계획의 근거가 되는 읽을 수 있는 대상. URI로 가리킨다(작업 폴더 파일, `https://`, `github://`, `webdav://`).
+  버전과 내용을 가진다.
+- **의존관계(규칙)**: 행동이 옳기 위해 실행 시점에도 성립해야 하는 조건 하나. 어느 소스의 어느 값을 보는지, 깨지면
+  어떤 판정을 내는지를 가진다.
+- **의존관계의 세 출처와 판정**
+
+  | 출처 | 엔진의 규칙 | 깨졌을 때 |
+  |---|---|---|
+  | 도구 계약: 되돌릴 수 없는 행동이 안전하려면 성립해야 하는 것 | `contracts` (absent, equals, unchanged) | BLOCK |
+  | 판단 전제: 계획할 때 거친 판단 경로 | `choices`, `budget` | 조건을 지키는 다른 후보가 있으면 REPLAN, 없으면 BLOCK |
+  | 〃 | `watches`, text 인자의 글자 수 제한(`max_len`) | 후보를 찾지 않고 REPLAN (근거 소스가 사라지면 BLOCK) |
+  | 〃 | `conditions` (후보 목록이 없는 단일 소스의 조건) | 바꿀 후보가 없으므로 BLOCK |
+  | 인자 바인딩: 행동 인자가 소스 값을 그대로 옮겨 온 것 | `bindings` (value, total) | REFRESH (새 인자를 함께 냄, LLM을 다시 부르지 않음) |
+
+- **Peek**: 소스의 버전만 확인하는 것. **Check**: 버전이 바뀐 소스만 다시 읽어 규칙을 다시 계산하는 것.
+- 판정 이름과 출처 구분은 선행 연구 Lyu et al.(arXiv:2609.08015)의 용어를 따랐다(진행 보고서 v3 기준).
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - 바뀐 것이 없으면 그대로 실행한다 (Priority: P1)
+
+계획이 기대는 소스의 버전이 모두 그대로이면, 엔진은 아무것도 다시 읽지 않고 KEEP을 낸다.
+
+**Why this priority**: 대부분의 실행은 바뀐 것이 없다. 이때 비용이 거의 들지 않아야 이 방식이 전부 다시 읽기보다 낫다.
+
+**Independent Test**: `tests/test_engine.py::test_peek_reads_only_what_changed`, `test_cases_match_answers`
+
+**Acceptance Scenarios**:
+
+1. **Given** 등록된 계획과 버전이 모두 같은 소스, **When** `check()`를 부르면, **Then** 다시 읽은 소스(`reread`)는 비어 있고, `$today` 조건이 날짜로 깨진 경우(US3 시나리오 5)가 아니면 판정은 KEEP이다.
+2. **Given** 계획이 쓰는 소스에서 계획과 상관없는 필드만 바뀜, **When** `check()`, **Then** 그 소스만 다시 읽고, 규칙이 보는 값이 그대로이면 KEEP이다.
+3. **Given** 규칙이 가리키지 않는 소스가 바뀜, **When** `check()`, **Then** 그 소스는 등록 버전 목록에 없으므로 Peek하지도 읽지도 않는다.
+
+---
+
+### User Story 2 - 옮겨 쓴 값만 바뀌면 인자만 새로 실행한다 (Priority: P1)
+
+행동 인자가 소스 값을 그대로 옮겨 온 것이고 그 값만 바뀌었으면, 엔진은 REFRESH와 함께 새 인자를 낸다.
+
+**Why this priority**: 다시 계획하지 않고 값만 바꿔 실행하는 것이 이 방식이 아끼는 핵심 경우다.
+
+**Independent Test**: `tests/test_engine.py::test_refresh_gives_new_arguments`
+
+**Acceptance Scenarios**:
+
+1. **Given** `bindings`에 value 인자(배수 `times` 포함)가 있음, **When** 그 필드가 바뀌면, **Then** REFRESH이고 `new_args`에 바뀐 인자가 반영된 단계가 들어 있다.
+2. **Given** `budget`과 total 인자, **When** 항목 값이 바뀌어 총액이 바뀌었지만 한도 안이면, **Then** REFRESH이고 total 인자가 새 총액이다.
+3. **Given** 판정이 BLOCK, **When** 결과를 만들면, **Then** `new_args`는 비어 있다.
+
+---
+
+### User Story 3 - 판단 전제가 깨지면 그 부분만 다시 정한다 (Priority: P1)
+
+계획이 고른 항목이 조건을 어기게 되었거나, 감시하던 입력이 바뀌었거나, 예산을 넘거나, 써 둔 글이 낮아진 글자 수
+제한을 넘으면, 엔진은 REPLAN과 함께 다시 정할 부분을 낸다. 고른 항목과 예산은 후보를 찾아 함께 내고, 후보가 없으면 BLOCK이다. 감시한 입력과 글자 수 제한은 후보 없이 REPLAN이다(FR-004).
+
+**Why this priority**: 계획 전체가 아니라 깨진 분기만 고치게 하는 것이 정확도와 비용을 함께 지킨다.
+
+**Independent Test**: `tests/test_engine.py::test_replan_lists_candidates_in_rank_order`, `test_clock_conditions_are_checked_without_a_change`
+
+**Acceptance Scenarios**:
+
+1. **Given** choice의 고른 항목이 조건을 어기게 됨, **When** 컬렉션에 조건, 예산, 그 슬롯의 계약을 모두 지키는 다른 후보가 있으면, **Then** REPLAN이고 후보는 `rank`(min/max) 순으로 최대 5개까지 글로 보이며, 그 발견(finding)의 `candidates`에 모두 담긴다. 예산 초과로 난 REPLAN 발견에는 `candidates`가 없다.
+2. **Given** 같은 상황에서 후보가 없음, **When** `check()`, **Then** BLOCK이다.
+3. **Given** choice가 아닌 단일 소스의 `conditions`가 깨짐, **When** `check()`, **Then** 바꿀 후보가 없으므로 BLOCK이다.
+4. **Given** `watches`의 값이 바뀜, **When** `check()`, **Then** REPLAN이다.
+5. **Given** 조건 값이 `"$today"`, **When** 소스가 바뀌지 않았어도 날짜가 지나 조건이 깨지면, **Then** 그 규칙의 판정을 낸다.
+6. **Given** text 인자와 `max_len`, **When** 제한이 낮아져 계획의 글이 넘으면, **Then** REPLAN이다.
+
+---
+
+### User Story 4 - 도구 계약이 깨지면 실행하지 않는다 (Priority: P1)
+
+되돌릴 수 없는 행동에 걸린 계약(중복 예약 없음, 공지가 정상, 브랜치 head가 그대로 등)이 깨지면 BLOCK이다.
+
+**Why this priority**: 되돌릴 수 없는 행동의 안전 조건이다.
+
+**Independent Test**: `tests/test_engine.py::test_block_names_the_contract`, `tests/test_contracts.py`
+
+**Acceptance Scenarios**:
+
+1. **Given** absent 계약, **When** 컬렉션에 match 조건과 맞는 기록이 생기면, **Then** BLOCK이고 이유에 계약의 message가 들어간다.
+2. **Given** equals 계약, **When** 값이 기대와 달라지면, **Then** BLOCK이다.
+3. **Given** unchanged 계약, **When** 계획 때의 값과 달라지면, **Then** BLOCK이다.
+4. **Given** 계약 소스의 버전이 그대로이고 계획 때 지켜졌음, **When** `check()`, **Then** 다시 읽지 않는다.
+
+---
+
+### User Story 5 - 내부 LLM이 계획의 규칙을 만든다 (Priority: P1)
+
+사람이 규칙을 쓰지 않는다. 사용자의 요청, 계획, 에이전트가 읽은 소스, 도구 인터페이스를 내부 LLM(Claude Haiku
+5.5)에 주면 구조화 출력으로 규칙을 받는다. 엔진이 소스에 맞춰 보고, 틀리면 문제를 알려 한 번 더 받는다. 끝내
+실패하면 그 계획은 등록되지만 검사에서 항상 BLOCK이다.
+
+**Why this priority**: 규칙이 없으면 판정할 수 없다. 실패했을 때 통과시키지 않는 것이 fail-safe다.
+
+**Independent Test**: `tests/test_engine.py::test_preprocess_repairs_once_then_blocks`, `test_prompt_shows_request_plan_and_sources`
+
+**Acceptance Scenarios**:
+
+1. **Given** 첫 답이 소스와 맞지 않음, **When** `preprocess()`, **Then** 문제 목록을 붙여 다시 묻고(기본 2회), 맞는 답이면 등록한다.
+2. **Given** 두 번 다 실패하거나 LLM 호출이 실패함(키 없음 포함), **When** `preprocess()`, **Then** 예외 없이 `invalid` 등록을 돌려주고, 그 등록의 `check()`는 "전처리 실패" BLOCK이다.
+3. **Given** 경고만 있는 답, **When** 경고를 붙여 다시 묻고 그 답도 오류가 없으면, **Then** 경고 수와 상관없이 오류 없는 마지막 답을 경고와 함께 등록한다.
+4. **Given** 서로를 무력화하는 규칙(choice 조건을 계약으로 반복, 바인딩한 필드를 watch, == 조건, 계약으로 고정, choice의 후보 목록을 watch), **When** 등록하면, **Then** 오류로 거부해 다시 받는다.
+
+---
+
+### Edge Cases
+
+- 소스를 읽을 수 없음(Peek 예외): 그 소스는 바뀐 것으로 보고 BLOCK.
+- 소스가 사라짐(`missing`): 그 소스에 기댄 조건, watch, 계약, 바인딩은 BLOCK. 고른 항목의 소스가 사라지면 후보를 찾는다.
+- 버전이 없는 소스(`versionless`): 매번 바뀐 것으로 보고 다시 읽는다.
+- 검사 중 예외(`OSError`, `ValueError`, `RecursionError`): BLOCK.
+- 등록 시점에 이미 조건이 깨졌거나, 계획에 없는 단계나 인자를 가리키거나, 한 인자에 바인딩이 둘 이상: 등록 오류.
+- 소스 내용이 JSON이 아니면 글로 다루고, UTF-8이 아니면 내용의 digest로 다룬다.
+- LLM에 보이는 소스는 목록 20개, 글 20000자에서 자른다.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: 엔진은 판정 네 가지를 KEEP < REFRESH < REPLAN < BLOCK의 세기로 다루고, 결과는 발견(findings) 가운데 가장 센 판정이어야 한다.
+- **FR-002**: `register()`는 규칙이 읽는 모든 소스의 버전과 규칙이 본 값(기준선)을 묶어 등록해야 한다. 에이전트가 읽은 스냅숏을 우선 쓰고, 나머지는 등록 시점에 읽는다.
+- **FR-003**: `check()`는 등록된 모든 소스를 Peek하고, 규칙을 평가하려고 다시 읽는 것은 버전이 바뀐 소스뿐이어야 한다(같은 호출 안에서 소스마다 한 번). 단 REPLAN 후보를 찾을 때는 그 choice의 `collection`과 슬롯에 걸린 `absent` 계약의 `collection`을 버전과 상관없이 읽는다.
+- **FR-004**: 도구 계약 위반은 BLOCK, 인자 바인딩의 값 변화는 REFRESH, 판단 전제 가운데 `choices`와 `budget`의 위반은 후보가 있으면 REPLAN, 없으면 BLOCK이고, `watches`와 `max_len`의 위반은 후보 없이 REPLAN(근거 소스가 사라지면 BLOCK), 단일 소스 `conditions`의 위반은 후보 없이 BLOCK이어야 한다.
+- **FR-005**: REFRESH 결과는 바뀐 인자를 반영한 단계 목록(`new_args`)을 함께 내야 한다.
+- **FR-006**: 후보를 찾는 REPLAN(`choices`, `budget`) 결과는 다시 정할 슬롯과 조건, 예산, 계약을 모두 지키는 후보를 rank 순으로 내야 한다.
+- **FR-007**: 소스를 읽을 수 없거나, 전처리가 실패했거나, 검사 중 예외가 나면 BLOCK이어야 한다.
+- **FR-008**: 전처리 스키마는 모든 필드가 필수이고 union이 없어야 한다(구조화 출력 제약). "없음"은 빈 문자열, 값은 JSON 글, 예산 한도 0은 예산 없음이다.
+- **FR-009**: 참조는 `@슬롯/포인터`(고른 항목을 따라감)나 `소스URI#/포인터`, 자리는 `소스URI` 또는 `소스URI#/포인터` 글이어야 한다. 포인터는 JSON Pointer다.
+- **FR-010**: 전처리는 실패한 답에 문제 목록을 붙여 최대 `attempts`(기본 2)번 묻고, 끝내 실패하면 예외 대신 BLOCK되는 등록을 돌려줘야 한다.
+- **FR-011**: 엔진(`engine.py`)은 표준 라이브러리만 쓴다. Anthropic SDK는 호출할 때 불러오고, 키는 `ANTHROPIC_API_KEY`에서만 읽는다.
+- **FR-012**: 결과는 판정, 발견 목록(판정, 글, 소스, 포인터), Peek한 수, `reread`(버전이 바뀌었거나 사라졌거나 확인할 수 없던 등록 소스), BLOCK/REPLAN/REFRESH별 목록, 새 인자를 담아야 하고 `describe()`로 사람이 읽을 글을 만들 수 있어야 한다.
+
+### Key Entities
+
+- **PlanInput**: 사용자의 요청, 계획(`steps`: action과 args, `choices`: 슬롯 → 고른 항목 URI), 읽은 소스 스냅숏, 도구 인터페이스, 추가 맥락.
+- **Spec(전처리 결과)**: `choices`, `conditions`, `watches`, `bindings`, `budget`, `contracts`.
+- **Registration**: 형식 번호, 계획, 정규화된 spec, 소스별 버전, 기준선(값, 바인딩, 총액, watch digest, 계약 상태, 고른 항목 id), 경고. 실패하면 `invalid` 이유 목록.
+- **Check 결과**: 판정, 발견 목록, 다시 읽은 소스, 새 인자.
+- **ToolContract** (`contracts.py`): 도구 소유자가 붙이는 equals, unchanged, absent 계약을 소스에 직접 거는 공개 API.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: Peek으로 모든 소스의 버전이 등록 버전과 같다고 확인된 검사(`versionless`, `missing`, Peek 실패는 바뀐 것으로 본다)는 어떤 소스의 `read()`도 다시 부르지 않는다(스냅숏을 새로 만들지 않음). 단 작업 폴더 파일의 `peek()`은 버전을 내려고 파일 내용을 해시하고, `$today` 조건이 깨져 후보를 찾으면 `collection`을 읽는다(FR-003).
+- **SC-002**: `tests/test_engine.py`의 경우별 정답 시험(`test_cases_match_answers`)이 모두 통과한다.
+- **SC-003**: 전처리가 실패한 계획은 어떤 경우에도 KEEP, REFRESH, REPLAN을 받지 않는다.
+- **SC-004**: 엔진 모듈은 외부 패키지 없이 import된다.
+
+## Assumptions
+
+- 소스 내용은 대부분 JSON이고, 규칙은 JSON Pointer로 값을 가리킬 수 있다.
+- 내부 LLM은 Anthropic API의 구조화 출력을 쓴다(`claude-haiku-5-5`).
+- 날짜 조건의 "오늘"은 검사하는 기기의 날짜다.
+- 엔진은 등록한 소스만 Peek한다. 등록하지 않은 소스의 변경은 보지 않는다. 고른 항목이 조건을 지키는 동안에는 순위를 다시 매기지 않으므로, 컬렉션에 더 나은 후보가 새로 생겨도 KEEP이다.
+
+## 알려진 불일치
+
+- **잡히지 않는 예외 (FR-007 위반)**: `check()`는 `OSError`, `ValueError`, `RecursionError`만 BLOCK으로 바꾼다. GitHub 제공자의 `gh` 호출이 30초를 넘기면 나는 `subprocess.TimeoutExpired`는 여기에 해당하지 않아 BLOCK 결과 대신 예외가 호출자에게 그대로 올라간다. 런타임의 훅 처리(004)도 이 예외를 잡지 않는다.
+- **전처리의 잡히지 않는 예외 (FR-010 위반)**: `register()`는 `choices[].collection` 소스를 미리 읽는 목록(`_sources_of`)에 넣지 않고, 항목 확인 중에 예외 처리 없이 읽는다. 내부 LLM이 형식은 맞지만 없는 파일이나 해석할 수 없는 문서를 collection으로 내면 `OSError`/`ValueError`가 `preprocess()` 밖으로 올라간다. 다시 묻지도, `invalid` 등록을 돌려주지도 않는다(002의 계획 저장도 실패한다).
+- **예산 초과의 후보 찾기**: 예산을 넘으면 소스가 바뀐 예산 항목의 슬롯에서만 후보를 찾는다. 고정 항목이 올라 넘었거나, 바뀌지 않은 다른 슬롯에만 예산 안의 후보가 있으면 후보가 있어도 BLOCK이다. 또 예산 항목의 필드가 사라지거나 숫자가 아니게 되면 총액을 계산하지 못해 예산 검사를 건너뛴다(다른 규칙이 그 필드를 보지 않으면 KEEP).
+- **`reread`의 뜻**: `reread`는 실제로 읽은 목록이 아니라 바뀐 것으로 본 등록 소스 목록이다. Peek이 실패하거나 사라져 읽지 않은 소스도 들어가고, 후보를 찾느라 읽은 등록 외 컬렉션은 빠진다.
+- **fail-safe 2, 3번 미구현**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드가 코어와 런타임 어디에도 없다. 지금은 매 검사가 독립이다.
+- **compare-and-execute**: 정의에서는 KEEP일 때 검증한 버전을 함께 보내 실행한다. 지금 엔진은 판정만 내고, 실행 쪽 버전 대조는 런타임의 파일 기준선 확인(002)에만 있다.
+- **계약 구현이 둘이다**: `contracts.py`의 `ToolContract`/`capture`/`check`는 공개 API로 내보내지만 런타임과 벤치는 쓰지 않는다. 실제 판정은 전처리가 만든 `spec.contracts`로 한다.
+- **판단 전제의 판정**: 정의는 판단 전제 위반을 REPLAN으로 두지만, 엔진은 바꿀 후보가 없는 경우(단일 소스 `conditions`, 후보 없는 choice, 바꿀 수 없는 예산 초과)를 BLOCK으로 올린다.
+- **없는 문서 참조**: `contracts.py` docstring이 가리키는 "world.py"는 레포에 없다(예전 손으로 쓴 규칙 코드). 벤치 docstring의 "SPEC.md"는 006에 적었다.

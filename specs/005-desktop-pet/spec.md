@@ -1,0 +1,118 @@
+# Feature Specification: 바탕화면 피킷
+
+**Feature Branch**: `005-desktop-pet`
+
+**Created**: 2026-12-06
+
+**Status**: Baseline (2026-12-06 구현 기준)
+
+**Input**: 현재 구현 기준 spec. 대상 코드는 `desktop/peekit_pet.pyw`, `desktop/fonts/`, `hooks/register.tsx`의 바탕화면 연동 부분
+
+## 개요
+
+바탕화면 피킷은 Windows 바탕화면에 떠다니는 피킷 캐릭터다. Claude Code 플러그인(004)의 상태를 터미널 밖에서
+보여 주고, 사용하기를 켜고 끄는 부탁을 보낸다. 판정은 하지 않는 표현 계층이다(constitution I).
+
+플러그인과는 플러그인 폴더 안 `.peekit-desktop/` 폴더의 파일로 이야기한다.
+
+| 파일 | 쓰는 쪽 | 내용 |
+|---|---|---|
+| `state.json` | 플러그인(바뀌면 바로, 그대로면 약 3초마다) | 연결, 지켜보기, 판정, 표정(`mood`), 맡은 창(`owner`, `active`), 처리한 부탁(`handled`) |
+| `sprites.json` | 플러그인 | 표정별 픽셀 그림과 고른 색 |
+| `request.json` | 바탕화면 피킷 | 부탁: `use`(사용하기), `stop`(그만 쓰기) |
+| `pet.json` | 바탕화면 피킷(2초마다) | 살아 있음 신호(시각, pid) |
+| `pet_off.json` | 둘 다 | 사람이 꺼 두었는지(`off`) |
+| `pet_pos.json` | 바탕화면 피킷 | 창 위치 |
+| `pet.log` | 바탕화면 피킷 | 로그 |
+
+Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나가 `state.json`을 맡는다. 맡은 창이 5초 넘게 쓰지 않으면
+다른 창이 넘겨받는다.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - 바탕화면에서 판정을 본다 (Priority: P1)
+
+플러그인이 판정을 받으면 바탕화면 피킷의 표정이 바뀌고 말풍선으로 알려 준다.
+
+**Why this priority**: 터미널을 보지 않아도 판정을 알 수 있게 하는 것이 이 기능의 목적이다.
+
+**Independent Test**: 수동 시험. WSL 안의 Claude Code에서 `/peekit 바탕화면`으로 띄운 뒤, 실제 서버와 연결하지 않은 상태(또는 가짜 서버, 004 US5)에서 연습 장면(KEEP, REFRESH, REPLAN, BLOCK)을 바꿔 표정과 말풍선을 확인한다. 실제 서버에 연결된 상태에서는 연습 장면으로 들어갈 수 없다.
+
+**Acceptance Scenarios**:
+
+1. **Given** 바탕화면 피킷이 떠 있음, **When** 플러그인이 판정에 맞춰 `state.json`의 `mood`와 판정을 바꾸면, **Then** 그 표정과 말풍선을 보인다. 다른 말풍선(물음, 기다림)이 열려 있는 동안의 알림은 띄우지 않는다.
+2. **Given** `sprites.json`의 색이 바뀜, **When** 다음 갱신, **Then** 고른 색으로 그린다.
+
+---
+
+### User Story 2 - 바탕화면에서 사용하기를 켠다 (Priority: P2)
+
+피킷을 누르면 "피킷을 사용하실건가요?" 말풍선이 뜬다. 예를 누르면 플러그인이 연결하고 사용하기를 켠다. 사용 중에는
+닫기와 사용 중지를 고를 수 있다.
+
+**Why this priority**: 데모에서 터미널 명령 없이 시작하게 하는 경로다.
+
+**Independent Test**: 수동 시험. 예와 사용 중지를 눌러 플러그인 띠의 상태가 바뀌는지 본다.
+
+**Acceptance Scenarios**:
+
+1. **Given** 꺼진 상태, **When** 예를 누르면, **Then** `request.json`에 `use` 부탁(고유 id, 시각)을 쓰고, 플러그인이 연결과 사용하기를 처리한다. 플러그인은 2분 안의 부탁만 받고, 같은 id는 한 번만 처리한다.
+2. **Given** 플러그인이 꺼져 있음(`state.json`이 6초 넘게 갱신되지 않음), **When** 예를 누르면, **Then** 부탁을 쓰고 `vscode://anthropic.claude-code/open`으로 VS Code의 Claude Code 창을 연 뒤 기다린다.
+3. **Given** 사용 중, **When** 사용 중지를 누르면, **Then** `stop` 부탁을 쓴다.
+
+---
+
+### User Story 3 - 띄우고 옮기고 끈다 (Priority: P3)
+
+`/peekit 바탕화면`이나 메뉴로 띄운다. 끌어서 옮기고(위치는 다음에도 유지), 마우스를 올리면 웃고, 오른쪽 클릭 메뉴의
+"피킷 끄기"로 끈다.
+
+**Why this priority**: 기본 조작이다.
+
+**Independent Test**: 수동 시험.
+
+**Acceptance Scenarios**:
+
+1. **Given** 이미 떠 있음, **When** 다시 띄우면, **Then** 하나만 남는다(이름 있는 mutex `PeekItDesktopPet`).
+2. **Given** 사람이 "피킷 끄기"로 끔, **When** 플러그인이 저절로 띄우려 하면, **Then** `pet_off.json`을 보고 띄우지 않는다. 사람이 다시 띄우면 `pet_off.json`을 `{"off": false}`로 바꾼다.
+3. **Given** `pet.json` 신호가 6초 안에 있음, **When** 플러그인이 저절로 띄우려 하면, **Then** 이미 떠 있다고 보고 그냥 둔다.
+
+---
+
+### Edge Cases
+
+- `state.json`이 없거나 깨졌거나 6초 넘게 갱신되지 않음: 플러그인이 꺼진 것으로 보고 꺼진 상태로 그린다.
+- `sprites.json`이 깨짐: 이전 그림을 그대로 쓴다.
+- 글꼴 `Jua`를 쓸 수 없음: `Malgun Gothic`으로 그린다. 글꼴 등록 중 예외가 나면 로그에 경고를 남긴다.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: 바탕화면 피킷은 Windows Python(tkinter)으로 돌고, 투명 창에 피킷 그림을 그려야 한다.
+- **FR-002**: 플러그인과는 `.peekit-desktop/` 폴더의 JSON 파일로만 이야기하고, MCP 서버를 직접 부르지 않아야 한다.
+- **FR-003**: 판정 규칙을 갖지 않는다. 표정은 플러그인이 `state.json`에 적어 준 `mood`를 그대로 쓰고, 스스로 바꾸는 것은 마우스를 올렸을 때(`smile`)와 플러그인이 꺼져 있을 때(깨어 있으면 `idle`, 아니면 `sleep`)뿐이다.
+- **FR-004**: 한 사용자 세션에 하나만 떠야 한다.
+- **FR-005**: 사람이 끈 상태(`pet_off.json`)를 플러그인의 자동 띄우기보다 우선해야 한다.
+
+### Key Entities
+
+- **브리지 폴더** `.peekit-desktop/`: 위 표의 파일들. `.gitignore`에 들어 있다.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: 플러그인의 판정이 바뀐 뒤 2초 안에 바탕화면 피킷의 표정이 바뀐다. 마우스를 올려 둔 동안은 `smile`이 먼저다(플러그인이 1초마다 확인해 바뀌면 쓰고, 피킷이 0.4초마다 읽는다).
+- **SC-002**: 여러 번 띄워도 창은 하나다.
+
+## Assumptions
+
+- 사용자는 Windows에서 Claude Code를 WSL 안에서 돌린다.
+- Windows에 Python 런처(`pyw`)와 tkinter가 있다.
+
+## 알려진 불일치
+
+- **WSL에만 맞춰진 실행**: 플러그인은 `wslpath -w`로 경로를 바꾸고 `powershell.exe`로 `pyw`를 띄운다(`launchDesk`). Windows에서 Claude Code를 바로 돌리면 `wslpath`가 없어 띄우지 못하고, macOS와 Linux 데스크톱은 지원하지 않는다. constitution의 "Windows와 WSL 양쪽"에 못 미친다.
+- **자동 시험 없음**: 이 기능을 다루는 자동 테스트가 없다.
+- **절약량 게이지**: 004와 같이 예시 비율(사용량 40%, 절약량 22%)을 그린다.

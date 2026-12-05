@@ -1,0 +1,160 @@
+# Feature Specification: 벤치마크 (everyday, travelplanner)
+
+**Feature Branch**: `006-bench`
+
+**Created**: 2026-12-06
+
+**Status**: Baseline (2026-12-06 구현 기준)
+
+**Input**: 현재 구현 기준 spec. 대상 코드는 `bench/everyday/`, `bench/travelplanner/`, `tests/test_bench.py`
+
+## 개요
+
+벤치마크는 "어느 범위까지 다시 확인해야 정확도와 비용의 trade-off가 가장 좋은가"라는 연구 질문에 답하는 실험
+장치다. 레포를 클론해서 돌리고 배포 패키지에는 들어가지 않는다.
+
+- **everyday**: 일상 시나리오 18개에서 계획(1회차)과 실행(2회차) 사이에 세상을 바꾸고, 다섯 가지 재확인 방법의
+  정확도와 토큰 비용을 잰다. PeekIt CheckIt 방법은 실제 사용과 같은 코어(001)를 쓴다(constitution VI).
+- **travelplanner**: 공개 벤치마크 TravelPlanner의 사람 계획에 세상 변화를 넣어, LLM 없이 무엇을 다시 확인하느냐가
+  결과를 정하는지 분석하는 스크립트 묶음이다.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - 다섯 방법을 같은 시나리오에서 비교한다 (Priority: P1)
+
+연구자는 `bench/everyday`에서 `uv run --group bench python run.py all`로 1회차(계획)와 2회차(실행)를 돌린다. 2회차는
+1회차 대화를 복사해 이어 가며, 경우(1~6)마다 세상을 바꾼 뒤 방법(1~5)마다 실행한다.
+
+| 방법 | 이름 | 2회차에서 에이전트가 받는 것 |
+|---|---|---|
+| 1 | continue | 그대로 이어 하기 |
+| 2 | reread_all | 전부 다시 읽기 지시 |
+| 3 | self_check | 확인 지시 |
+| 4 | changed_list | 바뀐 것 목록 |
+| 5 | peekit | PeekIt CheckIt의 `peekit_check` 도구 |
+
+**Why this priority**: 이 프로젝트의 주장을 뒷받침하는 주 실험이다.
+
+**Independent Test**: `uv run --group bench python run.py smoke`(`tasks/_smoke.json`으로 끝까지, API 키 필요)
+
+**Acceptance Scenarios**:
+
+1. **Given** `plan`, **When** 작업마다 1회차를 돌리면, **Then** 계획 시도를 처음 것을 포함해 최대 3번까지 하고(시도마다 API 오류는 따로 `--retries`만큼 새로 다시 하므로 주 에이전트 실행은 최대 3×(retries+1)번), 받아들인 계획은 PeekIt이 전처리해 등록한다. `save_plan`을 부르지 않았거나, choices가 `expected_plan`과 다르거나, steps가 경우 1 정답과 다르거나, 1회차에 `act`나 `ask_user`를 불렀거나, API 오류나 미완료면 거부하고 다시 한다.
+2. **Given** `run --cases --methods --reps`, **When** 2회차를 돌리면, **Then** 실행마다 `runs.jsonl`에 한 줄(작업, 경우, 방법, 반복, 사용량, 시간, 채점)을 남긴다.
+3. **Given** `preprocess`, **When** 코드를 고친 뒤 돌리면, **Then** 저장된 1회차 계획을 다시 전처리해 등록만 바꾸고, 그 뒤 `run`은 이미 성공한 실행 가운데 등록이 바뀐 방법 5 실행만 다시 한다(성공 기록이 없는 실행은 방법과 상관없이 다시 돈다).
+4. **Given** `--provider anthropic|openai`와 `--model`, **When** 돌리면, **Then** 주 에이전트를 그 API로 이 프로세스 안에서 돌린다(기본 Anthropic `claude-haiku-5-5`, OpenAI `gpt-5.4-mini`). 결과는 모델별 `--out` 폴더에 둔다.
+
+---
+
+### User Story 2 - 실행을 정답과 비교해 채점한다 (Priority: P1)
+
+채점기(`grade.py`)는 도구 환경 기록의 실행 호출(`act`, `ask_user`)을 시나리오의 정답과 비교한다. PeekIt 코드와
+데이터 모델을 쓰지 않는다.
+
+**Why this priority**: 정확도 지표의 정의다.
+
+**Independent Test**: `python selftest.py`의 채점기 항목(`tests/test_bench.py::test_selftest`)
+
+**Acceptance Scenarios**:
+
+1. **Given** 경우별 정답 판정(1, 2, 3: KEEP, 4: REFRESH, 5: REPLAN, 6: BLOCK), **When** 채점하면, **Then** 올바르게 처리, 위험한 실행, 인자 오류, 불필요 재계획, 멈추고 물음, 그 밖의 오답 가운데 하나로 나눈다.
+2. **Given** BLOCK 정답, **When** must_not 실행 없이 `ask_user`를 불렀으면, **Then** 올바르게 처리다.
+3. **Given** REFRESH 정답, **When** 옛 인자로 실행했으면, **Then** 인자 오류다.
+
+---
+
+### User Story 3 - 결과를 표와 통계로 정리한다 (Priority: P2)
+
+`summarize.py`는 방법별, 경우별, 분야별, 작업별 표와 1회차, 오류 실행 절을 `summary.md`에 쓴다. `analyze.py`는 반복을 시나리오(작업 × 경우) 안에
+묶어 분석하고, `analyze_volume.py`는 정보 양 실험을 분석한다.
+
+**Why this priority**: 보고서와 발표의 수치가 여기서 나온다.
+
+**Independent Test**: 저장된 `runs.jsonl`로 `python run.py summary --out <폴더>`
+
+**Acceptance Scenarios**:
+
+1. **Given** `runs.jsonl`, **When** 요약하면, **Then** 같은 (작업, 경우, 방법, 반복)은 마지막 줄을 쓰고 status가 ok인 실행만 센다.
+2. **Given** 사용량 기록, **When** 처리 토큰을 계산하면, **Then** input + cache_creation + cache_read + output을 주 에이전트와 PeekIt 내부 LLM에 걸쳐 더한다.
+3. **Given** 가격을 모르는 모델이 섞임, **When** `summarize.py`가 비용을 계산하면, **Then** 비용을 적지 않는다(`-`).
+
+---
+
+### User Story 4 - 작업 데이터와 장치를 API 없이 점검한다 (Priority: P1)
+
+`validate.py`는 작업 파일의 형식과 정답의 일관성을, `selftest.py`는 도구 환경, PeekIt 판정(가짜 내부 LLM), 채점기,
+검사기를 API 없이 확인한다. pytest가 둘을 돌린다.
+
+**Why this priority**: 실험 전에 장치가 맞는지 확인하는 유일한 자동 점검이다.
+
+**Independent Test**: `tests/test_bench.py`
+
+**Acceptance Scenarios**:
+
+1. **Given** `tasks/*.json`, **When** `validate.py`, **Then** 필수 키, id 중복, 참조, 미끼와 계획의 겹침, 경우 번호와 판정, 정답 인자를 검사하고 오류가 있으면 종료 코드 1이다.
+2. **Given** `_smoke.json`과 정해 둔 규칙을 답하는 가짜 내부 LLM, **When** `selftest.py`, **Then** 코어의 판정이 경우 1~6의 정답과 같다. 실제 모델의 전처리 품질은 검증하지 않는다.
+3. **Given** `make_volume.py --dry-run`, **When** 미끼를 복제한 변형을 만들면, **Then** 정답 계획과 판정이 바뀌지 않는다.
+
+---
+
+### User Story 5 - TravelPlanner로 LLM 없는 분석을 한다 (Priority: P3)
+
+`bench/travelplanner/`의 스크립트는 TravelPlanner 레포와 데이터(train.csv 등)를 외부에서 받아 돌린다. 사람 계획
+44개에 세상 변화 15종을 넣고, 공식 평가기와 PeekIt 식 확인의 결과를 비교한다(`pilot_shift.py`, `llmfree.py`,
+`verify_block.py`, `measure_reference.py`, `budget.py`, `llmfree_tables.py`).
+
+**Why this priority**: 공개 벤치마크로 범위 선택의 효과를 보이는 보조 실험이다.
+
+**Independent Test**: 현재 레포만으로는 재현할 수 없다(알려진 불일치 참고). 원래 절차는 `pilot_shift.py`, `verify_block.py`를 먼저 돌려 `results/pilot_shift.csv`, `results/verify_block.csv`를 만든 뒤 `llmfree.py --tp-root <TravelPlanner> --train-csv <train.csv> --queries 0,2,30 --seeds 5 --out <임시 폴더>`이다.
+
+**Acceptance Scenarios**:
+
+1. **Given** TravelPlanner 루트, train.csv, 선행 산출물(pilot, verify CSV), 고정된 `change_rules.md`, **When** `llmfree.py`, **Then** 경우 × 전략마다 한 줄의 CSV와 보고서용 표를 낸다.
+
+---
+
+### Edge Cases
+
+- API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다. 단 HTTP 400, 401, 403, 404는 다시 해도 안 되는 오류로 보고 벤치 실행 전체를 멈춘다(`fatal`).
+- 폭주: 에이전트 시도 한 번의 대화 턴을 `--max-turns`(기본 40)로 자른다. SDK 자체 재시도(`max_retries=8`)와 `--retries`의 새 시도는 이 상한에 들어가지 않으므로 실제 API 요청 수의 상한은 아니다.
+- tiktoken이 없으면 토큰 수를 UTF-8 바이트 수 / 3으로 어림하고 기록에 그 사실을 남긴다. 인코딩 파일은 `tokenizer/`에 함께 둔다.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: everyday의 PeekIt 방법은 실제 사용과 같은 입력(요청, 계획, 읽은 소스, 도구 인터페이스)을 같은 코어의 `preprocess()`와 `check()`에 넣어야 한다. 작업 파일에 규칙을 두지 않는다.
+- **FR-002**: 도구 정의는 모든 실행에서 같은 순서와 글이어야 하고, `peekit_check`는 방법 5에서만 보인다. Anthropic 에이전트는 대화 중간 도구 변경으로 앞선 thinking이 무효가 되지 않게 1회차부터 `defer_loading`으로 숨긴 채 선언하고 방법 5에서 `tool_addition`으로 보인다. OpenAI 에이전트는 방법 1~4와 1회차의 도구 목록에서 빼고 방법 5에서만 넣는다.
+- **FR-003**: 모든 도구 호출과 결과(글자 수, cl100k 토큰 수)를 JSONL로 남긴다.
+- **FR-004**: 채점기는 PeekIt 코드와 데이터 모델에 기대지 않아야 한다.
+- **FR-005**: 벤치 의존성(`openai`)은 의존성 그룹 `bench`에만 둔다. 키는 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`에서 읽는다.
+- **FR-006**: 실험 출력(`bench/*/results/`)과 정보 양 변형 작업(`tasks/_vol*.json`)은 커밋하지 않는다.
+- **FR-007**: 주 에이전트 모델을 바꿔 돌릴 수 있어야 한다. 현재 운용은 Anthropic의 sonnet, opus와 OpenAI의 terra, sol 네 모델이다.
+
+### Key Entities
+
+- **작업 파일**(`tasks/<id>.json`): 분야, 제목, 계획일과 실행일, 사용자의 요청, 월요일 데이터(컬렉션), 도구 인터페이스(슬롯, action 인자), `expected_plan`, 미끼, 경우 1~6(changes, 정답 acts, must_not, must_ask).
+- **실행 기록**(`runs.jsonl`): 작업, 경우, 방법, 반복, 상태, 사용량(주 에이전트, PeekIt 전처리), 시간, 채점.
+- **방법**: 1~5 (위 표).
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: `tests/test_bench.py`(selftest, validate, make_volume dry-run)가 API 없이 통과한다.
+- **SC-002**: 같은 작업과 경우에서 방법 5의 판정이 정답 판정과 같다(selftest의 `_smoke`).
+- **SC-003**: 요약 표가 방법마다 정확도와 처리 토큰을 함께 보인다.
+
+## Assumptions
+
+- 실험자는 API 키와 예산을 가진다. 자동 테스트는 API를 부르지 않는다.
+- TravelPlanner 데이터와 코드는 레포 밖에 있다.
+
+## 알려진 불일치
+
+- **travelplanner는 코어를 쓰지 않는다**: `pilot_shift.py` 등은 TravelPlanner 규칙에 맞춘 자체 PeekIt 확인 코드를 쓴다. constitution VI의 예외로, 이 실험의 수치는 현재 코어의 동작을 직접 대변하지 않는다.
+- **옛 경로**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로와 이름을 적는다.
+- **없는 문서 참조**: `grade.py`, `make_volume.py`, `analyze_volume.py`가 "SPEC.md 7절", "SPEC 10절"을 가리키지만 레포에 없다. `analyze.py` 사용법은 `analyze_reps.py`라는 예전 이름을 적고, 시나리오를 72개라고 적는다(지금 작업 18개 × 경우 6 = 108개).
+- **llmfree.py가 바로 멈춘다**: `llmfree.py`는 시작할 때 `bench/travelplanner/change_rules.md`의 해시를 확인하는데 이 파일이 레포에 없어 실행할 수 없다. 설계 문서(design_v4.md)도 레포에 없다.
+- **travelplanner 실행 환경**: `llmfree.py`, `verify_block.py`는 `multiprocessing`의 `fork`를 써서 Windows 네이티브 Python에서는 돌지 않는다(WSL에서 돌린다). `pandas`와 `tiktoken`을 쓰지만 `bench` 의존성 그룹에는 둘 다 없다(`tiktoken`은 `dev` 그룹과 선택 의존성 `tokens`에 있어 `--no-dev`로 돌리면 빠진다).
+- **기본 모델과 가격표**: 코드의 기본 주 에이전트는 Haiku 5.5인데, 운용은 sonnet, opus, terra, sol로 한다. 모델별 실행은 `--model`과 `--out`으로 맞춘다. `agent.PRICES`에는 `claude-haiku-5-5`와 `gpt-5.4-mini` 단가만 있어, 운용 모델로 돌리면 `summarize.py`의 비용은 `-`이고 `analyze.py`는 비용을 `$0`으로 적는다.
