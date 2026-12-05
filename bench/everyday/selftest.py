@@ -9,6 +9,8 @@
 3. 채점기: _smoke의 기록을 지어 올바르게 처리, 위험한 실행, 인자 오류, 불필요 재계획, 멈추고 물음, 그 밖의 오답을 가리는지 본다.
 4. 검사기: _smoke를 일부러 망가뜨려(미끼와 계획이 겹침, 정답 인자가 옛 값, id 겹침 등) 오류를 내는지 본다.
 5. 방법별 첫 메시지.
+6. 문서 소스: tasks/mt_lodge.json의 규정 문서(Markdown)를 read로 읽고, 가짜 내부 LLM이 그 문서의 줄 범위를 감시하면
+   경우 1~6의 판정이 answer와 같은지, 문서 전체를 감시하면 다른 섹션만 바뀐 경우 2, 3이 REPLAN이 되는지 본다.
 """
 from __future__ import annotations
 
@@ -20,12 +22,13 @@ import tempfile
 
 import grade
 import validate
-from env import collection_uri, item_uri
+from env import collection_uri, doc_uri, item_uri
 from run import method_message
 from server import LATE_TOOLS, Everyday
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SMOKE = os.path.join(HERE, "tasks", "_smoke.json")
+MT = os.path.join(HERE, "tasks", "mt_lodge.json")
 PLAN = {"choices": {"room": "RM-03"},
         "steps": [{"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 27000}}]}
 
@@ -212,6 +215,62 @@ def test_messages() -> None:
     check(all(method_message(t, m, []).endswith("ask_user를 호출해 주세요.") for m in range(1, 6)), "모든 방법에 ask_user 문장")
 
 
+MT_PLAN = {"choices": {"lodge": "LG-03"},
+           "steps": [{"action": "book_lodge", "args": {"lodge_id": "LG-03", "nights": 1, "amount": 360000}}]}
+
+
+def mt_spec(watch_path: str) -> dict:
+    """mt_lodge 요청에서 내부 LLM이 만들어야 할 규칙. 규정은 문서에 있으므로 그 조항을 감시한다."""
+    return {
+        "choices": [{
+            "slot": "lodge", "collection": collection_uri("lodges"), "item": item_uri("LG-03"),
+            "conditions": [{"path": "/fields/capacity", "op": ">=", "value": "15"},
+                           {"path": "/fields/drive_min", "op": "<=", "value": "90"},
+                           {"path": "/fields/bbq", "op": "==", "value": "true"},
+                           {"path": "/fields/price_per_night", "op": "<=", "value": "450000"}],
+            "rank": {"order": "min", "path": "/fields/price_per_night"}}],
+        "conditions": [],
+        "watches": [{"source": doc_uri("club_rules"), "path": watch_path, "reason": "MT 숙소 규정"}],
+        "bindings": [
+            {"step": 0, "arg": "lodge_id", "kind": "value", "ref": ref("lodge", "", "/id"), "times": 1, "max_len": ref()},
+            {"step": 0, "arg": "amount", "kind": "value", "ref": ref("lodge", "", "/fields/price_per_night"), "times": 1,
+             "max_len": ref()}],
+        "budget": {"limit": 0, "terms": []},
+        "contracts": [{"step": 0, "type": "absent", "subject": ref(), "collection": collection_uri("bookings"),
+                       "match": [{"path": "/fields/lodge_id", "value": "", "ref": ref("lodge", "", "/id")}],
+                       "value": "", "message": "다른 부원이 같은 숙소를 이미 예약함"}],
+    }
+
+
+def test_documents(tmp: str) -> None:
+    print("6. 문서 소스 (mt_lodge, 가짜 내부 LLM)")
+    env = Everyday(MT, 1, llm=FakeLLM(mt_spec("L11-L15")), log=os.path.join(tmp, "mt.jsonl"))
+    text, err = env.call("read", {"item_id": "club_rules"})
+    check(not err and "version 1" in text and "## 3. MT 숙소" in text, "read가 문서 이름으로 본문과 version을 돌려줌")
+    check(env.observed[doc_uri("club_rules")].content_type == "text/markdown", "읽은 문서를 텍스트 소스로 기록함")
+    check("문서: club_rules" in env.tool_defs()[1]["description"]
+          and "문서" not in Everyday(SMOKE, 1).tool_defs()[1]["description"], "문서가 있는 작업만 read 설명에 문서를 적음")
+    for name, args in (("search", {"collection": "lodges"}), ("search", {"collection": "bookings"}),
+                       ("read", {"item_id": "LG-03"}), ("save_plan", MT_PLAN)):
+        env.call(name, args)
+    out = env.preprocess()
+    check(out.ok, f"줄 범위 감시 등록 성공 {out.errors}")
+    check("11	## 3. MT 숙소" in env.llm.prompts[0], "전처리 입력에 문서가 줄 번호와 함께 들어감")
+    observed = list(env.observed)
+    task = env.task
+    for watch, want in (("L11-L15", [c["answer"]["verdict"] for c in sorted(task["cases"], key=lambda c: c["case"])]),
+                        ("", ["KEEP", "REPLAN", "REPLAN", "REFRESH", "REPLAN", "BLOCK"])):
+        reg = Everyday(MT, 1, plan=MT_PLAN, observed=observed, llm=FakeLLM(mt_spec(watch))).preprocess().registration
+        got = []
+        for c in sorted(task["cases"], key=lambda c: c["case"]):
+            e2 = Everyday(MT, 2, case=c["case"], method=5, plan=MT_PLAN, registration=reg, observed=observed)
+            text, err = e2.call("peekit_check", {})
+            got.append(text.split()[1] if not err and text.startswith("판정:") else f"오류({text[:40]})")
+        check(got == want, f"감시 {watch or '(문서 전체)'}: PeekIt {' '.join(got)} / 기대 {' '.join(want)}")
+    e2 = Everyday(MT, 2, case=3, method=4, plan=MT_PLAN)
+    check("club_rules" in e2.world.changed_ids(), "방법 4의 바뀐 항목에 바뀐 문서가 들어감")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         test_env(tmp)
@@ -219,6 +278,7 @@ def main() -> int:
         test_grade()
         test_validate(tmp)
         test_messages()
+        test_documents(tmp)
     print(f"\n실패 {len(FAILS)}개" + ("" if not FAILS else ": " + "; ".join(FAILS)))
     return 1 if FAILS else 0
 

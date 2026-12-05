@@ -4,7 +4,8 @@
 
 작업 파일에는 규칙(조건, 인자 계산, 예산, 계약)이 없다. 그 규칙은 PeekIt의 전처리가 요청, 계획, 데이터에서 만든다.
 그래서 이 검사기는 규칙 없이 확인할 수 있는 것만 본다 (오류가 하나라도 있으면 종료 코드 1).
-- 형식과 id: 필수 키, 필드 값의 형식, 컬렉션 안과 작업 전체에서 id가 겹치지 않는지, 참조하는 컬렉션, 슬롯, action
+- 형식과 id: 필수 키, 필드 값의 형식, 컬렉션 안과 작업 전체에서 id가 겹치지 않는지, 참조하는 컬렉션, 슬롯, action,
+  문서(documents, 선택)의 형식과 이름이 항목 id와 겹치지 않는지
 - expected_plan과 decoys: 슬롯의 컬렉션에 있는 항목인지, 미끼 항목이 계획과 겹치지 않는지
 - 경우 1~6: verdict가 경우 번호와 맞는지, changes를 적용할 수 있는지, 정답 실행의 인자가 action 인터페이스와 맞는지
   1 changes 없음(2~6은 있음), 2 계획에 쓴 항목은 안 바뀜, 3 계획에 쓴 항목이 바뀌지만 정답 실행은 경우 1과 같음,
@@ -21,7 +22,7 @@ from env import CASE_VERDICT, VERDICTS, World, action_args, list_tasks, load_tas
 
 TOP_KEYS = ("task_id", "domain", "title", "plan_day", "run_day", "request", "collections", "slots", "actions",
             "expected_plan", "cases")
-CHANGE_OPS = ("set", "add", "remove", "detail")
+CHANGE_OPS = ("set", "add", "remove", "detail", "doc")
 MATCHERS = ("max_len", "same_as_plan", "any")
 
 
@@ -121,6 +122,18 @@ def check_format(task: dict, name: str, rep: Report) -> bool:
             missing = [x for x in sf if x not in f]
             if missing:
                 rep.warn(f"{iid}: summary_fields 가운데 없는 필드 {missing}")
+    docs = task.get("documents") or {}
+    if not isinstance(docs, dict):
+        rep.err("documents가 객체가 아님")
+        docs = {}
+    for dname, d in docs.items():
+        if not isinstance(d, dict) or not isinstance(d.get("text"), str) or not d["text"].strip():
+            rep.err(f"문서 {dname}: text가 비었거나 문자열이 아님")
+            continue
+        if not d.get("label"):
+            rep.warn(f"문서 {dname}: label 없음")
+        if dname in seen:
+            rep.err(f"문서 이름 {dname}이 컬렉션 {seen[dname]}의 항목 id와 겹침 (read(item_id)가 둘을 함께 받음)")
     slots = task["slots"]
     if not isinstance(slots, list) or not slots:
         rep.err("slots가 비었음")
@@ -180,6 +193,9 @@ def check_format(task: dict, name: str, rep: Report) -> bool:
                 rep.err(f"경우 {n}: 모르는 changes 연산 {ch.get('op')}")
             if ch.get("op") == "set" and not field_ok(ch.get("value")):
                 rep.err(f"경우 {n}: set 값 형식 {ch.get('value')!r}")
+            if ch.get("op") == "doc" and (ch.get("doc") not in docs or not isinstance(ch.get("old"), str)
+                                          or not ch.get("old") or not isinstance(ch.get("new"), str)):
+                rep.err(f"경우 {n}: doc 연산은 있는 문서 이름(doc)과 바꿀 글(old, new)이 필요함")
             if ch.get("op") == "add" and ch.get("collection") not in colls:
                 rep.err(f"경우 {n}: add의 컬렉션 {ch.get('collection')} 없음")
             if ch.get("op") == "add":

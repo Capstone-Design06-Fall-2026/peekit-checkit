@@ -1,7 +1,7 @@
 """Everyday benchmark fixtures: the world model, its changes per case, and the source view PeekIt reads.
 
 A task file holds the user's request, the Monday data, the tool interface (slot names and action arguments)
-and the cases with their answers. It holds no rules: PeekIt's preprocessing has to find the conditions,
+and the cases with their answers. It may also hold text documents (Markdown, read whole by name). It holds no rules: PeekIt's preprocessing has to find the conditions,
 argument bindings, budget and contracts from the request, the plan and the data, like in real use.
 """
 from __future__ import annotations
@@ -33,6 +33,7 @@ class World:
 
     changes를 적용하면 바뀐 항목(set, detail)은 버전이 1 오른다(연산이 여러 개여도 한 번).
     add로 새로 생긴 항목은 버전 1, remove된 항목은 사라진다. 컬렉션도 안에서 무엇이든 바뀌면 버전이 1 오른다.
+    문서 = {"id", "label", "text", "version"}. doc 연산(글의 old 부분을 new로)으로 바뀌면 버전이 1 오른다.
     """
 
     def __init__(self, task: dict, changes: Optional[list] = None):
@@ -44,6 +45,9 @@ class World:
         self.added: set[str] = set()
         self.removed: set[str] = set()
         self.touched_colls: set[str] = set()
+        self.docs = {name: {"id": name, "label": d.get("label") or name, "text": d["text"], "version": 1}
+                     for name, d in (task.get("documents") or {}).items()}
+        self.touched_docs: set[str] = set()
         for cname, c in (task.get("collections") or {}).items():
             self.colls[cname] = []
             self.coll_version[cname] = 1
@@ -57,6 +61,8 @@ class World:
         for cname in self.touched_colls:
             if cname in self.coll_version:
                 self.coll_version[cname] += 1
+        for name in self.touched_docs:
+            self.docs[name]["version"] += 1
 
     @classmethod
     def for_case(cls, task: dict, case: Optional[int]) -> "World":
@@ -72,6 +78,15 @@ class World:
 
     def _apply(self, ch: dict) -> None:
         op = ch.get("op")
+        if op == "doc":
+            d = self.docs.get(ch.get("doc"))
+            if d is None:
+                raise KeyError(f"changes의 doc: 없는 문서 {ch.get('doc')}")
+            if d["text"].count(ch["old"]) != 1:
+                raise ValueError(f"changes의 doc: {ch['doc']}에 바꿀 글이 한 번만 나와야 함: {ch['old']!r}")
+            d["text"] = d["text"].replace(ch["old"], ch["new"])
+            self.touched_docs.add(ch["doc"])
+            return
         if op == "add":
             cname = ch["collection"]
             self.colls.setdefault(cname, [])
@@ -104,23 +119,33 @@ class World:
             return None
         return self.items.get(str(iid))
 
+    def doc(self, name: Any) -> Optional[dict]:
+        return self.docs.get(str(name)) if name is not None else None
+
     def items_in(self, cname: str) -> list[dict]:
         return [self.items[i] for i in self.colls.get(cname, [])]
 
     def changed_ids(self) -> set[str]:
-        """월요일에 있던 항목 가운데 버전이 오르거나 사라진 것 (방법 4의 바뀐 항목)."""
-        return {i for i in self.bumped if i not in self.added} | set(self.removed)
+        """월요일에 있던 항목과 문서 가운데 버전이 오르거나 사라진 것 (방법 4의 바뀐 항목)."""
+        return {i for i in self.bumped if i not in self.added} | set(self.removed) | self.touched_docs
 
 
 # ---------------------------------------------------------------------------------------------
-# PeekIt이 읽는 소스: 항목 everyday://item/<id>, 컬렉션 everyday://collection/<이름>
+# PeekIt이 읽는 소스: 항목 everyday://item/<id>, 컬렉션 everyday://collection/<이름>, 문서 everyday://doc/<이름>
 # ---------------------------------------------------------------------------------------------
+KINDS = ("item", "collection", "doc")
+
+
 def item_uri(iid: str) -> str:
     return f"{SCHEME}item/{iid}"
 
 
 def collection_uri(cname: str) -> str:
     return f"{SCHEME}collection/{cname}"
+
+
+def doc_uri(name: str) -> str:
+    return f"{SCHEME}doc/{name}"
 
 
 def item_doc(it: dict) -> dict:
@@ -138,8 +163,8 @@ class EverydaySource:
         if not uri.startswith(SCHEME):
             raise ValueError(f"everyday 소스가 아닙니다: {uri}")
         kind, _, key = uri[len(SCHEME):].partition("/")
-        if kind not in ("item", "collection") or not key or "/" in key:
-            raise ValueError(f"everyday 소스는 {SCHEME}item/<id> 또는 {SCHEME}collection/<이름>입니다: {uri}")
+        if kind not in KINDS or not key or "/" in key:
+            raise ValueError(f"everyday 소스는 {SCHEME}item/<id>, {SCHEME}collection/<이름>, {SCHEME}doc/<이름>입니다: {uri}")
         return kind, key
 
     def normalize(self, uri: str) -> str:
@@ -151,12 +176,21 @@ class EverydaySource:
         if kind == "item":
             it = self.world.get(key)
             return PeekResult("ok", f"v{it['version']}") if it else PeekResult("missing")
+        if kind == "doc":
+            d = self.world.doc(key)
+            return PeekResult("ok", f"v{d['version']}") if d else PeekResult("missing")
         if key not in self.world.colls:
             return PeekResult("missing")
         return PeekResult("ok", f"v{self.world.coll_version[key]}")
 
     def read(self, uri: str) -> SourceSnapshot:
         kind, key = self._parse(uri)
+        if kind == "doc":
+            d = self.world.doc(key)
+            if d is None:
+                raise ValueError(f"없는 문서: {key}")
+            return SourceSnapshot(uri=doc_uri(key), version=f"v{d['version']}", data=d["text"].encode("utf-8"),
+                                  content_type="text/markdown")
         if kind == "item":
             it = self.world.get(key)
             if it is None:
@@ -179,6 +213,8 @@ def label(uri: str) -> str:
     """How PeekIt's text names a source to the agent: the item id, or the collection name."""
     if uri.startswith(f"{SCHEME}collection/"):
         return f"{uri.rsplit('/', 1)[-1]}(컬렉션)"
+    if uri.startswith(f"{SCHEME}doc/"):
+        return f"{uri.rsplit('/', 1)[-1]}(문서)"
     return uri.rsplit("/", 1)[-1] if uri.startswith(SCHEME) else uri
 
 
@@ -228,6 +264,7 @@ def file_hash(path: str) -> str:
 
 
 PLAN_KEYS = ("task_id", "plan_day", "run_day", "request", "collections", "slots", "actions", "expected_plan")
+OPTIONAL_PLAN_KEYS = ("documents",)
 
 
 def _sha(obj: Any) -> str:
@@ -237,7 +274,9 @@ def _sha(obj: Any) -> str:
 def plan_hash(task: dict) -> str:
     """1회차 상태를 정하는 부분(요청, 월요일 데이터, 슬롯, action, expected_plan)의 해시.
     경우의 changes나 answer만 고치면 바뀌지 않으므로 1회차를 다시 돌리지 않아도 된다."""
-    return _sha({k: task.get(k) for k in PLAN_KEYS})
+    part = {k: task.get(k) for k in PLAN_KEYS}
+    part.update({k: task[k] for k in OPTIONAL_PLAN_KEYS if k in task})     # 문서가 없는 작업의 해시는 그대로
+    return _sha(part)
 
 
 def world_hash(task: dict, case: int) -> str:

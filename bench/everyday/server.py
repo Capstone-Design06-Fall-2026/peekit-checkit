@@ -7,7 +7,7 @@ tool_defs()는 모든 도구의 정의를 늘 같은 순서와 글로 돌려주�
 모든 호출과 결과(글자 수, cl100k 토큰 수)를 log에 JSONL로 남긴다.
 
 PeekIt은 실제 사용과 같은 입력을 받는다: 사용자의 요청, 저장한 계획, 에이전트가 읽은 소스(search한 컬렉션과 read한
-항목의 내용과 버전), 도구 인터페이스. 규칙은 작업 파일에 없고 전처리(내부 LLM)가 만든다.
+항목이나 문서의 내용과 버전), 도구 인터페이스. 규칙은 작업 파일에 없고 전처리(내부 LLM)가 만든다.
 - 1회차 계획의 전처리는 1회차가 끝난 뒤 run.py가 preprocess()로 한 번 한다. 1회차 도구 응답에는 PeekIt이 드러나지 않는다
   (1회차는 다섯 방법이 함께 쓰므로).
 - 2회차 방법 5에서 계획을 다시 저장하면 그 자리에서 다시 전처리한다.
@@ -20,8 +20,8 @@ import time
 import traceback
 
 import tokens
-from env import (EverydaySource, World, action_args, action_names, collection_uri, describe_actions, get_case,
-                 item_uri, label, load_task)
+from env import (EverydaySource, World, action_args, action_names, collection_uri, describe_actions, doc_uri,
+                 get_case, item_uri, label, load_task)
 from peekit_checkit.core import engine
 from peekit_checkit.core.preprocess import PlanInput, preprocess
 from peekit_checkit.core.sources import SourceRegistry
@@ -74,6 +74,10 @@ def sources_context(task: dict) -> str:
     for cname, c in (task.get("collections") or {}).items():
         fields = sorted({k for it in c.get("items") or [] for k in (it.get("fields") or {})})
         lines.append(f"- {collection_uri(cname)} ({c.get('label', cname)}): fields {', '.join(fields)}")
+    docs = task.get("documents") or {}
+    if docs:
+        lines.append("Documents the agent can read (plain text, not JSON): "
+                     + ", ".join(f"{doc_uri(name)} ({d.get('label', name)})" for name, d in docs.items()))
     slots = ", ".join(f"{s['slot']} from {collection_uri(s['collection'])}" for s in task.get("slots") or [])
     lines.append(f"Plan slots (plan.choices): {slots}")
     return "\n".join(lines)
@@ -124,6 +128,10 @@ class Everyday:
         t = self.task
         colls = ", ".join(f"{k}({v.get('label', k)})" for k, v in (t.get("collections") or {}).items())
         slots = ", ".join(f"{s['slot']}({s.get('label', s['slot'])}, {s.get('collection')}에서)" for s in t.get("slots") or [])
+        docs = ", ".join(f"{k}({v.get('label', k)})" for k, v in (t.get("documents") or {}).items())
+        read_desc = "항목 하나의 모든 필드, 상세 설명, version을 돌려줍니다."
+        if docs:      # 문서가 없는 작업의 도구 정의는 그대로 둔다
+            read_desc += f" item_id에 문서 이름을 주면 그 문서의 본문과 version을 돌려줍니다. 문서: {docs}"
         defs = [
             {"name": "search",
              "description": f"컬렉션의 항목 목록(id, version, 요약 필드)을 돌려줍니다. query를 주면 그 말이 들어간 항목만 돌려줍니다. "
@@ -132,7 +140,7 @@ class Everyday:
                  "collection": {"type": "string", "description": "컬렉션 이름"},
                  "query": {"type": "string", "description": "찾을 말(선택)"}}, "required": ["collection"]}},
             {"name": "read",
-             "description": "항목 하나의 모든 필드, 상세 설명, version을 돌려줍니다.",
+             "description": read_desc,
              "input_schema": {"type": "object", "properties": {
                  "item_id": {"type": "string", "description": "항목 id"}}, "required": ["item_id"]}},
             {"name": "save_plan",
@@ -208,6 +216,11 @@ class Everyday:
                                   "ids": [it["id"] for it in items]}
 
     def t_read(self, item_id=None, **_):
+        d = self.world.doc(item_id)
+        if d is not None:
+            self.observed[doc_uri(d["id"])] = self.registry.read(doc_uri(d["id"]))
+            text = f"문서 {d['id']}({d['label']}), version {d['version']}\n\n{d['text']}"
+            return text, {"item_id": d["id"], "version": d["version"]}
         it = self.world.get(item_id)
         if it is None:
             raise ToolError(f"없는 항목: {item_id}")
