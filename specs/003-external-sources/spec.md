@@ -22,7 +22,7 @@ WebDAV 캘린더)는 파일 수정의 근거로만 쓴다. 외부에 쓰는 행�
 
 **Why this priority**: 가장 흔한 근거이자 수정 대상의 기준선이다.
 
-**Independent Test**: `tests/test_sources.py::test_registry_dispatches_schemes_and_windows_paths`, `test_protocol_validation`
+**Independent Test**: `tests/test_sources.py::SourceInterfaceTests::test_registry_dispatches_schemes_and_windows_paths`, `test_protocol_validation`
 
 **Acceptance Scenarios**:
 
@@ -39,7 +39,7 @@ WebDAV 캘린더)는 파일 수정의 근거로만 쓴다. 외부에 쓰는 행�
 
 **Why this priority**: 계획의 근거가 작업 폴더 밖에 있는 경우(공고, 이슈, 일정)가 이 연구의 주요 시나리오다.
 
-**Independent Test**: `tests/test_external_runtime.py::test_changed_external_source_blocks_the_file_edit`, `test_external_source_must_be_read_through_peekit_first`, `test_external_target_is_rejected`
+**Independent Test**: `tests/test_external_runtime.py::ExternalRuntimeTests::test_changed_external_source_blocks_the_file_edit`, `test_external_source_must_be_read_through_peekit_first`, `test_external_target_is_rejected`
 
 **Acceptance Scenarios**:
 
@@ -57,7 +57,7 @@ getetag를 버전으로 쓴다. 버전이 같으면 본문을 받지 않는다.
 
 **Why this priority**: 바뀐 것만 다시 읽는다(constitution IV)를 외부 소스에서 지키는 방법이다.
 
-**Independent Test**: `tests/test_sources.py::test_workspace_peek_skips_read_when_remote_version_unchanged`, `tests/test_github_source.py::test_peek_and_read_share_strong_etag`, `tests/test_webdav_source.py::test_peek_read_and_workspace`
+**Independent Test**: `tests/test_sources.py::SourceInterfaceTests::test_workspace_peek_skips_read_when_remote_version_unchanged`, `tests/test_github_source.py::GitHubSourceTests::test_peek_and_read_share_strong_etag`, `tests/test_webdav_source.py::WebDavSourceTests::test_peek_read_and_workspace`
 
 **Acceptance Scenarios**:
 
@@ -75,7 +75,7 @@ getetag를 버전으로 쓴다. 버전이 같으면 본문을 받지 않는다.
 
 **Why this priority**: 비공개 근거를 쓰려면 인증이 필요하지만, 받은 프로젝트가 토큰을 빼내게 해서는 안 된다.
 
-**Independent Test**: `tests/test_external_runtime.py::test_headers_come_from_the_user_config_with_environment_values`
+**Independent Test**: `tests/test_external_runtime.py::ExternalRuntimeTests::test_headers_come_from_the_user_config_with_environment_values`
 
 **Acceptance Scenarios**:
 
@@ -83,7 +83,8 @@ getetag를 버전으로 쓴다. 버전이 같으면 본문을 받지 않는다.
 2. **Given** 같은 설정, **When** `http://`로 요청하면, **Then** 헤더를 보내지 않고 오류를 낸다.
 3. **Given** 리다이렉트, **When** 따라가면, **Then** 인증 헤더를 넘기지 않는다.
 4. **Given** 작업 폴더 안의 설정 파일, **When** 레지스트리를 만들면, **Then** 읽지 않는다.
-5. **Given** 설정에 없는 환경변수나 형식이 틀린 설정, **When** 그 호스트를 읽으면, **Then** 그 소스만 오류다.
+5. **Given** 설정에 없는 환경변수나 그 호스트 항목의 형식 오류, **When** 그 호스트를 읽으면, **Then** 그 호스트의 소스만 오류다.
+6. **Given** `sources.json` 자체가 깨진 JSON이거나 `headers`가 객체가 아님, **When** 어떤 HTTP(S)나 WebDAV 소스를 읽으면, **Then** 호스트와 상관없이 모두 오류다(작업 폴더 파일과 GitHub은 영향 없음).
 
 ---
 
@@ -94,7 +95,7 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 
 **Why this priority**: 일정 변경이 계획을 깨는 시나리오(미팅, 여행)를 다루기 위해서다.
 
-**Independent Test**: `tests/test_webdav_source.py::test_parse_ics`, `test_valarm_ignored_propstat_filtered_and_max_bytes`
+**Independent Test**: `tests/test_webdav_source.py::WebDavSourceTests::test_parse_ics`, `test_valarm_ignored_propstat_filtered_and_max_bytes`
 
 **Acceptance Scenarios**:
 
@@ -105,12 +106,13 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 
 ### Edge Cases
 
-- 응답이 10 MiB를 넘음: 오류.
+- HTTP(S)나 WebDAV 응답이 10 MiB를 넘음: 오류. GitHub 응답에는 크기 상한이 없다.
+- WebDAV는 Peek에서 PROPFIND의 `getetag`를, Read에서 GET의 `ETag`(없으면 본문 지문)를 버전으로 쓴다. 둘이 다른 서버에서는 매번 다시 읽는다.
 - HEAD와 GET의 버전 헤더가 다름(예: HEAD가 ETag를 빼먹음): 등록 버전은 GET의 첫 버전(ETag 우선)이다. HEAD 버전과 다르면 매번 바뀐 것으로 보고 다시 읽는다. 판정은 맞고 비용만 는다.
 - gh CLI가 없거나 실패: 오류. gh가 HTTP 상태와 함께 실패하면 그 응답을 해석한다.
 - GitHub 경로에 `..`이나 허용하지 않는 문자: 오류.
 - 모르는 스킴: "지원하지 않는 소스 스킴" 오류.
-- Observe: 부분 읽기나 내용이 다르면 버전을 기록하지 않는다(`None`). 줄바꿈 CRLF와 끝 줄바꿈 차이는 같은 것으로 본다.
+- Observe: 부분 읽기나 내용이 다르면 버전을 기록하지 않는다(`None`). 비교 방식은 제공자마다 다르다. HTTP는 CRLF와 끝 줄바꿈 차이를, GitHub과 WebDAV는 앞뒤 공백 차이를 무시한다. WebDAV는 JSON으로 바꾸기 전의 원본 `.ics`와 비교한다.
 
 ## Requirements *(mandatory)*
 
@@ -119,10 +121,10 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 - **FR-001**: 모든 소스 제공자는 `schemes`, `normalize`, `peek`, `read`, `observe`를 구현해야 하고, `SourceRegistry`가 URI 스킴으로 고른다. 스킴이 없으면 기본 제공자(작업 폴더 파일)다.
 - **FR-002**: `peek`은 `ok`(버전 있음), `missing`, `versionless` 가운데 하나를 돌려줘야 한다. `ok`에는 비어 있지 않은 버전이 있어야 한다.
 - **FR-003**: `default_registry(root)`는 작업 폴더 파일과 HTTP(S), GitHub, WebDAV 제공자를 담고, 추가 제공자를 받을 수 있어야 한다.
-- **FR-004**: 근거로 쓸 수 있는 주소는 `https://`, `http://`, `github://repos/<owner>/<repo>/...`, `webdav://`(http), `webdavs://`(https)다.
-- **FR-005**: 인증 헤더는 사용자 상태 폴더의 `sources.json`에서만 읽고, 요청마다 다시 읽으며, HTTPS에만 붙이고 리다이렉트로 넘기지 않아야 한다.
+- **FR-004**: 근거로 쓸 수 있는 주소는 `https://`, `http://`, `github://<REST API 경로>`(예: `github://repos/<owner>/<repo>/issues/12`, 경로는 `gh api`에 그대로 넘김), `webdav://`(http), `webdavs://`(https)다.
+- **FR-005**: 런타임의 인증 헤더는 사용자 상태 폴더의 `sources.json`에서만 읽고, 요청마다 다시 읽으며, HTTPS에만 붙이고 리다이렉트로 넘기지 않아야 한다. 코어 API의 `HttpSource(headers=...)`로 직접 넣은 고정 헤더는 이 보호를 거치지 않는다(런타임은 쓰지 않음).
 - **FR-006**: 외부 소스는 수정 대상이 될 수 없다(002 FR-003).
-- **FR-007**: 응답 크기 상한(기본 10 MiB)과 요청 시간 제한(기본 10초, gh 30초)을 두어야 한다.
+- **FR-007**: HTTP(S)와 WebDAV는 응답 크기 상한(기본 10 MiB)과 요청 시간 제한(기본 10초)을, GitHub은 gh 실행 시간 제한(30초)을 둔다.
 
 ### Key Entities
 
@@ -147,5 +149,7 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 ## 알려진 불일치
 
 - **외부 쓰기는 범위 밖**: `gh`나 MCP 도구로 외부에 직접 쓰는 행동은 가로채지 않는다. 의도된 범위이며 결함이 아니다.
+- **gh 시간 초과가 BLOCK이 되지 않음**: `gh`가 30초를 넘기면 `subprocess.TimeoutExpired`가 나는데, 엔진과 훅 처리 모두 이 예외를 잡지 않는다(001 알려진 불일치).
+- **GitHub 응답 크기 상한 없음**: gh의 표준 출력을 전부 받아 그대로 스냅숏에 넣는다.
 - **쓰이지 않는 버전 목록**: `HttpSource.read()`가 `metadata["versions"]`에 모든 버전 헤더를 남기지만, 엔진은 이것으로 HEAD 버전과 대조하지 않는다. HEAD와 GET의 헤더가 다른 서버에서는 Peek의 이점이 사라진다.
 - **Observe의 쓰임**: 외부 소스의 `observe`는 구현되어 있지만, 런타임은 외부 소스를 `peekit_read_source`의 결과 버전으로만 기록한다(004의 훅). 일반 Read 도구로 읽은 외부 내용은 근거로 받지 않는다.

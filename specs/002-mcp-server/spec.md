@@ -30,7 +30,7 @@ revision을 돌려준다.
 
 **Why this priority**: 계획이 등록되어야 그 뒤의 모든 검사가 가능하다.
 
-**Independent Test**: `tests/test_workspace.py::test_keeps_unrelated_field_and_refreshes_only_bound_field`, `test_preprocessing_failure_is_stored_and_blocks`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_keeps_unrelated_field_and_refreshes_only_bound_field`, `test_preprocessing_failure_is_stored_and_blocks`
 
 **Acceptance Scenarios**:
 
@@ -49,7 +49,7 @@ revision을 돌려준다.
 
 **Why this priority**: 낡은 판단으로 실행하는 것을 막는 순간이다.
 
-**Independent Test**: `tests/test_workspace.py::test_retry_concurrent_edit_and_last_moment_changes`, `test_unobserved_partial_changed_or_retargeted_files`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_retry_concurrent_edit_and_last_moment_changes`, `test_unobserved_partial_changed_or_retargeted_files`
 
 **Acceptance Scenarios**:
 
@@ -57,7 +57,8 @@ revision을 돌려준다.
 2. **Given** 대기 계획, **When** 엔진 판정이 KEEP이 아니면, **Then** 그 판정과 바뀐 곳(`changes`)을 돌려주고 수정을 예약하지 않는다.
 3. **Given** KEEP, **When** `begin_write()`, **Then** 대상에 120초짜리 수정 예약(claim)을 잡는다. 다른 세션이 같은 파일을 예약 중이면 오류다.
 4. **Given** 계획 없는 일반 수정, **When** 이 세션이 읽은 뒤 파일이 바뀌었으면, **Then** "다시 읽어 주세요" 오류다.
-5. **Given** 수정 성공, **When** `finish_write()`, **Then** 쓴 내용의 버전을 기준선으로 갱신하고 이 세션의 읽기 기록을 지운다. 계획은 작업 완료 신호(US4)로 닫는다.
+5. **Given** 수정 성공, **When** `finish_write(complete=True)`(기본값, SDK 호출자가 행동 완료를 확인해 주는 경로), **Then** 그 revision의 계획을 바로 닫는다.
+6. **Given** 수정 성공, **When** `finish_write(complete=False)`(Claude Code 훅 경로), **Then** 쓴 내용의 버전을 기준선과 쓰기 기록(`writes`)에 남기고, 계획은 작업 완료 신호(US4)를 기다린다. 두 경로 모두 이 세션의 대상 읽기 기록과 예약을 지운다.
 
 ---
 
@@ -68,7 +69,7 @@ revision을 돌려준다.
 
 **Why this priority**: 에이전트가 보지 않은 내용을 근거로 등록하면 판정이 의미를 잃는다.
 
-**Independent Test**: `tests/test_external_runtime.py::test_external_source_must_be_read_through_peekit_first`, `tests/test_workspace.py::test_unobserved_partial_changed_or_retargeted_files`
+**Independent Test**: `tests/test_external_runtime.py::ExternalRuntimeTests::test_external_source_must_be_read_through_peekit_first`, `tests/test_workspace.py::WorkspaceTests::test_unobserved_partial_changed_or_retargeted_files`
 
 **Acceptance Scenarios**:
 
@@ -84,7 +85,7 @@ revision을 돌려준다.
 
 **Why this priority**: 계획과 실행 사이에 세션이 바뀌는 것이 이 문제의 전형적인 상황이다.
 
-**Independent Test**: `tests/test_workspace.py::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_plain_tasks_and_host_edits_without_field_metadata`, `test_native_completion_needs_matching_write_and_task`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_plain_tasks_and_host_edits_without_field_metadata`, `test_native_completion_needs_matching_write_and_task`
 
 **Acceptance Scenarios**:
 
@@ -98,15 +99,15 @@ revision을 돌려준다.
 
 ### User Story 5 - 사용하기를 켜고 끈다 (Priority: P2)
 
-작업 폴더마다 사용자가 명시적으로 켜야 동작한다. 꺼져 있으면 도구는 오류를 내고 훅은 아무것도 하지 않는다.
+작업 폴더마다 사용자가 명시적으로 켜야 동작한다. 꺼져 있으면 `peekit_status()`(대기 목록 없이)와 `peekit_set_mode`만 동작하고, 나머지 도구는 오류를 내며 훅은 아무것도 하지 않는다.
 
 **Why this priority**: 받은 프로젝트를 여는 것만으로 PeekIt이 개입하면 안 된다.
 
-**Independent Test**: `tests/test_workspace.py::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_opt_out_does_not_need_a_readable_database`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_opt_out_does_not_need_a_readable_database`
 
 **Acceptance Scenarios**:
 
-1. **Given** 처음 여는 작업 폴더나 그 복사본, **When** 도구를 부르면, **Then** "사용하기를 먼저 켜 주세요" 오류다.
+1. **Given** 처음 여는 작업 폴더나 그 복사본, **When** `peekit_status()`를 부르면, **Then** `mode: "off"` 상태를 돌려준다. `peekit_status(include_pending=true)`나 다른 7개 도구를 부르면 "사용하기를 먼저 켜 주세요" 오류다.
 2. **Given** `peekit_set_mode(true)`, **When** 켜면, **Then** 이전 예약과 표시용 판정을 지우고 동의 파일을 만든다.
 3. **Given** 상태 DB를 읽을 수 없음, **When** `peekit_set_mode(false)`, **Then** 그래도 끌 수 있다.
 
@@ -115,7 +116,8 @@ revision을 돌려준다.
 ### User Story 6 - 지원서 초안을 근거와 함께 저장한다 (Priority: P3)
 
 인턴 지원서 초안(공고 JSON의 q1, q2... 문항)을 작성 자료(이력서, 경험 파일)와 함께 저장한다. 저장할 때마다
-전처리하고, 다시 열 때 엔진으로 검사한다. 지원서를 제출하지는 않는다.
+전처리하고, 다시 열 때 엔진으로 검사한다. 지원서를 제출하지는 않는다. 초안은 파일 계획과 다른 DB(`drafts.sqlite3`)에
+두고, 근거는 작업 폴더 파일만 받는다(외부 소스 없음).
 
 **Why this priority**: 파일 수정 외의 도메인 어댑터 예시이자 데모 시나리오다.
 
@@ -124,15 +126,16 @@ revision을 돌려준다.
 **Acceptance Scenarios**:
 
 1. **Given** 공고와 자료, **When** `peekit_open_draft`, **Then** 양식, 답, 자료 글, `evidence`, revision을 돌려준다. `question_ids`나 `read_materials`를 주면 그 부분만 돌려준다.
-2. **Given** open/check의 evidence와 revision, **When** `peekit_save_draft`, **Then** 답의 글자 수 제한과 빈 답을 확인하고 전처리해 revision+1로 저장한다.
-3. **Given** 읽은 뒤 자료가 바뀜, 다른 세션이 먼저 저장, 바뀐 근거로 재확인하지 않은 답, **When** 저장하면, **Then** 오류다.
-4. **Given** 저장된 초안, **When** `peekit_check`, **Then** 판정, 이유, 바뀐 자료와 공고 필드, 답하지 않은 문항, 제한을 넘은 답을 돌려준다.
+2. **Given** open/check의 evidence와 revision, 사용자의 요청, **When** `peekit_save_draft`, **Then** 답의 글자 수 제한과 빈 답을 확인하고 전처리해 revision+1로 저장한다.
+3. **Given** 읽은 뒤 자료가 바뀜, 다른 세션이 먼저 저장, 바뀐 근거로 재확인하지 않은 답, 빈 요청, **When** 저장하면, **Then** 오류다.
+4. **Given** 직전 초안의 판정이 BLOCK, **When** 저장하면, **Then** "저장 보류" 오류다.
+5. **Given** 저장된 초안, **When** `peekit_check`, **Then** 판정, 이유, 바뀐 자료와 공고 필드, 답하지 않은 문항, 제한을 넘은 답을 돌려준다.
 
 ---
 
 ### Edge Cases
 
-- 같은 내용으로 다시 저장: revision을 올리지 않는다.
+- 같은 내용으로 다시 저장: 초안은 입력 해시가 같으면 전처리 없이 같은 revision을 돌려준다. 파일 계획은 전처리를 다시 돌린 뒤 등록 전체가 같을 때만 revision을 올리지 않는데, 실제 LLM의 등록에는 호출 사용량(소요 시간 포함)이 들어가 사실상 매번 revision이 오른다.
 - 다른 수정이 진행 중(유효한 claim): 계획 저장도 거부한다.
 - 상태 폴더가 작업 폴더 안에 있거나 심볼릭 링크임: 거부한다. 상태 DB에 trigger나 view가 있으면 거부한다.
 - 상태 DB가 더 새 스키마: "더 새 버전의 피킷에서 저장됐습니다" 오류.
@@ -152,7 +155,7 @@ revision을 돌려준다.
 - **FR-008**: 작업 폴더마다 명시적으로 켜야(동의 파일) 동작하고, 끄기는 DB 없이도 되어야 한다.
 - **FR-009**: 작업 상태 DB는 스키마 버전(현재 5)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다.
 - **FR-010**: 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 한다.
-- **FR-011**: 계획은 쓰기 버전이 확인된 작업 완료나 작업 삭제로만 닫는다.
+- **FR-011**: 계획은 `finish_write(complete=True)`, 쓰기 버전이 확인된 작업 완료, 작업 삭제 가운데 하나로만 닫는다.
 - **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다.
 
 ### Key Entities
@@ -166,7 +169,7 @@ revision을 돌려준다.
 
 ### Measurable Outcomes
 
-- **SC-001**: 계획이 기대는 소스가 바뀐 뒤의 수정은 KEEP이 아닌 판정을 받고, 예약 없이 거부된다.
+- **SC-001**: 계획이 기대는 값이 바뀌어 엔진 판정이 KEEP이 아니게 된 수정은 예약 없이 거부된다. 바뀐 소스에서 계획과 상관없는 필드만 달라졌으면 KEEP으로 통과한다.
 - **SC-002**: 전처리가 실패한 계획의 대상은 다시 저장하기 전까지 한 번도 수정되지 않는다.
 - **SC-003**: 작업 폴더를 복사하거나 받아도 사용하기는 꺼진 상태로 시작한다.
 - **SC-004**: `tests/test_workspace.py`, `tests/test_drafts.py`, `tests/test_external_runtime.py`가 모두 통과한다.
@@ -181,4 +184,5 @@ revision을 돌려준다.
 - **에이전트 비종속(constitution II)의 빈틈**: 수정 직전 검사(`begin_write`/`finish_write`), 세션 읽기 기록, 사용자 요청 채우기는 지금 Claude Code 훅(004)으로만 불린다. Codex, Antigravity 같은 다른 에이전트는 `peekit_save_plan`, `peekit_status`, `peekit_action`을 쓸 수 있지만, 세션이 없어(`session` 빈 값) 읽기 확인을 건너뛰고, 수정 직전 자동 차단도 없다. 이런 에이전트가 수정 직전에 부를 수 있는 MCP 도구가 아직 없다.
 - **작업 폴더 결정**: `CLAUDE_PROJECT_DIR`은 Claude Code 전용 환경변수다. 다른 에이전트는 `PEEKIT_WORKSPACE`나 현재 폴더에 기댄다.
 - **서버 안내 글**: 서버 `instructions`와 도구 설명이 "Draft tools are for internship applications"처럼 데모 도메인을 섞어 말한다.
+- **판정 기록**: `peekit_status`의 `history`는 서버 프로세스 메모리에만 있고 초안 도구에서만 쌓인다. 파일 계획의 검사와 훅 차단은 `last_check` 하나로만 보인다.
 - **fail-safe 2, 3번 미구현**: 001과 같다. 같은 대상의 연속 REPLAN이나 거부 횟수를 세지 않는다.

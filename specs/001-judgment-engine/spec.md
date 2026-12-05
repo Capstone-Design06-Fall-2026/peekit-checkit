@@ -27,10 +27,13 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
   | 출처 | 엔진의 규칙 | 깨졌을 때 |
   |---|---|---|
   | 도구 계약: 되돌릴 수 없는 행동이 안전하려면 성립해야 하는 것 | `contracts` (absent, equals, unchanged) | BLOCK |
-  | 판단 전제: 계획할 때 거친 판단 경로 | `choices`, `conditions`, `watches`, `budget`, 글자 수 제한 | 다른 후보가 있으면 REPLAN, 없으면 BLOCK |
+  | 판단 전제: 계획할 때 거친 판단 경로 | `choices`, `budget` | 조건을 지키는 다른 후보가 있으면 REPLAN, 없으면 BLOCK |
+  | 〃 | `watches`, text 인자의 글자 수 제한(`max_len`) | 후보를 찾지 않고 REPLAN (근거 소스가 사라지면 BLOCK) |
+  | 〃 | `conditions` (후보 목록이 없는 단일 소스의 조건) | 바꿀 후보가 없으므로 BLOCK |
   | 인자 바인딩: 행동 인자가 소스 값을 그대로 옮겨 온 것 | `bindings` (value, total) | REFRESH (새 인자를 함께 냄, LLM을 다시 부르지 않음) |
 
 - **Peek**: 소스의 버전만 확인하는 것. **Check**: 버전이 바뀐 소스만 다시 읽어 규칙을 다시 계산하는 것.
+- 판정 이름과 출처 구분은 선행 연구 Lyu et al.(arXiv:2609.08015)의 용어를 따랐다(진행 보고서 v3 기준).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -45,7 +48,8 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 **Acceptance Scenarios**:
 
 1. **Given** 등록된 계획과 버전이 모두 같은 소스, **When** `check()`를 부르면, **Then** 판정은 KEEP이고 다시 읽은 소스(`reread`)는 비어 있다.
-2. **Given** 계획과 상관없는 소스 하나만 바뀜, **When** `check()`, **Then** 그 소스만 다시 읽고, 계획이 쓰는 값이 같으면 KEEP이다.
+2. **Given** 계획이 쓰는 소스에서 계획과 상관없는 필드만 바뀜, **When** `check()`, **Then** 그 소스만 다시 읽고, 규칙이 보는 값이 그대로이면 KEEP이다.
+3. **Given** 규칙이 가리키지 않는 소스가 바뀜, **When** `check()`, **Then** 그 소스는 등록 버전 목록에 없으므로 Peek하지도 읽지도 않는다.
 
 ---
 
@@ -76,7 +80,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 **Acceptance Scenarios**:
 
-1. **Given** choice의 고른 항목이 조건을 어기게 됨, **When** 컬렉션에 조건, 예산, 그 슬롯의 계약을 모두 지키는 다른 후보가 있으면, **Then** REPLAN이고 후보는 `rank`(min/max) 순으로 최대 5개까지 글로 보이고 `candidates`에 모두 담긴다.
+1. **Given** choice의 고른 항목이 조건을 어기게 됨, **When** 컬렉션에 조건, 예산, 그 슬롯의 계약을 모두 지키는 다른 후보가 있으면, **Then** REPLAN이고 후보는 `rank`(min/max) 순으로 최대 5개까지 글로 보이며, 그 발견(finding)의 `candidates`에 모두 담긴다. 예산 초과로 난 REPLAN 발견에는 `candidates`가 없다.
 2. **Given** 같은 상황에서 후보가 없음, **When** `check()`, **Then** BLOCK이다.
 3. **Given** choice가 아닌 단일 소스의 `conditions`가 깨짐, **When** `check()`, **Then** 바꿀 후보가 없으므로 BLOCK이다.
 4. **Given** `watches`의 값이 바뀜, **When** `check()`, **Then** REPLAN이다.
@@ -116,8 +120,8 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 1. **Given** 첫 답이 소스와 맞지 않음, **When** `preprocess()`, **Then** 문제 목록을 붙여 다시 묻고(기본 2회), 맞는 답이면 등록한다.
 2. **Given** 두 번 다 실패하거나 LLM 호출이 실패함(키 없음 포함), **When** `preprocess()`, **Then** 예외 없이 `invalid` 등록을 돌려주고, 그 등록의 `check()`는 "전처리 실패" BLOCK이다.
-3. **Given** 경고만 있는 답, **When** 재시도에서도 경고가 남으면, **Then** 오류 없는 가장 나은 답을 경고와 함께 등록한다.
-4. **Given** 서로를 무력화하는 규칙(choice 조건을 계약으로 반복, 바인딩한 필드를 watch, == 조건, 계약으로 고정), **When** 등록하면, **Then** 오류로 거부해 다시 받는다.
+3. **Given** 경고만 있는 답, **When** 경고를 붙여 다시 묻고 그 답도 오류가 없으면, **Then** 경고 수와 상관없이 오류 없는 마지막 답을 경고와 함께 등록한다.
+4. **Given** 서로를 무력화하는 규칙(choice 조건을 계약으로 반복, 바인딩한 필드를 watch, == 조건, 계약으로 고정, choice의 후보 목록을 watch), **When** 등록하면, **Then** 오류로 거부해 다시 받는다.
 
 ---
 
@@ -146,8 +150,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **FR-009**: 참조는 `@슬롯/포인터`(고른 항목을 따라감)나 `소스URI#/포인터`, 자리는 `소스URI` 또는 `소스URI#/포인터` 글이어야 한다. 포인터는 JSON Pointer다.
 - **FR-010**: 전처리는 실패한 답에 문제 목록을 붙여 최대 `attempts`(기본 2)번 묻고, 끝내 실패하면 예외 대신 BLOCK되는 등록을 돌려줘야 한다.
 - **FR-011**: 엔진(`engine.py`)은 표준 라이브러리만 쓴다. Anthropic SDK는 호출할 때 불러오고, 키는 `ANTHROPIC_API_KEY`에서만 읽는다.
-- **FR-012**: 결과는 판정, 발견 목록(판정, 글, 소스, 포인터), Peek한 수, 다시 읽은 소스, BLOCK/REPLAN/REFRESH별 목록, 새 인자를 담아야 하고 `describe()`로 사람이 읽을 글을 만들 수 있어야 한다.
-- **FR-013**: 판정 이름과 출처 구분은 선행 연구(Lyu et al., arXiv:2609.08015)의 용어를 따른다.
+- **FR-012**: 결과는 판정, 발견 목록(판정, 글, 소스, 포인터), Peek한 수, `reread`(버전이 바뀌었거나 사라졌거나 확인할 수 없던 등록 소스), BLOCK/REPLAN/REFRESH별 목록, 새 인자를 담아야 하고 `describe()`로 사람이 읽을 글을 만들 수 있어야 한다.
 
 ### Key Entities
 
@@ -174,6 +177,8 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 ## 알려진 불일치
 
+- **잡히지 않는 예외 (FR-007 위반)**: `check()`는 `OSError`, `ValueError`, `RecursionError`만 BLOCK으로 바꾼다. GitHub 제공자의 `gh` 호출이 30초를 넘기면 나는 `subprocess.TimeoutExpired`는 여기에 해당하지 않아 BLOCK 결과 대신 예외가 호출자에게 그대로 올라간다. 런타임의 훅 처리(004)도 이 예외를 잡지 않는다.
+- **`reread`의 뜻**: `reread`는 실제로 읽은 목록이 아니라 바뀐 것으로 본 등록 소스 목록이다. Peek이 실패하거나 사라져 읽지 않은 소스도 들어가고, 후보를 찾느라 읽은 등록 외 컬렉션은 빠진다.
 - **fail-safe 2, 3번 미구현**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드가 코어와 런타임 어디에도 없다. 지금은 매 검사가 독립이다.
 - **compare-and-execute**: 정의에서는 KEEP일 때 검증한 버전을 함께 보내 실행한다. 지금 엔진은 판정만 내고, 실행 쪽 버전 대조는 런타임의 파일 기준선 확인(002)에만 있다.
 - **계약 구현이 둘이다**: `contracts.py`의 `ToolContract`/`capture`/`check`는 공개 API로 내보내지만 런타임과 벤치는 쓰지 않는다. 실제 판정은 전처리가 만든 `spec.contracts`로 한다.
