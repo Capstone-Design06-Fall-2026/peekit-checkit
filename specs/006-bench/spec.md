@@ -115,7 +115,7 @@
 
 ### Edge Cases
 
-- API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다.
+- API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다. 단 HTTP 400, 401, 403, 404는 다시 해도 안 되는 오류로 보고 벤치 실행 전체를 멈춘다(`fatal`).
 - 폭주: 에이전트 시도 한 번의 대화 턴을 `--max-turns`(기본 40)로 자른다. SDK 자체 재시도(`max_retries=8`)와 `--retries`의 새 시도는 이 상한에 들어가지 않으므로 실제 API 요청 수의 상한은 아니다.
 - tiktoken이 없으면 토큰 수를 UTF-8 바이트 수 / 3으로 어림하고 기록에 그 사실을 남긴다. 인코딩 파일은 `tokenizer/`에 함께 둔다.
 
@@ -156,5 +156,5 @@
 - **옛 경로**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로와 이름을 적는다.
 - **없는 문서 참조**: `grade.py`, `make_volume.py`, `analyze_volume.py`가 "SPEC.md 7절", "SPEC 10절"을 가리키지만 레포에 없다. `analyze.py` 사용법은 `analyze_reps.py`라는 예전 이름을 적고, 시나리오를 72개라고 적는다(지금 작업 18개 × 경우 6 = 108개).
 - **llmfree.py가 바로 멈춘다**: `llmfree.py`는 시작할 때 `bench/travelplanner/change_rules.md`의 해시를 확인하는데 이 파일이 레포에 없어 실행할 수 없다. 설계 문서(design_v4.md)도 레포에 없다.
-- **travelplanner 실행 환경**: `llmfree.py`, `verify_block.py`는 `multiprocessing`의 `fork`를 써서 Windows 네이티브 Python에서는 돌지 않는다(WSL에서 돌린다). `pandas`와 `tiktoken`을 쓰지만 `bench` 의존성 그룹에는 둘 다 없다(`tiktoken`은 `dev` 그룹에만 있어 `--no-dev`로 돌리면 빠진다).
+- **travelplanner 실행 환경**: `llmfree.py`, `verify_block.py`는 `multiprocessing`의 `fork`를 써서 Windows 네이티브 Python에서는 돌지 않는다(WSL에서 돌린다). `pandas`와 `tiktoken`을 쓰지만 `bench` 의존성 그룹에는 둘 다 없다(`tiktoken`은 `dev` 그룹과 선택 의존성 `tokens`에 있어 `--no-dev`로 돌리면 빠진다).
 - **기본 모델과 가격표**: 코드의 기본 주 에이전트는 Haiku 5.5인데, 운용은 sonnet, opus, terra, sol로 한다. 모델별 실행은 `--model`과 `--out`으로 맞춘다. `agent.PRICES`에는 `claude-haiku-5-5`와 `gpt-5.4-mini` 단가만 있어, 운용 모델로 돌리면 `summarize.py`의 비용은 `-`이고 `analyze.py`는 비용을 `$0`으로 적는다.

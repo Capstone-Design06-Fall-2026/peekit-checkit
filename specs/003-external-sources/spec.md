@@ -27,7 +27,7 @@ WebDAV 캘린더)는 파일 수정의 근거로만 쓴다. 외부에 쓰는 행�
 **Acceptance Scenarios**:
 
 1. **Given** 작업 폴더 안의 상대 경로나 Windows 경로, **When** 정규화하면, **Then** 작업 폴더 기준 경로 하나로 맞춘다.
-2. **Given** 작업 폴더 밖의 경로, **When** 정규화하면, **Then** `OutsideWorkspace` 오류다.
+2. **Given** 작업 폴더 밖의 절대 경로, **When** 정규화하면, **Then** `OutsideWorkspace` 오류다. `..`로 밖으로 나가는 상대 경로나 밖을 가리키는 심볼릭 링크는 `OutsideWorkspace`가 아닌 일반 `ValueError`다.
 3. **Given** 없는 파일, **When** Peek, **Then** `missing`이다.
 
 ---
@@ -62,7 +62,7 @@ getetag를 버전으로 쓴다. 버전이 같으면 본문을 받지 않는다.
 **Acceptance Scenarios**:
 
 1. **Given** 버전 헤더가 그대로, **When** 검사, **Then** 본문을 다시 받지 않는다.
-2. **Given** 버전 헤더가 없거나 HEAD를 지원하지 않음(405, 501), **When** Peek, **Then** `versionless`이고 검사할 때마다 본문을 다시 읽는다. 스냅숏 버전은 GET 응답의 ETag나 Last-Modified이고, 그것도 없으면 본문 지문이다.
+2. **Given** 버전 헤더가 없거나 HEAD를 지원하지 않음(405, 501), **When** Peek, **Then** `versionless`이고 검사할 때마다 본문을 다시 읽는다. 스냅숏 버전은 GET 응답의 ETag나 Last-Modified이고(GitHub은 ETag만 본다), 그것도 없으면 본문 지문이다.
 3. **Given** 404, 410, **When** Peek, **Then** `missing`이다.
 4. **Given** 약한 ETag(`W/`), **When** 버전을 만들면, **Then** `W/`를 떼고 비교한다(압축된 GET이 ETag를 약하게 바꾸는 경우).
 

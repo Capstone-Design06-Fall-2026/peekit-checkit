@@ -36,7 +36,7 @@ Claude가 Edit이나 Write를 부르면 PreToolUse 훅이 서버의 `begin_write
 
 1. **Given** 사용하기가 켜지고 대기 계획의 수정 직전 검사(002 US2)가 KEEP이 아님, **When** Edit의 PreToolUse, **Then** `permissionDecision: deny`와 "PeekIt <판정>. ..." 이유를 돌려준다. 근거 소스가 바뀌었어도 다시 평가해 KEEP이면 통과시킨다.
 2. **Given** 훅 처리 중 예외(DB, 형식 오류 등), **When** PreToolUse, **Then** 수정을 거부한다("PeekIt 확인 필요"). 다른 이벤트에서는 맥락으로만 알린다.
-3. **Given** 작업 폴더 밖 파일, **When** Edit, **Then** 관여하지 않는다(Claude Code의 원래 권한을 따른다).
+3. **Given** 작업 폴더 밖 파일(절대 경로), **When** Edit, **Then** 관여하지 않는다(Claude Code의 원래 권한을 따른다). 작업 폴더 안의 심볼릭 링크가 밖을 가리키거나 경로가 `..`로 밖으로 나가면 2번처럼 거부한다(003 US1).
 4. **Given** 사용하기가 꺼짐, **When** 어떤 이벤트든, **Then** 빈 출력이다.
 5. **Given** Edit/Write 성공이나 실패, **When** PostToolUse/PostToolUseFailure, **Then** `finish_write(complete=False)`로 쓴 내용의 버전을 기록하거나 예약을 푼다. 계획은 TaskUpdate의 completed로 닫힌다(002 US4).
 
@@ -76,7 +76,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 1. **Given** 세션 시작, **When** 이전에 연결한 적이 있으면(`onboarded`), **Then** 서버에 다시 연결하고 1.5초마다 `peekit_status`를 읽는다.
 2. **Given** 서버 상태, **When** 그리면, **Then** UI 계약 1번(`contract`)의 모양만 믿고 모르는 값은 버린다(`parseStatus`).
-3. **Given** Claude가 PeekIt 도구를 부름, **When** 끝나면, **Then** 상태를 다시 읽고 그 도구 줄 아래에 판정 카드를 붙인다.
+3. **Given** Claude가 PeekIt 도구를 부름, **When** 끝나면, **Then** 상태를 다시 읽고, 상태에 판정이 있으면 그 도구 줄 아래에 판정 카드를 붙인다.
 4. **Given** 띠를 그릴 수 없는 화면(VS Code 창 등), **When** 세션 시작 2.5초 뒤나 `/peekit` 명령, **Then** 같은 화면을 패널로 띄운다.
 5. **Given** 서버와 연결이 끊김, **When** 그리면, **Then** 연결 실패를 표시한다. 연습 데이터는 사용자가 미리 보기를 열 때만 쓴다.
 
