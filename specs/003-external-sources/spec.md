@@ -44,7 +44,7 @@ WebDAV 캘린더)는 파일 수정의 근거로만 쓴다. 외부에 쓰는 행�
 **Acceptance Scenarios**:
 
 1. **Given** `peekit_read_source("https://...")`, **When** 읽으면, **Then** `{uri, version, content_type, content}`를 돌려준다.
-2. **Given** 그 소스를 근거로 저장한 계획, **When** 수정 전에 소스가 바뀌면, **Then** 수정은 KEEP이 아닌 판정으로 거부된다.
+2. **Given** 그 소스를 근거로 저장한 계획, **When** 수정 전에 소스가 바뀌면, **Then** 그 소스를 다시 읽어 평가하고, 계획이 쓰는 값이나 조건이 깨졌으면 KEEP이 아닌 판정으로 수정을 거부한다. 계획과 상관없는 부분만 바뀌었으면 KEEP으로 통과한다.
 3. **Given** 이 세션에서 PeekIt으로 읽지 않은 외부 근거, **When** 계획을 저장하면, **Then** 거부한다.
 4. **Given** 외부 주소를 target으로, **When** 저장하면, **Then** 거부한다.
 
@@ -62,7 +62,7 @@ getetag를 버전으로 쓴다. 버전이 같으면 본문을 받지 않는다.
 **Acceptance Scenarios**:
 
 1. **Given** 버전 헤더가 그대로, **When** 검사, **Then** 본문을 다시 받지 않는다.
-2. **Given** 버전 헤더가 없거나 HEAD를 지원하지 않음(405, 501), **When** Peek, **Then** `versionless`이고 검사할 때마다 본문을 다시 읽는다. 이때 버전은 본문 지문이다.
+2. **Given** 버전 헤더가 없거나 HEAD를 지원하지 않음(405, 501), **When** Peek, **Then** `versionless`이고 검사할 때마다 본문을 다시 읽는다. 스냅숏 버전은 GET 응답의 ETag나 Last-Modified이고, 그것도 없으면 본문 지문이다.
 3. **Given** 404, 410, **When** Peek, **Then** `missing`이다.
 4. **Given** 약한 ETag(`W/`), **When** 버전을 만들면, **Then** `W/`를 떼고 비교한다(압축된 GET이 ETag를 약하게 바꾸는 경우).
 
@@ -70,7 +70,7 @@ getetag를 버전으로 쓴다. 버전이 같으면 본문을 받지 않는다.
 
 ### User Story 4 - 인증 정보를 안전하게 붙인다 (Priority: P2)
 
-호스트별 인증 헤더는 사용자 상태 폴더의 `sources.json`에 적는다. `${이름}`은 환경변수로 바뀐다. GitHub은 gh CLI의
+호스트별 인증 헤더는 `sources.json`에 적는다. 위치는 Windows에서 `%LOCALAPPDATA%\peekit\sources.json`, 그 밖에서 `$XDG_STATE_HOME/peekit/sources.json`(기본 `~/.local/state/peekit/sources.json`)이다. 작업 폴더별 상태 폴더가 아니라 그 위의 공통 폴더라 모든 작업 폴더가 함께 쓴다. `${이름}`은 환경변수로 바뀐다. GitHub은 gh CLI의
 로그인을 그대로 쓴다.
 
 **Why this priority**: 비공개 근거를 쓰려면 인증이 필요하지만, 받은 프로젝트가 토큰을 빼내게 해서는 안 된다.
@@ -122,7 +122,7 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 - **FR-002**: `peek`은 `ok`(버전 있음), `missing`, `versionless` 가운데 하나를 돌려줘야 한다. `ok`에는 비어 있지 않은 버전이 있어야 한다.
 - **FR-003**: `default_registry(root)`는 작업 폴더 파일과 HTTP(S), GitHub, WebDAV 제공자를 담고, 추가 제공자를 받을 수 있어야 한다.
 - **FR-004**: 근거로 쓸 수 있는 주소는 `https://`, `http://`, `github://<REST API 경로>`(예: `github://repos/<owner>/<repo>/issues/12`, 경로는 `gh api`에 그대로 넘김), `webdav://`(http), `webdavs://`(https)다.
-- **FR-005**: 런타임의 인증 헤더는 사용자 상태 폴더의 `sources.json`에서만 읽고, 요청마다 다시 읽으며, HTTPS에만 붙이고 리다이렉트로 넘기지 않아야 한다. 코어 API의 `HttpSource(headers=...)`로 직접 넣은 고정 헤더는 이 보호를 거치지 않는다(런타임은 쓰지 않음).
+- **FR-005**: 런타임의 인증 헤더는 공통 상태 폴더의 `sources.json`에서만 읽고, 요청마다 다시 읽으며, HTTPS에만 붙이고 리다이렉트로 넘기지 않아야 한다. 코어 API의 `HttpSource(headers=...)`나 `WebDavCalendarSource(headers=...)`로 직접 넣은 고정 헤더는 이 보호를 거치지 않는다(런타임은 쓰지 않음).
 - **FR-006**: 외부 소스는 수정 대상이 될 수 없다(002 FR-003).
 - **FR-007**: HTTP(S)와 WebDAV는 응답 크기 상한(기본 10 MiB)과 요청 시간 제한(기본 10초)을, GitHub은 gh 실행 시간 제한(30초)을 둔다.
 

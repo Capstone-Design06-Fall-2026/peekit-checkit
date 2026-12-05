@@ -83,7 +83,7 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 
 - `state.json`이 없거나 깨졌거나 6초 넘게 갱신되지 않음: 플러그인이 꺼진 것으로 보고 꺼진 상태로 그린다.
 - `sprites.json`이 깨짐: 이전 그림을 그대로 쓴다.
-- 글꼴 파일(`Jua-Regular.ttf`)을 등록할 수 없음: 경고를 남기고 기본 글꼴로 그린다.
+- 글꼴 `Jua`를 쓸 수 없음: `Malgun Gothic`으로 그린다. 글꼴 등록 중 예외가 나면 로그에 경고를 남긴다.
 
 ## Requirements *(mandatory)*
 
