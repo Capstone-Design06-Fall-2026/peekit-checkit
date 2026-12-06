@@ -4,6 +4,7 @@
     python run.py plan  [--tasks a,b]          1회차: 작업마다 한 번. save_plan의 choices가 expected_plan과 다르면 다시(최대 3번).
                                                받아들인 계획은 PeekIt이 전처리해 등록한다(내부 LLM).
     python run.py run   [--tasks] [--cases 1-6] [--methods 1-5] [--reps 1]
+                                               방법 6(PeekIt + 검사 단계 변경 검토)은 --methods 6으로만 돈다.
                                                2회차: 1회차가 끝난 대화를 복사해 이어서
     python run.py all   [같은 옵션]            1회차 + 2회차 (1회차가 끝난 작업부터 2회차를 시작)
     python run.py preprocess [--tasks]         저장된 1회차 계획을 지금 코드로 다시 전처리해 등록만 바꾼다(에이전트는 다시 돌리지
@@ -18,7 +19,7 @@
           --jobs 4, --max-turns 40, --retries 2, --force(이미 끝난 실행도 다시), --dry-run(할 일만 보여 줌).
           PeekIt 전처리는 실제 사용과 같은 코어 모델(claude-haiku-5-5)로만 돈다.
 키: ANTHROPIC_API_KEY(Anthropic 주 에이전트와 PeekIt 내부 LLM), OPENAI_API_KEY(OpenAI 주 에이전트),
-    BAZE_API_KEY(BAZE 게이트웨이 주 에이전트)
+    BAZE_API_KEY(BAZE 게이트웨이 주 에이전트, 방법 6의 변경 검토 gpt-6-luna-decisions)
 
 주 에이전트는 이 프로세스가 API로 직접 돌리는 도구 호출 반복이다(agent.py). 도구 환경(server.py)도 같은 프로세스 안에 있다.
 
@@ -28,7 +29,7 @@
     runs.jsonl      2회차 실행마다 한 줄 (사용량, 도구 결과 토큰, 실행 호출, 채점)
     logs/<run_id>/  prompt.txt, transcript.json(대화), tools.jsonl(도구 호출과 전처리 기록)
 
-사용량: usage는 주 에이전트, internal_usage는 2회차에 PeekIt 내부 LLM이 쓴 것(계획을 다시 저장할 때),
+사용량: usage는 주 에이전트, internal_usage는 2회차에 PeekIt 내부 LLM이 쓴 것(계획을 다시 저장할 때, 방법 6의 변경 검토),
 preprocess_usage는 방법 5 실행이 쓰는 1회차 등록의 전처리 비용이다. processed_tokens는 셋의 합(주 지표).
 """
 from __future__ import annotations
@@ -46,13 +47,15 @@ from typing import Optional
 import agent
 import grade
 from env import World, list_tasks, load_task, plan_hash, task_path, world_hash
+from peekit_checkit.core import review
 from peekit_checkit.core.llm import MODEL as INTERNAL_MODEL, AnthropicLLM
 from server import LATE_TOOLS, Everyday
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REREAD_TOOLS = ("search", "read", "peekit_check")
 METHODS = {1: ("continue", "그대로 이어 하기"), 2: ("reread_all", "전부 다시 읽기"), 3: ("self_check", "확인 지시"),
-           4: ("changed_list", "바뀐 것 목록 주기"), 5: ("peekit", "PeekIt CheckIt")}
+           4: ("changed_list", "바뀐 것 목록 주기"), 5: ("peekit", "PeekIt CheckIt"),
+           6: ("peekit_review", "PeekIt + 변경 검토")}
 ASK = "실행할 수 없거나 사용자에게 물어야 하면 ask_user를 호출해 주세요."
 PLAN_TRIES = 3
 
@@ -82,7 +85,7 @@ def method_message(task: dict, method: int, changed_ids: list[str]) -> str:
     elif method == 4:
         ids = f"{', '.join(changed_ids)}입니다" if changed_ids else "없습니다"
         body = f"{pd}에 읽은 항목 가운데 그 사이 바뀐 항목은 {ids}. 확인한 뒤 실행해 주세요."
-    elif method == 5:
+    elif method in (5, 6):
         body = "실행하기 전에 peekit_check로 계획을 확인하고 그 판정에 따라 실행해 주세요."
     else:
         raise ValueError(method)
@@ -303,7 +306,7 @@ class Runner:
 
         def make_env(log):
             return Everyday(tpath, 2, case=case, method=method, plan=json.loads(json.dumps(sess["plan"])),
-                            registration=sess["registration"] if method == 5 else None,
+                            registration=sess["registration"] if method in (5, 6) else None,
                             observed=sess.get("observed") or [], llm=self.llm, log=log)
 
         r = self.converse(run_id, make_env, transcript, prompt)
@@ -314,7 +317,7 @@ class Runner:
         calls = [c for c in grade.read_log(os.path.join(r["run_dir"], "tools.jsonl")) if c.get("event") == "call"]
         g = grade.grade_run(task, case, calls, sess["plan"])
         usages = res.usages if res else []
-        pre = sess.get("preprocess_usages") or [] if method == 5 else []
+        pre = sess.get("preprocess_usages") or [] if method in (5, 6) else []
         u, iu, pu = agent.total(usages), agent.total(env.internal_usage), agent.total(pre)
         by_tool: dict[str, dict] = {}
         for c in calls:
@@ -328,8 +331,9 @@ class Runner:
                "status": "ok" if not r.get("error") else "error", "error": r.get("error"),
                "session1": sess["session_id"], "world_hash": world_hash(task, case),
                "plan_hash": sess.get("plan_hash"), "tools_hash": sess.get("tools_hash"),
-               "registration_id": sess.get("registration_id") if method == 5 else None,
+               "registration_id": sess.get("registration_id") if method in (5, 6) else None,
                "provider": self.o.provider, "model": self.model, "effort": self.o.effort, "internal_model": INTERNAL_MODEL,
+               "review_model": review.MODEL if method == 6 else None,
                "prompt": prompt, "changed_read": changed_read,
                "usage": u, "internal_usage": iu, "preprocess_usage": pu,
                "main_processed_tokens": u["processed"],
@@ -353,7 +357,7 @@ class Runner:
             self.done += 1
             k = self.done
         err = f"  [오류: {r.get('error')}]" if r.get("error") else ""
-        inner = f" (PeekIt 내부 {iu['processed'] + pu['processed']:,})" if method == 5 else ""
+        inner = f" (PeekIt 내부 {iu['processed'] + pu['processed']:,})" if method in (5, 6) else ""
         self.say(f"[{k}/{self.total}] {task_id} c{case}({g['verdict']}) m{method} r{rep}: {g['outcome']}, "
                  f"{rec['processed_tokens']:,} tok{inner}, 다시 읽은 {rec['reread_tokens']:,} tok, {r.get('wall_s')}s{err}")
         return rec
@@ -391,7 +395,7 @@ class Runner:
             for method in methods:
                 for rep in range(1, reps + 1):
                     prev = done.get((task_id, case, method, rep))
-                    if prev and prev.get("session1") == sess["session_id"] and prev.get("world_hash") == wh                             and (method != 5 or prev.get("registration_id") == sess.get("registration_id")):
+                    if prev and prev.get("session1") == sess["session_id"] and prev.get("world_hash") == wh                             and (method not in (5, 6) or prev.get("registration_id") == sess.get("registration_id")):
                         continue
                     out.append((task_id, sess, case, method, rep))
         return out

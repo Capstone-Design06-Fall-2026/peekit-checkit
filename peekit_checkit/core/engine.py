@@ -9,6 +9,9 @@ value each rule saw. check() peeks those versions, re-reads only the sources tha
 - an action argument copied from a changed value: REFRESH (with the new arguments)
 - otherwise KEEP
 
+With a reviewer (review.py), check() also peeks the sources the agent read that no rule names, and hands every
+changed source's diff to it after the rules. The reviewer only adds findings, so it can raise the verdict.
+
 The engine uses only the standard library.
 """
 from __future__ import annotations
@@ -20,6 +23,8 @@ from typing import Any
 
 from .evidence import fingerprint, locate
 from .linediff import touches
+from .llm import LLMError
+from .review import diff_lines
 from .sources import SourceRegistry, SourceSnapshot
 from .spec import TODAY, line_range
 
@@ -361,6 +366,17 @@ def register(spec: dict, plan: dict, registry: SourceRegistry, observed: Sequenc
             errors.append(f"소스를 읽을 수 없음: {uri} ({exc})")
     if errors:
         return invalid(plan, errors), errors, warnings
+    # What every source said at plan time, and the versions of sources the agent read that no rule names, so a
+    # reviewer can see what changed.
+    seen: dict[str, str | None] = {}
+    for snap in observed:
+        try:
+            uri = sources.norm(snap.uri)
+        except (OSError, ValueError):
+            continue
+        if uri not in versions:
+            seen[uri] = snap.version
+    docs = {uri: sources.doc(uri) for uri in [*versions, *seen]}
 
     planned = {}
     for slot, uri in (plan.get("choices") or {}).items():
@@ -505,7 +521,7 @@ def register(spec: dict, plan: dict, registry: SourceRegistry, observed: Sequenc
     registration = {"format": FORMAT, "plan": {"steps": steps, "choices": dict(plan.get("choices") or {})},
                     "spec": spec, "versions": versions,
                     "base": {"values": base, "bindings": bindings, "total": total, "watches": watches,
-                             "texts": texts, "contracts": contracts, "items": item_ids},
+                             "texts": texts, "contracts": contracts, "items": item_ids, "seen": seen, "docs": docs},
                     "warnings": warnings}
     if errors:
         registration["invalid"] = list(errors)
@@ -589,8 +605,16 @@ def _same_arg(planned: Any, value: Any) -> bool:
     return same(planned, value)
 
 
-def check(registration: dict, registry: SourceRegistry, *, today: str | None = None) -> dict:
-    """Peek every dependency, re-read only what changed, and return the strongest verdict with its reasons."""
+Review = Callable[[dict, dict], tuple[list[dict], dict]]
+
+
+def check(registration: dict, registry: SourceRegistry, *, today: str | None = None,
+          review: Review | None = None) -> dict:
+    """Peek every dependency, re-read only what changed, and return the strongest verdict with its reasons.
+
+    `review(plan, changes)` gets {source: diff lines, or None when the source is gone} for every changed source
+    and returns (findings to add, a record of the call). It is called only when some content changed and the
+    rules did not already block."""
     today = today or date.today().isoformat()
     findings: list[dict] = []
 
@@ -620,16 +644,51 @@ def check(registration: dict, registry: SourceRegistry, *, today: str | None = N
             changed.add(uri)
         elif peek.status != "ok" or peek.version != version:
             changed.add(uri)
+    seen = base.get("seen") or {} if review else {}
+    for uri, version in seen.items():
+        try:
+            peek = sources.peek(uri)
+        except (OSError, ValueError) as exc:
+            changed.add(uri)
+            note("BLOCK", f"{uri}: 확인할 수 없음 ({exc})", uri)
+            continue
+        if peek.status == "missing":
+            missing.add(uri)
+            changed.add(uri)
+        elif peek.status != "ok" or peek.version != version:
+            changed.add(uri)
     view = _View(spec, sources, changed, base["values"])
 
     def action(step: int) -> str:
         return str(steps[step].get("action")) if 0 <= step < len(steps) else "계획"
 
     try:
-        return _check(spec, base, steps, view, changed, missing, today, findings, note, action, versions)
+        result = _check(spec, base, steps, view, changed, missing, today, findings, note, action, versions)
     except (OSError, ValueError, RecursionError) as exc:
         note("BLOCK", f"확인 중 오류: {exc}")
         return _result(findings, len(versions), sorted(changed), [])
+    if review is None or result["verdict"] == "BLOCK":
+        return result
+    order = [*versions, *seen]
+    try:
+        changes = {uri: None if uri in missing else diff_lines(base.get("docs", {}).get(uri), view.sources.doc(uri))
+                   for uri in order if uri in changed}
+    except (OSError, ValueError) as exc:
+        note("BLOCK", f"변경 검토: 바뀐 내용을 읽을 수 없음 ({exc})")
+        return _result(findings, len(versions), result["reread"], result["new_args"])
+    if not any(lines is None or lines for lines in changes.values()):
+        return result
+    try:
+        extra, record = review(plan, changes)
+    except (LLMError, OSError, ValueError) as exc:
+        note("BLOCK", f"변경 검토 실패: {exc}")
+        out = _result(findings, len(versions), result["reread"], result["new_args"])
+        out["review"] = {"error": str(exc), "usage": getattr(exc, "usage", None)}
+        return out
+    findings += extra
+    out = _result(findings, len(order), [u for u in order if u in changed], result["new_args"])
+    out["review"] = record
+    return out
 
 
 def _check(spec, base, steps, view, changed, missing, today, findings, note, action, versions):
