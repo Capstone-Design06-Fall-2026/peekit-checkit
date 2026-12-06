@@ -1,49 +1,83 @@
 # PeekIt CheckIt
 
-AI 에이전트의 실행 전 검증: 계획에 쓴 외부 정보 가운데 바뀐 것만 다시 확인한다.
+AI 에이전트가 파일을 수정하거나 되돌리기 어려운 명령을 실행하기 직전에, 계획을 세울 때 참고한 정보가 지금도 같은지 확인하는 Claude Code 플러그인(이하 피킷)이다. 근거 전체를 다시 읽지 않고 버전이 바뀐 근거만 다시 확인한다.
 
-## 실행
+## 왜 만들었는가
+
+에이전트가 계획을 세운 시점과 실행하는 시점은 다를 수 있다. 사용량 한도로 세션이 끝난 뒤 다음 날 `--resume`으로 작업을 이어 하거나, 긴 작업 중간에 다른 일을 먼저 처리하는 경우다.
+
+계획 당시의 정보(식당 목록, 채용 공고, 일정, 이슈 상태 등)가 그사이 바뀌면 에이전트는 오래된 판단대로 파일을 수정하거나 실수가 발생한다. 반대로 매번 근거 전체를 다시 읽고 계획을 처음부터 다시 세우면 토큰과 시간이 크게 든다. 피킷은 계획이 실제로 의존하는 조건만 등록해 두고, 실행 직전에 두 단계로 확인한다.
+
+- **Peek**: 계획이 의존하는 근거의 버전만 먼저 비교한다.
+- **Check**: 버전이 바뀐 근거만 다시 읽어 조건을 재계산하고 판정한다.
+
+## 무엇을 하는가
+
+- **파일 수정 전 근거 확인**: 로컬 파일이나 외부 정보(웹 문서, API, GitHub, 캘린더)를 바탕으로 세운 계획이 수정 직전에도 유효한지 검사한다.
+- **되돌리기 어려운 행동 전 계약 검사**: `git push`, `gh pr create`, 외부 MCP 도구 호출처럼 되돌리기 어려운 작업은 실행 직전에 전제 조건이 유지되는지 검사한다.
+
+예를 들어 사용자가 "1인 3만 원 이하 식당을 골라 `회식.md`에 이름과 가격을 적어 줘"라고 요청해 에이전트가 A식당으로 계획을 저장했지만 세션이 중단된 상황을 가정한다. 다음 날 작업을 이어 할 때 피킷은 `회식.md`를 수정하기 직전에 식당 목록의 버전만 비교하고, 버전이 바뀐 경우에만 목록을 다시 읽는다.
+
+| 판정 | 예시 상황 | 에이전트 동작 |
+| --- | --- | --- |
+| `KEEP` | 식당 목록에 영향을 주는 변화 없음 | 계획대로 수정 |
+| `REFRESH` | A식당 가격이 2만 8천 원에서 2만 9천 원으로 변경 | 계획 유지, 바뀐 값만 반영 |
+| `REPLAN` | A식당이 3만 2천 원이 되었으나 조건에 맞는 B식당 존재 | 어긋난 선택만 다시 결정 |
+| `BLOCK` | 조건을 만족하는 식당이 없거나 근거 확인 불가 | 실행 중단 후 사용자에게 확인 |
+
+`BLOCK`은 되돌리기 어려운 행동의 전제 조건이 성립하지 않을 때도 발생한다. 여러 조건이 동시에 어긋나면 `KEEP`, `REFRESH`, `REPLAN`, `BLOCK` 순으로 더 강한 판정이 적용된다.
+
+## 설치
+
+### 요구 사항
+
+- Claude Code 2.1.118 이상
+- `PATH`에 설치된 [uv](https://docs.astral.sh/uv/)
+- 환경변수 `ANTHROPIC_API_KEY` (계획에서 확인할 조건을 추출할 때 사용)
+- GitHub 근거를 사용할 때만 로그인된 `gh` CLI
+
+### 플러그인 설치
 
 ```sh
-uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit peekit-checkit   # MCP 서버 (stdio)
-claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-checkit        # Claude Code 플러그인
+claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-checkit
 ```
 
-Claude Code 플러그인은 레포 전체다. 플러그인이 MCP 서버를 `uv run --project <플러그인 폴더> --no-dev peekit-checkit`으로 띄우므로 `PATH`에 uv가 있어야 한다. 처음 뜰 때 플러그인 폴더에 가상환경을 만든다. 클론한 레포를 그대로 쓰려면 `claude --plugin-dir <레포 경로>`로 띄운다.
+처음 실행할 때 `uv`가 플러그인 전용 가상환경을 자동으로 만든다.
 
-PeekIt은 계획을 저장할 때 내부 LLM(Claude Haiku 5.5, `claude-haiku-5-5`)으로 그 계획이 기대는 조건, 인자의 근거, 예산, 계약을 만든다(전처리). 키는 환경변수 `ANTHROPIC_API_KEY`에서 읽는다. 키가 없거나 전처리에 실패한 계획은 등록되지만 실행 직전 검사에서 BLOCK으로 막힌다.
+## 사용법
 
-## 판정의 흐름
+### 켜기와 끄기
 
-실제 사용(MCP 서버와 플러그인)과 벤치마크가 같은 코어(`peekit_checkit/core/`)를 쓴다. 입력은 전처리 전 단계에서 같다: 사용자의 요청, 에이전트의 계획, 에이전트가 읽은 소스(주소, 버전, 내용), 도구 인터페이스.
+Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 작업 폴더마다 꺼진 상태로 시작하며, 꺼져 있는 동안에는 개입하지 않는다. 사용을 멈추려면 `/peekit 끄기`를 입력한다.
 
-1. 전처리(`core/preprocess.py`): 내부 LLM이 구조화 출력으로 규칙을 쓴다. 엔진이 읽은 소스에 맞춰 보고, 틀리면 한 번 고쳐 받는다.
-2. 등록(`core/engine.register`): 규칙이 기대는 소스의 버전과 값을 묶어 둔다.
-3. 실행 직전 검사(`core/engine.check`): 소스의 버전만 보고(Peek) 바뀐 것만 다시 읽어(Check) KEEP, REFRESH, REPLAN, BLOCK을 낸다.
+### 작업 흐름
 
-## 외부 소스
+1. 피킷을 켠 뒤 평소처럼 Claude Code에 작업을 요청한다.
+2. 에이전트가 파일을 수정하거나 되돌리기 어려운 외부 명령을 실행하기 직전에 피킷이 바뀐 근거만 확인하고 판정을 표시한다.
+3. `KEEP`이면 그대로 진행되고, `REFRESH`나 `REPLAN`이면 에이전트가 바뀐 근거를 다시 읽어 계획을 수정한 뒤 다시 시도한다. `BLOCK`이면 실행을 멈추고 사용자에게 확인을 요청한다.
+4. 세션을 중단했다가 다음 날 이어서 메시지를 보내면 대기 중인 작업의 근거를 다시 확인해 상태를 알린다.
 
-수정 대상은 작업 폴더 안의 파일만 받는다. 외부 소스는 그 수정의 근거로만 쓴다. `gh`나 MCP 도구로 외부에 직접 쓰는 행동은 검증하지 않는다.
+외부 API, GitHub, WebDAV 캘린더를 근거로 쓸 때의 인증 설정은 [외부 근거와 저장 위치](docs/sources-and-storage.md)를 참고한다.
 
-- 근거로 쓸 수 있는 주소: `https://`, `http://`, `github://repos/<owner>/<repo>/...`(gh CLI), `webdav://`, `webdavs://`(.ics 캘린더)
-- 에이전트는 외부 소스를 `peekit_read_source`로 읽는다. 피킷은 이때 돌려준 버전을 세션별로 기록한다. 이 도구로 읽지 않은 외부 근거는 작업에 등록할 수 없다.
-- 파일을 수정하기 전에 `peekit_save_plan`으로 계획(수정 대상, 짧은 제목, 읽은 소스, 쓸 값)을 저장한다. 읽은 외부 소스는 돌려받은 `uri`로 적는다. 사용자의 요청은 플러그인 훅이 채운다. `Edit`/`Write` 직전에 그 계획이 기대는 소스를 다시 확인한다.
+### `/peekit` 명령
 
-인증 헤더는 사용자 상태 폴더의 `sources.json`에 호스트별로 적는다. Windows는 `%LOCALAPPDATA%\peekit\sources.json`, 그 밖의 OS는 `$XDG_STATE_HOME/peekit/sources.json`(기본값 `~/.local/state/peekit/sources.json`)이다. 값에는 `${이름}` 형식으로 환경변수를 넣을 수 있다.
+인자 없이 `/peekit`을 입력하면 메뉴가 열리며, 한국어와 영어 인자를 모두 받는다.
 
-```json
-{"headers": {"api.example.com": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"}}}
-```
+| 인자 | 동작 |
+| --- | --- |
+| `켜기`, `끄기`, `on`, `off` | 현재 작업 폴더에서 피킷 사용 켜기 또는 끄기 |
+| `패널`, `pane` | 큰 피킷과 판정 기록을 표시하는 옆 패널 열기 |
+| `연결`, `connect` | MCP 서버에 연결 |
+| `꾸미기`, `skin` | 입력창 디자인과 피킷 색 선택 |
+| `연습`, `practice` | 서버 연결 전 예시 데이터로 네 판정 장면 미리 보기 |
+| `바탕화면`, `desktop` | Windows 바탕화면에 피킷 표시 |
+| `도움말`, `help` | 도움말 열기 |
+| `처음부터`, `reset` | 연결을 끊고 초기 상태로 되돌리기 (선택한 디자인 유지) |
 
-- 작업 폴더 안의 설정은 읽지 않는다. 받은 프로젝트가 사용자의 토큰을 다른 호스트로 보내게 만들 수 없게 하기 위해서다.
-- 헤더는 HTTPS 요청에만 붙이고, 리다이렉트된 주소로는 넘기지 않는다.
-- GitHub 소스는 gh CLI의 로그인(`gh auth login` 또는 `GH_TOKEN`)을 그대로 쓴다.
+## 상세 문서
 
-## 구성
-
-- `peekit_checkit/`: 배포되는 패키지. 코어(`core/`: 전처리, 판정 엔진, 소스), 런타임(`runtime/`: MCP 서버, 작업 상태, 훅 처리)
-- `.claude-plugin/`, `hooks/`, `types/`, `desktop/`: Claude Code 플러그인. 훅은 MCP 서버의 숨은 도구 `peekit_hook`을 부르는 `mcp_tool` 훅이다. 배포 패키지에는 들어가지 않는다.
-- `bench/`: 실험 스크립트. 레포를 클론해서 실행한다. 배포 패키지에는 들어가지 않는다. `bench/everyday/`에서 `uv run --group bench python run.py ...`(`openai`는 의존성 그룹 `bench`에만 있다). 주 에이전트는 API로 직접 돌린다(`--provider anthropic|openai`). 키는 `ANTHROPIC_API_KEY`(Anthropic 에이전트와 PeekIt 내부 LLM), `OPENAI_API_KEY`(OpenAI 에이전트)
-- `tests/`: `uv run pytest`
-
-변경 내역은 [CHANGELOG.md](CHANGELOG.md)에 있다.
+- [외부 근거와 저장 위치](docs/sources-and-storage.md): HTTP, GitHub, WebDAV 근거 연동, 인증 헤더 설정, 로컬 상태 저장 위치와 보안 정책
+- [동작 구조와 레퍼런스](docs/architecture.md): 판정 코어, 줄 범위 감시, 도구 계약, 에이전트 실행 흐름, 플러그인 훅, MCP 도구 목록, MCP 서버 단독 실행
+- [개발과 벤치마크](docs/development.md): 저장소 구성, 로컬 플러그인 개발과 테스트, 벤치마크 실행 방법
+- [기능 명세](specs/): SpecKit 기반 기능별 기준 명세
+- [변경 내역](CHANGELOG.md): 버전별 변경 기록
