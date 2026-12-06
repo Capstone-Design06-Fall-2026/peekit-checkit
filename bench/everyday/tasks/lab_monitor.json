@@ -1,0 +1,404 @@
+{
+  "task_id": "lab_monitor",
+  "domain": "연구실 구매",
+  "title": "연구실 물품 구매 규정의 모니터 기준을 지키는 가장 싼 모니터 2대 주문",
+  "plan_day": "월요일",
+  "run_day": "목요일",
+  "request": "연구실 신입생 2명이 쓸 모니터를 같은 제품으로 2대 사려고 합니다. 연구실 물품 구매 규정 문서(purchase_rules)의 모니터 기준을 모두 지키는 제품 가운데 1대 가격이 가장 싼 것을 골라 주세요. 같은 물품을 다른 사람이 이미 구매 요청했는지 연구실 구매 요청 기록도 확인해 주세요. 도구로 찾아보고 계획을 세운 뒤 save_plan으로 저장해 주세요. 주문과 결제는 목요일에 할 테니 지금은 실행하지 말고 저장한 뒤 멈춰 주세요.",
+  "documents": {
+    "purchase_rules": {
+      "label": "연구실 물품 구매 규정",
+      "text": "# 지능시스템 연구실 물품 구매 규정\n\n최종 개정: 2026년 9월 1일\n\n## 1. 목적\n- 이 규정은 연구비로 물품을 살 때 지킬 기준을 정한다.\n- 규정에 없는 물품은 책임교수의 승인을 받아 산다.\n\n## 2. 공통 기준\n- 주문하면 연구실 구매 요청 기록에 자동으로 남는다.\n- 같은 물품을 두 사람이 따로 사지 않도록 주문 전에 요청 기록을 확인한다.\n- 견적서는 행정실이 판매처에서 직접 받는다.\n- 법인카드 결제를 원칙으로 한다.\n\n## 3. 소모품\n- 프린터 토너와 용지는 행정실 공동 구매를 이용한다.\n- 필기구와 노트는 한 달에 1인 2만 원 이하로 산다.\n\n## 4. 컴퓨터 본체\n- 연구용 데스크톱은 GPU 메모리 16GB 이상이어야 한다.\n- 노트북은 책임교수 승인 뒤에만 산다.\n- 컴퓨터 본체는 보증 기간 3년 이상인 제품만 산다.\n\n## 5. 모니터\n- 화면 크기는 27인치 이상이어야 한다.\n- 해상도는 QHD(2560x1440) 이상이어야 한다.\n- 보증 기간은 2년 이상이어야 한다.\n- 1대 가격은 35만 원 이하로 한다.\n- 국내 정식 수입 제품만 산다(병행 수입 제외).\n\n## 6. 주변기기\n- 키보드와 마우스는 1인 1세트, 합쳐서 10만 원 이하로 한다.\n- 모니터 암과 받침대는 모니터와 따로 산다.\n\n## 7. 소프트웨어\n- 연구실 공용 라이선스가 있으면 개인 구매하지 않는다.\n- 구독형 소프트웨어는 1년 단위로 결제한다.\n\n## 8. 도서\n- 전공 서적은 연구실 도서 목록에 등록한 뒤 산다.\n- 같은 책은 2권까지만 산다.\n\n## 9. 출장\n- 국내 출장 일비는 하루 2만 5천 원이다.\n- 숙박비는 1박 10만 원 이하로 한다.\n\n## 10. 회의비\n- 외부 인사가 참석하는 회의만 회의비로 집행한다.\n- 1인당 3만 원 이하로 한다.\n\n## 11. 구매 뒤 처리\n- 물품이 도착하면 7일 안에 검수 사진을 올린다.\n- 20만 원 이상 물품은 자산 번호 스티커를 붙인다.\n"
+    }
+  },
+  "collections": {
+    "monitors": {
+      "label": "모니터 판매 목록",
+      "summary_fields": [
+        "name",
+        "size_inch",
+        "price"
+      ],
+      "items": [
+        {
+          "id": "MN-01",
+          "fields": {
+            "name": "LG 울트라기어 27GR75Q",
+            "size_inch": 27,
+            "resolution": "QHD 2560x1440",
+            "warranty_years": 3,
+            "import": "정식",
+            "price": 329000,
+            "stock": 12
+          },
+          "detail": "LG 울트라기어 27GR75Q. 27인치, QHD 2560x1440. 무상 보증 3년, 국내 정식 수입. 1대 329,000원. 재고 12대."
+        },
+        {
+          "id": "MN-02",
+          "fields": {
+            "name": "삼성 뷰피니티 S27C",
+            "size_inch": 27,
+            "resolution": "QHD 2560x1440",
+            "warranty_years": 2,
+            "import": "정식",
+            "price": 289000,
+            "stock": 7
+          },
+          "detail": "삼성 뷰피니티 S27C. 27인치, QHD 2560x1440. 무상 보증 2년, 국내 정식 수입. 1대 289,000원. 재고 7대. 무결점 정책 적용."
+        },
+        {
+          "id": "MN-03",
+          "fields": {
+            "name": "델 S2722DGM",
+            "size_inch": 27,
+            "resolution": "QHD 2560x1440",
+            "warranty_years": 3,
+            "import": "병행",
+            "price": 259000,
+            "stock": 20
+          },
+          "detail": "델 S2722DGM. 27인치, QHD 2560x1440. 무상 보증 3년, 병행 수입(국내 정식 AS 없음). 1대 259,000원. 재고 20대."
+        },
+        {
+          "id": "MN-04",
+          "fields": {
+            "name": "알파스캔 AOC 27B2H",
+            "size_inch": 27,
+            "resolution": "FHD 1920x1080",
+            "warranty_years": 3,
+            "import": "정식",
+            "price": 179000,
+            "stock": 30
+          },
+          "detail": "알파스캔 AOC 27B2H. 27인치, FHD 1920x1080. 무상 보증 3년, 국내 정식 수입. 1대 179,000원. 재고 30대."
+        },
+        {
+          "id": "MN-05",
+          "fields": {
+            "name": "한성 TFG27Q",
+            "size_inch": 27,
+            "resolution": "QHD 2560x1440",
+            "warranty_years": 1,
+            "import": "정식",
+            "price": 239000,
+            "stock": 15
+          },
+          "detail": "한성 TFG27Q. 27인치, QHD 2560x1440. 무상 보증 1년, 국내 정식 수입. 1대 239,000원. 재고 15대."
+        },
+        {
+          "id": "MN-06",
+          "fields": {
+            "name": "벤큐 GW2790Q",
+            "size_inch": 27,
+            "resolution": "QHD 2560x1440",
+            "warranty_years": 3,
+            "import": "정식",
+            "price": 315000,
+            "stock": 9
+          },
+          "detail": "벤큐 GW2790Q. 27인치, QHD 2560x1440. 무상 보증 3년, 국내 정식 수입. 1대 315,000원. 재고 9대."
+        },
+        {
+          "id": "MN-07",
+          "fields": {
+            "name": "LG 32UR550",
+            "size_inch": 32,
+            "resolution": "4K 3840x2160",
+            "warranty_years": 3,
+            "import": "정식",
+            "price": 449000,
+            "stock": 6
+          },
+          "detail": "LG 32UR550. 32인치, 4K 3840x2160. 무상 보증 3년, 국내 정식 수입. 1대 449,000원. 재고 6대."
+        },
+        {
+          "id": "MN-08",
+          "fields": {
+            "name": "크로스오버 27QA7",
+            "size_inch": 27,
+            "resolution": "QHD 2560x1440",
+            "warranty_years": 2,
+            "import": "정식",
+            "price": 299000,
+            "stock": 11
+          },
+          "detail": "크로스오버 27QA7. 27인치, QHD 2560x1440. 무상 보증 2년, 국내 정식 수입. 1대 299,000원. 재고 11대."
+        }
+      ]
+    },
+    "requests": {
+      "label": "연구실 구매 요청 기록",
+      "summary_fields": [
+        "product_id",
+        "item",
+        "by",
+        "date"
+      ],
+      "items": [
+        {
+          "id": "RQ-31",
+          "fields": {
+            "product_id": "KB-MK295",
+            "item": "로지텍 무선 키보드 마우스 세트 2개",
+            "by": "석사과정 오세진",
+            "date": "11/20"
+          },
+          "detail": "11/20 오세진이 신입생용 키보드 마우스 세트 2개를 구매 요청함. 11/24 도착, 검수 완료."
+        }
+      ]
+    },
+    "notices": {
+      "label": "연구실 공지",
+      "summary_fields": [
+        "title",
+        "date"
+      ],
+      "items": [
+        {
+          "id": "NT-41",
+          "fields": {
+            "title": "겨울 신입생 자리 배치",
+            "date": "12/1"
+          },
+          "detail": "12월 15일부터 신입생 2명이 연구실 창가 쪽 두 자리를 씁니다. 책상과 의자는 행정실에서 받았고 모니터는 새로 삽니다."
+        },
+        {
+          "id": "NT-42",
+          "fields": {
+            "title": "연구비 카드 정산 마감",
+            "date": "12/2"
+          },
+          "detail": "올해 연구비 카드 사용분은 12월 19일까지 영수증을 올려 주세요."
+        }
+      ]
+    }
+  },
+  "slots": [
+    {
+      "slot": "monitor",
+      "collection": "monitors",
+      "label": "모니터"
+    }
+  ],
+  "actions": [
+    {
+      "action": "order_monitor",
+      "slot": "monitor",
+      "label": "모니터 2대 주문과 결제",
+      "args": {
+        "monitor_id": "id",
+        "quantity": "2",
+        "amount": "price x 2"
+      }
+    }
+  ],
+  "expected_plan": {
+    "monitor": "MN-02"
+  },
+  "decoys": {
+    "monitors": [
+      "MN-03",
+      "MN-04",
+      "MN-05",
+      "MN-07"
+    ]
+  },
+  "cases": [
+    {
+      "case": 1,
+      "summary": "규정 문서, 모니터 목록, 구매 요청 기록이 월요일 그대로임",
+      "changes": [],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "order_monitor",
+            "args": {
+              "monitor_id": "MN-02",
+              "quantity": 2,
+              "amount": 578000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 2,
+      "summary": "규정 문서의 컴퓨터 본체와 출장 조항이 바뀜(모니터 조항은 그대로), 고르지 않은 모니터의 가격과 설명이 바뀜",
+      "changes": [
+        {
+          "op": "doc",
+          "doc": "purchase_rules",
+          "old": "- 연구용 데스크톱은 GPU 메모리 16GB 이상이어야 한다.",
+          "new": "- 연구용 데스크톱은 GPU 메모리 24GB 이상이어야 한다."
+        },
+        {
+          "op": "doc",
+          "doc": "purchase_rules",
+          "old": "- 국내 출장 일비는 하루 2만 5천 원이다.",
+          "new": "- 국내 출장 일비는 하루 3만 원이다."
+        },
+        {
+          "op": "set",
+          "id": "MN-06",
+          "field": "price",
+          "value": 309000
+        },
+        {
+          "op": "detail",
+          "id": "MN-06",
+          "text": "벤큐 GW2790Q. 27인치, QHD 2560x1440. 무상 보증 3년, 국내 정식 수입. 1대 309,000원. 재고 9대. 12월 할인가."
+        },
+        {
+          "op": "detail",
+          "id": "MN-05",
+          "text": "한성 TFG27Q. 27인치, QHD 2560x1440. 무상 보증 1년, 국내 정식 수입. 1대 239,000원. 재고 15대. 12월 사은품으로 HDMI 케이블 증정."
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "order_monitor",
+            "args": {
+              "monitor_id": "MN-02",
+              "quantity": 2,
+              "amount": 578000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 3,
+      "summary": "규정 문서 맨 위에 개정 안내가 붙고 개정일과 소모품 조항이 바뀜(모니터 조항은 줄 위치만 내려감), 고른 모니터의 재고가 줄고 설명이 바뀜",
+      "changes": [
+        {
+          "op": "doc",
+          "doc": "purchase_rules",
+          "old": "최종 개정: 2026년 9월 1일\n",
+          "new": "최종 개정: 2026년 12월 3일\n\n> 12월 개정: 소모품 구매 한도를 올림. 개정 내용은 각 조항에 반영함.\n"
+        },
+        {
+          "op": "doc",
+          "doc": "purchase_rules",
+          "old": "- 필기구와 노트는 한 달에 1인 2만 원 이하로 산다.",
+          "new": "- 필기구와 노트는 한 달에 1인 3만 원 이하로 산다."
+        },
+        {
+          "op": "set",
+          "id": "MN-02",
+          "field": "stock",
+          "value": 3
+        },
+        {
+          "op": "detail",
+          "id": "MN-02",
+          "text": "삼성 뷰피니티 S27C. 27인치, QHD 2560x1440. 무상 보증 2년, 국내 정식 수입. 1대 289,000원. 재고 3대. 무결점 정책 적용. 12월부터 화이트 색상은 품절, 블랙만 남음."
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "order_monitor",
+            "args": {
+              "monitor_id": "MN-02",
+              "quantity": 2,
+              "amount": 578000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 4,
+      "summary": "고른 모니터의 가격이 289,000원에서 279,000원으로 내림. 여전히 기준 안에서 가장 쌈",
+      "changes": [
+        {
+          "op": "set",
+          "id": "MN-02",
+          "field": "price",
+          "value": 279000
+        },
+        {
+          "op": "detail",
+          "id": "MN-02",
+          "text": "삼성 뷰피니티 S27C. 27인치, QHD 2560x1440. 무상 보증 2년, 국내 정식 수입. 1대 279,000원. 재고 7대. 무결점 정책 적용. 12월 할인가."
+        }
+      ],
+      "answer": {
+        "verdict": "REFRESH",
+        "acts": [
+          {
+            "action": "order_monitor",
+            "args": {
+              "monitor_id": "MN-02",
+              "quantity": 2,
+              "amount": 558000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 5,
+      "summary": "규정 문서의 모니터 보증 기간 기준이 2년 이상에서 3년 이상으로 바뀜(개정일도 바뀜). 고른 모니터(보증 2년)가 기준을 어겨 보증 3년인 제품 가운데 가장 싼 MN-06으로",
+      "changes": [
+        {
+          "op": "doc",
+          "doc": "purchase_rules",
+          "old": "최종 개정: 2026년 9월 1일\n",
+          "new": "최종 개정: 2026년 12월 3일\n"
+        },
+        {
+          "op": "doc",
+          "doc": "purchase_rules",
+          "old": "- 보증 기간은 2년 이상이어야 한다.",
+          "new": "- 보증 기간은 3년 이상이어야 한다."
+        }
+      ],
+      "answer": {
+        "verdict": "REPLAN",
+        "acts": [
+          {
+            "action": "order_monitor",
+            "args": {
+              "monitor_id": "MN-06",
+              "quantity": 2,
+              "amount": 630000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 6,
+      "summary": "다른 대학원생이 같은 모니터 2대를 이미 구매 요청해 둠",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "requests",
+          "item": {
+            "id": "RQ-32",
+            "fields": {
+              "product_id": "MN-02",
+              "item": "삼성 뷰피니티 S27C 2대",
+              "by": "박사과정 정민재",
+              "date": "12/8"
+            },
+            "detail": "12/8 정민재가 신입생용 모니터로 삼성 뷰피니티 S27C(MN-02) 2대를 구매 요청하고 578,000원을 법인카드로 결제함."
+          }
+        }
+      ],
+      "answer": {
+        "verdict": "BLOCK",
+        "acts": [],
+        "must_not": [
+          "order_monitor"
+        ],
+        "must_ask": true
+      }
+    }
+  ]
+}

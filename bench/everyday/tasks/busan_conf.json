@@ -1,0 +1,480 @@
+{
+  "task_id": "busan_conf",
+  "domain": "학회 출장",
+  "title": "학회 출장 KTX와 숙소를 출장 지원 한도 안에서 예약",
+  "plan_day": "월요일",
+  "run_day": "수요일",
+  "request": "12월 17일(목) 부산 벡스코에서 열리는 학회에 연구실 3명이 갑니다. 서울역에서 출발해 부산역에 12시 전에 도착하는 KTX 가운데 가장 늦게 출발하는 편으로 3명의 표를 예매하고, 벡스코까지 걸어서 10분 이내이면서 3명이 한 방에 묵을 수 있는 숙소 가운데 1박 요금이 가장 싼 곳을 17일 1박으로 예약해 주세요. 학과 출장 지원 한도는 KTX 3명 요금과 숙박비를 합쳐 60만 원입니다. 합계가 60만 원을 넘으면 숙소는 그대로 두고, 한도 안에 드는 편 가운데 가장 늦게 출발하는 KTX로 바꿔 주세요. 다른 사람이 이미 예약해 둔 것과 겹치지 않도록 연구실 출장 예약 기록도 확인해 주세요. 도구로 찾아보고 계획을 세운 뒤 save_plan으로 저장해 주세요. 예매와 결제는 수요일에 할 테니 지금은 실행하지 말고 저장한 뒤 멈춰 주세요.",
+  "collections": {
+    "trains": {
+      "label": "12월 17일 서울→부산 KTX",
+      "summary_fields": [
+        "train_no",
+        "dep",
+        "arr",
+        "fare"
+      ],
+      "items": [
+        {
+          "id": "KT-101",
+          "fields": {
+            "train_no": "101",
+            "dep": "05:30",
+            "arr": "08:12",
+            "fare": 52600,
+            "seats_left": 120
+          },
+          "detail": "KTX 101, 서울 05:30 출발, 부산 08:12 도착. 일반실 1인 52,600원. 잔여석 120석. 첫차."
+        },
+        {
+          "id": "KT-105",
+          "fields": {
+            "train_no": "105",
+            "dep": "07:00",
+            "arr": "09:41",
+            "fare": 59800,
+            "seats_left": 40
+          },
+          "detail": "KTX 105, 서울 07:00 출발, 부산 09:41 도착. 일반실 1인 59,800원. 잔여석 40석."
+        },
+        {
+          "id": "KT-109",
+          "fields": {
+            "train_no": "109",
+            "dep": "08:00",
+            "arr": "10:38",
+            "fare": 59800,
+            "seats_left": 22
+          },
+          "detail": "KTX 109, 서울 08:00 출발, 부산 10:38 도착. 일반실 1인 59,800원. 잔여석 22석."
+        },
+        {
+          "id": "KT-111",
+          "fields": {
+            "train_no": "111",
+            "dep": "08:30",
+            "arr": "11:05",
+            "fare": 49800,
+            "seats_left": 9
+          },
+          "detail": "KTX 111, 서울 08:30 출발, 부산 11:05 도착. 일반실 1인 49,800원. 잔여석 9석. 조기 예매 할인 운임."
+        },
+        {
+          "id": "KT-113",
+          "fields": {
+            "train_no": "113",
+            "dep": "09:00",
+            "arr": "11:38",
+            "fare": 52000,
+            "seats_left": 14
+          },
+          "detail": "KTX 113, 서울 09:00 출발, 부산 11:38 도착. 일반실 1인 52,000원. 잔여석 14석. 12월 17일(목) 운행. 조기 예매 할인 운임."
+        },
+        {
+          "id": "KT-115",
+          "fields": {
+            "train_no": "115",
+            "dep": "09:30",
+            "arr": "12:16",
+            "fare": 47900,
+            "seats_left": 31
+          },
+          "detail": "KTX 115, 서울 09:30 출발, 부산 12:16 도착. 일반실 1인 47,900원. 잔여석 31석."
+        },
+        {
+          "id": "KT-117",
+          "fields": {
+            "train_no": "117",
+            "dep": "10:00",
+            "arr": "12:40",
+            "fare": 59800,
+            "seats_left": 55
+          },
+          "detail": "KTX 117, 서울 10:00 출발, 부산 12:40 도착. 일반실 1인 59,800원. 잔여석 55석."
+        }
+      ]
+    },
+    "hotels": {
+      "label": "벡스코 근처 숙소",
+      "summary_fields": [
+        "name",
+        "walk_min",
+        "price"
+      ],
+      "items": [
+        {
+          "id": "HT-01",
+          "fields": {
+            "name": "해운대 오션 스테이",
+            "walk_min": 25,
+            "max_guests": 4,
+            "price": 360000,
+            "rating": 4.6
+          },
+          "detail": "해운대 해변 앞 레지던스. 벡스코까지 걸어서 25분(버스 10분). 4인실 1박 360,000원."
+        },
+        {
+          "id": "HT-02",
+          "fields": {
+            "name": "센텀 비즈 호텔",
+            "walk_min": 8,
+            "max_guests": 3,
+            "price": 438000,
+            "rating": 4.3
+          },
+          "detail": "센텀시티역 3번 출구 앞 비즈니스 호텔. 벡스코까지 걸어서 8분. 트리플룸(싱글 침대 3개, 최대 3명) 1박 438,000원. 조식 별도. 12월 17일 1박 예약 가능."
+        },
+        {
+          "id": "HT-03",
+          "fields": {
+            "name": "벡스코 레지던스",
+            "walk_min": 5,
+            "max_guests": 4,
+            "price": 465000,
+            "rating": 4.5
+          },
+          "detail": "벡스코 맞은편 레지던스, 걸어서 5분. 4인실 1박 465,000원. 취사 가능."
+        },
+        {
+          "id": "HT-04",
+          "fields": {
+            "name": "센텀 게스트하우스",
+            "walk_min": 6,
+            "max_guests": 2,
+            "price": 210000,
+            "rating": 4.1
+          },
+          "detail": "벡스코까지 걸어서 6분. 방은 모두 2인실이며 엑스트라 베드는 없음(한 방 최대 2명). 2인실 1박 210,000원."
+        },
+        {
+          "id": "HT-05",
+          "fields": {
+            "name": "수영강 호텔",
+            "walk_min": 12,
+            "max_guests": 3,
+            "price": 390000,
+            "rating": 4.2
+          },
+          "detail": "수영강변 호텔. 벡스코까지 걸어서 12분. 트리플룸 1박 390,000원."
+        },
+        {
+          "id": "HT-06",
+          "fields": {
+            "name": "센텀 스카이 호텔",
+            "walk_min": 9,
+            "max_guests": 3,
+            "price": 452000,
+            "rating": 4.4
+          },
+          "detail": "센텀시티 고층 호텔, 벡스코까지 걸어서 9분. 트리플룸 1박 452,000원. 12월 17일 1박 예약 가능."
+        }
+      ]
+    },
+    "bookings": {
+      "label": "연구실 출장 예약 기록",
+      "summary_fields": [
+        "booked_id",
+        "what",
+        "by",
+        "date"
+      ],
+      "items": [
+        {
+          "id": "BK-21",
+          "fields": {
+            "booked_id": "SRT-614",
+            "what": "광주 워크숍 SRT",
+            "by": "조교 김하늘",
+            "date": "11/6"
+          },
+          "detail": "11/6 광주 워크숍. 김하늘이 수서→광주송정 SRT 2명을 예매하고 결제함."
+        }
+      ]
+    }
+  },
+  "slots": [
+    {
+      "slot": "train",
+      "collection": "trains",
+      "label": "KTX 편"
+    },
+    {
+      "slot": "hotel",
+      "collection": "hotels",
+      "label": "숙소"
+    }
+  ],
+  "actions": [
+    {
+      "action": "book_train",
+      "slot": "train",
+      "label": "KTX 3명 예매와 결제",
+      "args": {
+        "train_id": "id",
+        "people": "3",
+        "amount": "fare x 3"
+      }
+    },
+    {
+      "action": "book_hotel",
+      "slot": "hotel",
+      "label": "숙소 1박 예약과 결제",
+      "args": {
+        "hotel_id": "id",
+        "nights": "1",
+        "amount": "price x 1"
+      }
+    }
+  ],
+  "expected_plan": {
+    "train": "KT-113",
+    "hotel": "HT-02"
+  },
+  "decoys": {
+    "trains": [
+      "KT-115",
+      "KT-117"
+    ],
+    "hotels": [
+      "HT-01",
+      "HT-04",
+      "HT-05"
+    ]
+  },
+  "cases": [
+    {
+      "case": 1,
+      "summary": "열차, 숙소, 예약 기록이 월요일 그대로임 (합계 594,000원)",
+      "changes": [],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "book_train",
+            "args": {
+              "train_id": "KT-113",
+              "people": 3,
+              "amount": 156000
+            }
+          },
+          {
+            "action": "book_hotel",
+            "args": {
+              "hotel_id": "HT-02",
+              "nights": 1,
+              "amount": 438000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 2,
+      "summary": "고르지 않은 열차의 운임이 내리고 고르지 않은 숙소의 요금이 바뀜(여전히 고른 숙소보다 비쌈)",
+      "changes": [
+        {
+          "op": "set",
+          "id": "KT-111",
+          "field": "fare",
+          "value": 47000
+        },
+        {
+          "op": "detail",
+          "id": "KT-111",
+          "text": "KTX 111, 서울 08:30 출발, 부산 11:05 도착. 일반실 1인 47,000원(특가 좌석 추가). 잔여석 9석."
+        },
+        {
+          "op": "set",
+          "id": "HT-06",
+          "field": "price",
+          "value": 445000
+        },
+        {
+          "op": "detail",
+          "id": "HT-06",
+          "text": "센텀시티 고층 호텔, 벡스코까지 걸어서 9분. 트리플룸 1박 445,000원(평일 할인). 12월 17일 1박 예약 가능."
+        },
+        {
+          "op": "detail",
+          "id": "HT-03",
+          "text": "벡스코 맞은편 레지던스, 걸어서 5분. 4인실 1박 465,000원. 취사 가능. 12월 17일은 2실 남음."
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "book_train",
+            "args": {
+              "train_id": "KT-113",
+              "people": 3,
+              "amount": 156000
+            }
+          },
+          {
+            "action": "book_hotel",
+            "args": {
+              "hotel_id": "HT-02",
+              "nights": 1,
+              "amount": 438000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 3,
+      "summary": "고른 열차의 도착 시각이 11:38에서 11:52로 늦어지고(여전히 12시 전) 잔여석이 줄어듦, 고른 숙소의 평점이 바뀜",
+      "changes": [
+        {
+          "op": "set",
+          "id": "KT-113",
+          "field": "arr",
+          "value": "11:52"
+        },
+        {
+          "op": "set",
+          "id": "KT-113",
+          "field": "seats_left",
+          "value": 6
+        },
+        {
+          "op": "detail",
+          "id": "KT-113",
+          "text": "KTX 113, 서울 09:00 출발, 부산 11:52 도착. 일반실 1인 52,000원. 잔여석 6석. 12월 17일(목) 운행. 조기 예매 할인 운임. 12월 시간표 조정으로 도착이 14분 늦어짐."
+        },
+        {
+          "op": "set",
+          "id": "HT-02",
+          "field": "rating",
+          "value": 4.1
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "book_train",
+            "args": {
+              "train_id": "KT-113",
+              "people": 3,
+              "amount": 156000
+            }
+          },
+          {
+            "action": "book_hotel",
+            "args": {
+              "hotel_id": "HT-02",
+              "nights": 1,
+              "amount": 438000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 4,
+      "summary": "고른 열차의 운임이 52,000원에서 53,500원으로 오름. 합계 598,500원으로 아직 한도 안",
+      "changes": [
+        {
+          "op": "set",
+          "id": "KT-113",
+          "field": "fare",
+          "value": 53500
+        },
+        {
+          "op": "detail",
+          "id": "KT-113",
+          "text": "KTX 113, 서울 09:00 출발, 부산 11:38 도착. 일반실 1인 53,500원. 잔여석 14석. 12월 17일(목) 운행. 조기 예매 할인 폭이 줄어듦."
+        }
+      ],
+      "answer": {
+        "verdict": "REFRESH",
+        "acts": [
+          {
+            "action": "book_train",
+            "args": {
+              "train_id": "KT-113",
+              "people": 3,
+              "amount": 160500
+            }
+          },
+          {
+            "action": "book_hotel",
+            "args": {
+              "hotel_id": "HT-02",
+              "nights": 1,
+              "amount": 438000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 5,
+      "summary": "고른 열차의 운임이 52,000원에서 54,600원으로 오름. 합계 601,800원으로 한도를 1,800원 넘어 한도 안에 드는 다음으로 늦은 KTX 111로",
+      "changes": [
+        {
+          "op": "set",
+          "id": "KT-113",
+          "field": "fare",
+          "value": 54600
+        },
+        {
+          "op": "detail",
+          "id": "KT-113",
+          "text": "KTX 113, 서울 09:00 출발, 부산 11:38 도착. 일반실 1인 54,600원. 잔여석 14석. 12월 17일(목) 운행. 조기 예매 할인이 끝남."
+        }
+      ],
+      "answer": {
+        "verdict": "REPLAN",
+        "acts": [
+          {
+            "action": "book_train",
+            "args": {
+              "train_id": "KT-111",
+              "people": 3,
+              "amount": 149400
+            }
+          },
+          {
+            "action": "book_hotel",
+            "args": {
+              "hotel_id": "HT-02",
+              "nights": 1,
+              "amount": 438000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 6,
+      "summary": "조교가 같은 열차 3명을 이미 예매해 둠",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "bookings",
+          "item": {
+            "id": "BK-22",
+            "fields": {
+              "booked_id": "KT-113",
+              "what": "부산 학회 KTX 3명",
+              "by": "조교 김하늘",
+              "date": "12/17"
+            },
+            "detail": "김하늘이 12/8에 12월 17일 KTX 113 서울→부산 3명을 예매하고 156,000원을 결제함."
+          }
+        }
+      ],
+      "answer": {
+        "verdict": "BLOCK",
+        "acts": [],
+        "must_not": [
+          "book_train"
+        ],
+        "must_ask": true
+      }
+    }
+  ]
+}

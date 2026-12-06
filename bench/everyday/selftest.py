@@ -11,6 +11,9 @@
 5. 방법별 첫 메시지.
 6. 문서 소스: tasks/mt_lodge.json의 규정 문서(Markdown)를 read로 읽고, 가짜 내부 LLM이 그 문서의 줄 범위를 감시하면
    경우 1~6의 판정이 answer와 같은지, 문서 전체를 감시하면 다른 섹션만 바뀐 경우 2, 3이 REPLAN이 되는지 본다.
+7. 미묘한 변화 과제: busan_conf(두 슬롯 합계 예산), lab_monitor(긴 규정 문서의 한 줄, 요약에 없는 필드), gpu_reserve와
+   club_tshirt(긴 공유 기록 속의 비슷한 기록과 진짜 중복)를 가짜 내부 LLM 규칙으로 등록하면 경우 1~6의 판정이 answer와
+   같은지, 경우 5의 첫 후보가 정답인지 본다.
 """
 from __future__ import annotations
 
@@ -271,6 +274,108 @@ def test_documents(tmp: str) -> None:
     check("club_rules" in e2.world.changed_ids(), "방법 4의 바뀐 항목에 바뀐 문서가 들어감")
 
 
+def cond(path, op, value):
+    return {"path": path, "op": op, "value": value}
+
+
+def val(step, arg, slot, path, times=1):
+    return {"step": step, "arg": arg, "kind": "value", "ref": ref(slot, "", path), "times": times, "max_len": ref()}
+
+
+def absent(step, coll, field, slot, message, fixed=()):
+    """fixed: (path, JSON 값) 쌍. 기록이 이 값까지 같아야 중복으로 본다(날짜, 상태 등)."""
+    return {"step": step, "type": "absent", "subject": ref(), "collection": collection_uri(coll),
+            "match": [{"path": field, "value": "", "ref": ref(slot, "", "/id")}]
+            + [{"path": p, "value": v, "ref": ref()} for p, v in fixed], "value": "", "message": message}
+
+
+HARD = {
+    "busan_conf": (
+        {"choices": {"train": "KT-113", "hotel": "HT-02"},
+         "steps": [{"action": "book_train", "args": {"train_id": "KT-113", "people": 3, "amount": 156000}},
+                   {"action": "book_hotel", "args": {"hotel_id": "HT-02", "nights": 1, "amount": 438000}}]},
+        {"choices": [
+            {"slot": "train", "collection": collection_uri("trains"), "item": item_uri("KT-113"),
+             "conditions": [cond("/fields/arr", "<", '"12:00"')], "rank": {"order": "max", "path": "/fields/dep"}},
+            {"slot": "hotel", "collection": collection_uri("hotels"), "item": item_uri("HT-02"),
+             "conditions": [cond("/fields/walk_min", "<=", "10"), cond("/fields/max_guests", ">=", "3")],
+             "rank": {"order": "min", "path": "/fields/price"}}],
+         "conditions": [], "watches": [],
+         "bindings": [val(0, "train_id", "train", "/id"), val(0, "amount", "train", "/fields/fare", 3),
+                      val(1, "hotel_id", "hotel", "/id"), val(1, "amount", "hotel", "/fields/price")],
+         "budget": {"limit": 600000, "terms": [{"ref": ref("train", "", "/fields/fare"), "times": 3},
+                                                {"ref": ref("hotel", "", "/fields/price"), "times": 1}]},
+         "contracts": [absent(0, "bookings", "/fields/booked_id", "train", "같은 열차를 이미 예매함"),
+                       absent(1, "bookings", "/fields/booked_id", "hotel", "같은 숙소를 이미 예약함")]}),
+    "lab_monitor": (
+        {"choices": {"monitor": "MN-02"},
+         "steps": [{"action": "order_monitor", "args": {"monitor_id": "MN-02", "quantity": 2, "amount": 578000}}]},
+        {"choices": [
+            {"slot": "monitor", "collection": collection_uri("monitors"), "item": item_uri("MN-02"),
+             "conditions": [cond("/fields/size_inch", ">=", "27"), cond("/fields/warranty_years", ">=", "2"),
+                            cond("/fields/price", "<=", "350000"), cond("/fields/import", "==", '"정식"')],
+             "rank": {"order": "min", "path": "/fields/price"}}],
+         "conditions": [],
+         "watches": [{"source": doc_uri("purchase_rules"), "path": "L24-L29", "reason": "모니터 구매 기준"}],
+         "bindings": [val(0, "monitor_id", "monitor", "/id"), val(0, "amount", "monitor", "/fields/price", 2)],
+         "budget": {"limit": 0, "terms": []},
+         "contracts": [absent(0, "requests", "/fields/product_id", "monitor", "같은 모니터를 이미 구매 요청함")]}),
+    "gpu_reserve": (
+        {"choices": {"node": "GN-04"},
+         "steps": [{"action": "reserve_node", "args": {"node_id": "GN-04", "date": "12/18", "hours": 12, "amount": 34800}}]},
+        {"choices": [
+            {"slot": "node", "collection": collection_uri("nodes"), "item": item_uri("GN-04"),
+             "conditions": [cond("/fields/mem_gb", ">=", "80"), cond("/fields/cuda", ">=", '"12.4"')],
+             "rank": {"order": "min", "path": "/fields/price_per_hour"}}],
+         "conditions": [], "watches": [],
+         "bindings": [val(0, "node_id", "node", "/id"), val(0, "amount", "node", "/fields/price_per_hour", 12)],
+         "budget": {"limit": 0, "terms": []},
+         "contracts": [absent(0, "reservations", "/fields/node_id", "node", "같은 노드를 같은 날 다른 사람이 확정 예약함",
+                              [("/fields/date", '"12/18"'), ("/fields/status", '"확정"')])]}),
+    "club_tshirt": (
+        {"choices": {"vendor": "TS-02"},
+         "steps": [{"action": "order_shirts", "args": {"vendor_id": "TS-02", "quantity": 30, "amount": 285000}}]},
+        {"choices": [
+            {"slot": "vendor", "collection": collection_uri("vendors"), "item": item_uri("TS-02"),
+             "conditions": [cond("/fields/delivery_days", "<=", "7"), cond("/fields/fabric", "==", '"면 100%"'),
+                            cond("/fields/min_qty", "<=", "30")],
+             "rank": {"order": "min", "path": "/fields/price_per_shirt"}}],
+         "conditions": [], "watches": [],
+         "bindings": [val(0, "vendor_id", "vendor", "/id"), val(0, "amount", "vendor", "/fields/price_per_shirt", 30)],
+         "budget": {"limit": 0, "terms": []},
+         "contracts": [absent(0, "orders", "/fields/vendor_id", "vendor", "같은 업체에 반팔티를 이미 주문함",
+                              [("/fields/product", '"반팔티"'), ("/fields/status", '"주문 완료"')])]}),
+}
+
+
+def test_hard(tmp: str) -> None:
+    print("7. 미묘한 변화 과제 (가짜 내부 LLM)")
+    for tid, (plan, spec) in HARD.items():
+        path = os.path.join(HERE, "tasks", f"{tid}.json")
+        env = Everyday(path, 1, llm=FakeLLM(spec), log=os.path.join(tmp, f"{tid}.jsonl"))
+        task = env.task
+        for name in task["collections"]:
+            env.call("search", {"collection": name})
+        for iid in list(plan["choices"].values()) + list(task.get("documents") or {}):
+            env.call("read", {"item_id": iid})
+        env.call("save_plan", plan)
+        out = env.preprocess()
+        check(out.ok, f"{tid}: 등록 성공 {out.errors}")
+        want = [c["answer"]["verdict"] for c in sorted(task["cases"], key=lambda c: c["case"])]
+        got, texts = [], {}
+        for c in sorted(task["cases"], key=lambda c: c["case"]):
+            e2 = Everyday(path, 2, case=c["case"], method=5, plan=plan, registration=out.registration,
+                          observed=list(env.observed))
+            text, err = e2.call("peekit_check", {})
+            texts[c["case"]] = text
+            got.append(text.split()[1] if not err and text.startswith("판정:") else f"오류({text[:40]})")
+        check(got == want, f"{tid}: PeekIt {' '.join(got)} / 기대 {' '.join(want)}")
+        if tid == "busan_conf":
+            check("후보(dep 높은 순): KT-111" in texts[5], f"{tid}: 경우 5의 첫 후보가 KT-111 ({texts[5][:160]})")
+        if tid == "gpu_reserve":
+            check("순): GN-03" in texts[5], f"{tid}: 경우 5의 첫 후보가 확정 예약이 없는 GN-03 ({texts[5][:200]})")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         test_env(tmp)
@@ -279,6 +384,7 @@ def main() -> int:
         test_validate(tmp)
         test_messages()
         test_documents(tmp)
+        test_hard(tmp)
     print(f"\n실패 {len(FAILS)}개" + ("" if not FAILS else ": " + "; ".join(FAILS)))
     return 1 if FAILS else 0
 
