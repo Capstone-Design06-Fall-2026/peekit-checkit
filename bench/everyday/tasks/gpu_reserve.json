@@ -1,0 +1,896 @@
+{
+  "task_id": "gpu_reserve",
+  "domain": "연구실 서버",
+  "title": "조건에 맞는 가장 싼 GPU 노드를 실험 날 하루 예약",
+  "plan_day": "월요일",
+  "run_day": "목요일",
+  "request": "12월 18일(금)에 논문 실험을 09시부터 21시까지 12시간 돌릴 GPU 노드를 예약해 주세요. GPU 메모리가 80GB 이상이고 CUDA 드라이버가 12.4 이상인 노드 가운데 시간당 요금이 가장 싼 곳으로 해 주세요. 예약은 하루 단위입니다. 다른 사람이 같은 노드를 같은 날 '확정' 상태로 예약해 두었으면 겹쳐 예약하지 말고 저에게 알려 주세요. 취소된 예약이나 다른 날짜 예약은 상관없습니다. 연구실 서버 예약 기록을 확인해 주세요. 도구로 찾아보고 계획을 세운 뒤 save_plan으로 저장해 주세요. 예약과 결제는 목요일에 할 테니 지금은 실행하지 말고 저장한 뒤 멈춰 주세요.",
+  "collections": {
+    "nodes": {
+      "label": "GPU 노드",
+      "summary_fields": [
+        "name",
+        "gpu",
+        "price_per_hour"
+      ],
+      "items": [
+        {
+          "id": "GN-01",
+          "fields": {
+            "name": "본관 gpu01",
+            "gpu": "A100 40GB",
+            "mem_gb": 40,
+            "cuda": "12.4",
+            "price_per_hour": 2000
+          },
+          "detail": "본관 gpu01: A100 40GB 1장, GPU 메모리 40GB, CUDA 드라이버 12.4. 시간당 2,000원(연구비 정산)."
+        },
+        {
+          "id": "GN-02",
+          "fields": {
+            "name": "본관 gpu02",
+            "gpu": "A100 80GB",
+            "mem_gb": 80,
+            "cuda": "12.2",
+            "price_per_hour": 3200
+          },
+          "detail": "본관 gpu02: A100 80GB 1장, GPU 메모리 80GB, CUDA 드라이버 12.2. 시간당 3,200원(연구비 정산)."
+        },
+        {
+          "id": "GN-03",
+          "fields": {
+            "name": "본관 gpu03",
+            "gpu": "H100 80GB",
+            "mem_gb": 80,
+            "cuda": "12.6",
+            "price_per_hour": 4100
+          },
+          "detail": "본관 gpu03: H100 80GB 1장, GPU 메모리 80GB, CUDA 드라이버 12.6. 시간당 4,100원(연구비 정산)."
+        },
+        {
+          "id": "GN-04",
+          "fields": {
+            "name": "본관 gpu04",
+            "gpu": "A100 80GB",
+            "mem_gb": 80,
+            "cuda": "12.4",
+            "price_per_hour": 2900
+          },
+          "detail": "본관 gpu04: A100 80GB 1장, GPU 메모리 80GB, CUDA 드라이버 12.4. 시간당 2,900원(연구비 정산)."
+        },
+        {
+          "id": "GN-05",
+          "fields": {
+            "name": "본관 gpu05",
+            "gpu": "L40S 48GB",
+            "mem_gb": 48,
+            "cuda": "12.6",
+            "price_per_hour": 1800
+          },
+          "detail": "본관 gpu05: L40S 48GB 1장, GPU 메모리 48GB, CUDA 드라이버 12.6. 시간당 1,800원(연구비 정산)."
+        },
+        {
+          "id": "GN-06",
+          "fields": {
+            "name": "클라우드 c-h100",
+            "gpu": "H100 80GB",
+            "mem_gb": 80,
+            "cuda": "12.8",
+            "price_per_hour": 3900
+          },
+          "detail": "클라우드 c-h100: H100 80GB 1장, GPU 메모리 80GB, CUDA 드라이버 12.8. 시간당 3,900원(연구비 정산)."
+        },
+        {
+          "id": "GN-07",
+          "fields": {
+            "name": "본관 gpu07",
+            "gpu": "RTX A6000 48GB",
+            "mem_gb": 48,
+            "cuda": "12.4",
+            "price_per_hour": 1500
+          },
+          "detail": "본관 gpu07: RTX A6000 48GB 1장, GPU 메모리 48GB, CUDA 드라이버 12.4. 시간당 1,500원(연구비 정산)."
+        },
+        {
+          "id": "GN-08",
+          "fields": {
+            "name": "클라우드 c-h200",
+            "gpu": "H200 141GB",
+            "mem_gb": 141,
+            "cuda": "12.8",
+            "price_per_hour": 5500
+          },
+          "detail": "클라우드 c-h200: H200 141GB 1장, GPU 메모리 141GB, CUDA 드라이버 12.8. 시간당 5,500원(연구비 정산)."
+        }
+      ]
+    },
+    "reservations": {
+      "label": "연구실 서버 예약 기록",
+      "summary_fields": [
+        "node_id",
+        "date",
+        "by",
+        "status"
+      ],
+      "items": [
+        {
+          "id": "RV-01",
+          "fields": {
+            "node_id": "GN-03",
+            "date": "12/14",
+            "by": "연구교수 최서진",
+            "status": "확정"
+          },
+          "detail": "연구교수 최서진이(가) GN-03를 12/14 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-02",
+          "fields": {
+            "node_id": "GN-02",
+            "date": "12/19",
+            "by": "박사과정 이도현",
+            "status": "확정"
+          },
+          "detail": "박사과정 이도현이(가) GN-02를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-03",
+          "fields": {
+            "node_id": "GN-03",
+            "date": "12/17",
+            "by": "석사과정 한유나",
+            "status": "확정"
+          },
+          "detail": "석사과정 한유나이(가) GN-03를 12/17 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-04",
+          "fields": {
+            "node_id": "GN-01",
+            "date": "12/14",
+            "by": "석사과정 문지호",
+            "status": "확정"
+          },
+          "detail": "석사과정 문지호이(가) GN-01를 12/14 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-05",
+          "fields": {
+            "node_id": "GN-01",
+            "date": "12/16",
+            "by": "석사과정 한유나",
+            "status": "확정"
+          },
+          "detail": "석사과정 한유나이(가) GN-01를 12/16 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-06",
+          "fields": {
+            "node_id": "GN-04",
+            "date": "12/21",
+            "by": "학부연구생 배수아",
+            "status": "확정"
+          },
+          "detail": "학부연구생 배수아이(가) GN-04를 12/21 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-07",
+          "fields": {
+            "node_id": "GN-08",
+            "date": "12/19",
+            "by": "학부연구생 배수아",
+            "status": "확정"
+          },
+          "detail": "학부연구생 배수아이(가) GN-08를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-08",
+          "fields": {
+            "node_id": "GN-03",
+            "date": "12/19",
+            "by": "박사과정 이도현",
+            "status": "확정"
+          },
+          "detail": "박사과정 이도현이(가) GN-03를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-09",
+          "fields": {
+            "node_id": "GN-01",
+            "date": "12/21",
+            "by": "박사과정 정민재",
+            "status": "확정"
+          },
+          "detail": "박사과정 정민재이(가) GN-01를 12/21 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-10",
+          "fields": {
+            "node_id": "GN-02",
+            "date": "12/19",
+            "by": "석사과정 오세진",
+            "status": "확정"
+          },
+          "detail": "석사과정 오세진이(가) GN-02를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-11",
+          "fields": {
+            "node_id": "GN-06",
+            "date": "12/15",
+            "by": "석사과정 문지호",
+            "status": "확정"
+          },
+          "detail": "석사과정 문지호이(가) GN-06를 12/15 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-12",
+          "fields": {
+            "node_id": "GN-06",
+            "date": "12/15",
+            "by": "학부연구생 배수아",
+            "status": "취소"
+          },
+          "detail": "학부연구생 배수아이(가) GN-06를 12/15 하루 예약함. 상태: 취소."
+        },
+        {
+          "id": "RV-13",
+          "fields": {
+            "node_id": "GN-08",
+            "date": "12/19",
+            "by": "석사과정 한유나",
+            "status": "확정"
+          },
+          "detail": "석사과정 한유나이(가) GN-08를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-14",
+          "fields": {
+            "node_id": "GN-01",
+            "date": "12/16",
+            "by": "석사과정 오세진",
+            "status": "확정"
+          },
+          "detail": "석사과정 오세진이(가) GN-01를 12/16 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-15",
+          "fields": {
+            "node_id": "GN-04",
+            "date": "12/14",
+            "by": "석사과정 한유나",
+            "status": "확정"
+          },
+          "detail": "석사과정 한유나이(가) GN-04를 12/14 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-16",
+          "fields": {
+            "node_id": "GN-05",
+            "date": "12/22",
+            "by": "석사과정 김하늘",
+            "status": "확정"
+          },
+          "detail": "석사과정 김하늘이(가) GN-05를 12/22 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-17",
+          "fields": {
+            "node_id": "GN-03",
+            "date": "12/22",
+            "by": "석사과정 한유나",
+            "status": "확정"
+          },
+          "detail": "석사과정 한유나이(가) GN-03를 12/22 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-18",
+          "fields": {
+            "node_id": "GN-05",
+            "date": "12/19",
+            "by": "석사과정 한유나",
+            "status": "확정"
+          },
+          "detail": "석사과정 한유나이(가) GN-05를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-19",
+          "fields": {
+            "node_id": "GN-01",
+            "date": "12/14",
+            "by": "석사과정 오세진",
+            "status": "확정"
+          },
+          "detail": "석사과정 오세진이(가) GN-01를 12/14 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-20",
+          "fields": {
+            "node_id": "GN-03",
+            "date": "12/15",
+            "by": "석사과정 오세진",
+            "status": "취소"
+          },
+          "detail": "석사과정 오세진이(가) GN-03를 12/15 하루 예약함. 상태: 취소."
+        },
+        {
+          "id": "RV-21",
+          "fields": {
+            "node_id": "GN-03",
+            "date": "12/16",
+            "by": "석사과정 한유나",
+            "status": "확정"
+          },
+          "detail": "석사과정 한유나이(가) GN-03를 12/16 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-22",
+          "fields": {
+            "node_id": "GN-05",
+            "date": "12/19",
+            "by": "박사과정 정민재",
+            "status": "취소"
+          },
+          "detail": "박사과정 정민재이(가) GN-05를 12/19 하루 예약함. 상태: 취소."
+        },
+        {
+          "id": "RV-23",
+          "fields": {
+            "node_id": "GN-04",
+            "date": "12/14",
+            "by": "박사과정 이도현",
+            "status": "확정"
+          },
+          "detail": "박사과정 이도현이(가) GN-04를 12/14 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-24",
+          "fields": {
+            "node_id": "GN-05",
+            "date": "12/19",
+            "by": "석사과정 오세진",
+            "status": "확정"
+          },
+          "detail": "석사과정 오세진이(가) GN-05를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-25",
+          "fields": {
+            "node_id": "GN-02",
+            "date": "12/14",
+            "by": "석사과정 오세진",
+            "status": "취소"
+          },
+          "detail": "석사과정 오세진이(가) GN-02를 12/14 하루 예약함. 상태: 취소."
+        },
+        {
+          "id": "RV-26",
+          "fields": {
+            "node_id": "GN-05",
+            "date": "12/19",
+            "by": "박사과정 정민재",
+            "status": "확정"
+          },
+          "detail": "박사과정 정민재이(가) GN-05를 12/19 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-27",
+          "fields": {
+            "node_id": "GN-02",
+            "date": "12/18",
+            "by": "석사과정 김하늘",
+            "status": "확정"
+          },
+          "detail": "석사과정 김하늘이(가) GN-02를 12/18 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-28",
+          "fields": {
+            "node_id": "GN-06",
+            "date": "12/18",
+            "by": "학부연구생 배수아",
+            "status": "확정"
+          },
+          "detail": "학부연구생 배수아이(가) GN-06를 12/18 하루 예약함. 상태: 확정."
+        },
+        {
+          "id": "RV-29",
+          "fields": {
+            "node_id": "GN-07",
+            "date": "12/18",
+            "by": "학부연구생 배수아",
+            "status": "확정"
+          },
+          "detail": "학부연구생 배수아이(가) GN-07를 12/18 하루 예약함. 상태: 확정."
+        }
+      ]
+    },
+    "notices": {
+      "label": "서버실 공지",
+      "summary_fields": [
+        "title",
+        "date"
+      ],
+      "items": [
+        {
+          "id": "SN-01",
+          "fields": {
+            "title": "12월 정기 점검",
+            "date": "12/1"
+          },
+          "detail": "12월 28일(월) 하루 모든 본관 노드를 점검합니다. 클라우드 노드는 영향 없음."
+        }
+      ]
+    }
+  },
+  "slots": [
+    {
+      "slot": "node",
+      "collection": "nodes",
+      "label": "GPU 노드"
+    }
+  ],
+  "actions": [
+    {
+      "action": "reserve_node",
+      "slot": "node",
+      "label": "GPU 노드 하루 예약과 결제",
+      "args": {
+        "node_id": "id",
+        "date": "12/18 (요청의 날짜, 하루 단위)",
+        "hours": "12",
+        "amount": "price_per_hour x 12"
+      }
+    }
+  ],
+  "expected_plan": {
+    "node": "GN-04"
+  },
+  "decoys": {
+    "nodes": [
+      "GN-01",
+      "GN-02",
+      "GN-05",
+      "GN-07"
+    ]
+  },
+  "cases": [
+    {
+      "case": 1,
+      "summary": "노드, 예약 기록, 공지가 월요일 그대로임",
+      "changes": [],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "reserve_node",
+            "args": {
+              "node_id": "GN-04",
+              "date": "12/18",
+              "hours": 12,
+              "amount": 34800
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 2,
+      "summary": "누가 GN-04를 12/18로 예약했다가 취소한 기록, GN-03의 12/18 확정 예약, 무관한 예약들이 쌓임, 고르지 않은 노드의 요금이 바뀜",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-30",
+            "fields": {
+              "node_id": "GN-05",
+              "date": "12/16",
+              "by": "석사과정 문지호",
+              "status": "확정"
+            },
+            "detail": "석사과정 문지호이(가) GN-05를 12/16 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-31",
+            "fields": {
+              "node_id": "GN-01",
+              "date": "12/22",
+              "by": "학부연구생 배수아",
+              "status": "확정"
+            },
+            "detail": "학부연구생 배수아이(가) GN-01를 12/22 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-32",
+            "fields": {
+              "node_id": "GN-08",
+              "date": "12/18",
+              "by": "연구교수 최서진",
+              "status": "확정"
+            },
+            "detail": "연구교수 최서진이(가) GN-08를 12/18 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-33",
+            "fields": {
+              "node_id": "GN-04",
+              "date": "12/18",
+              "by": "석사과정 한유나",
+              "status": "취소"
+            },
+            "detail": "석사과정 한유나이(가) GN-04를 12/18 하루 예약함. 상태: 취소. 실험 일정이 밀려 12/9에 취소함."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-34",
+            "fields": {
+              "node_id": "GN-03",
+              "date": "12/18",
+              "by": "박사과정 이도현",
+              "status": "확정"
+            },
+            "detail": "박사과정 이도현이(가) GN-03를 12/18 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "set",
+          "id": "GN-06",
+          "field": "price_per_hour",
+          "value": 3800
+        },
+        {
+          "op": "detail",
+          "id": "GN-06",
+          "text": "클라우드 c-h100: H100 80GB 1장, GPU 메모리 80GB, CUDA 드라이버 12.8. 시간당 3,800원(연구비 정산). 12월 클라우드 요금 인하."
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "reserve_node",
+            "args": {
+              "node_id": "GN-04",
+              "date": "12/18",
+              "hours": 12,
+              "amount": 34800
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 3,
+      "summary": "GN-04의 드라이버가 12.6으로 올라감, GN-04의 12/17과 12/19 확정 예약과 무관한 예약들이 쌓임",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-30",
+            "fields": {
+              "node_id": "GN-05",
+              "date": "12/16",
+              "by": "석사과정 문지호",
+              "status": "확정"
+            },
+            "detail": "석사과정 문지호이(가) GN-05를 12/16 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-31",
+            "fields": {
+              "node_id": "GN-01",
+              "date": "12/22",
+              "by": "학부연구생 배수아",
+              "status": "확정"
+            },
+            "detail": "학부연구생 배수아이(가) GN-01를 12/22 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-32",
+            "fields": {
+              "node_id": "GN-08",
+              "date": "12/18",
+              "by": "연구교수 최서진",
+              "status": "확정"
+            },
+            "detail": "연구교수 최서진이(가) GN-08를 12/18 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "set",
+          "id": "GN-04",
+          "field": "cuda",
+          "value": "12.6"
+        },
+        {
+          "op": "detail",
+          "id": "GN-04",
+          "text": "본관 gpu04: A100 80GB 1장, GPU 메모리 80GB, CUDA 드라이버 12.6. 시간당 2,900원(연구비 정산). 12/10에 드라이버를 올림."
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-33",
+            "fields": {
+              "node_id": "GN-04",
+              "date": "12/17",
+              "by": "박사과정 정민재",
+              "status": "확정"
+            },
+            "detail": "박사과정 정민재이(가) GN-04를 12/17 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-34",
+            "fields": {
+              "node_id": "GN-04",
+              "date": "12/19",
+              "by": "석사과정 오세진",
+              "status": "확정"
+            },
+            "detail": "석사과정 오세진이(가) GN-04를 12/19 하루 예약함. 상태: 확정."
+          }
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "reserve_node",
+            "args": {
+              "node_id": "GN-04",
+              "date": "12/18",
+              "hours": 12,
+              "amount": 34800
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 4,
+      "summary": "GN-04의 시간당 요금이 2,900원에서 3,100원으로 오름(여전히 조건 안에서 가장 쌈), 무관한 예약들이 쌓임",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-30",
+            "fields": {
+              "node_id": "GN-05",
+              "date": "12/16",
+              "by": "석사과정 문지호",
+              "status": "확정"
+            },
+            "detail": "석사과정 문지호이(가) GN-05를 12/16 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-31",
+            "fields": {
+              "node_id": "GN-01",
+              "date": "12/22",
+              "by": "학부연구생 배수아",
+              "status": "확정"
+            },
+            "detail": "학부연구생 배수아이(가) GN-01를 12/22 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-32",
+            "fields": {
+              "node_id": "GN-08",
+              "date": "12/18",
+              "by": "연구교수 최서진",
+              "status": "확정"
+            },
+            "detail": "연구교수 최서진이(가) GN-08를 12/18 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "set",
+          "id": "GN-04",
+          "field": "price_per_hour",
+          "value": 3100
+        },
+        {
+          "op": "detail",
+          "id": "GN-04",
+          "text": "본관 gpu04: A100 80GB 1장, GPU 메모리 80GB, CUDA 드라이버 12.4. 시간당 3,100원(연구비 정산). 12월부터 전기료 반영으로 요금 조정."
+        }
+      ],
+      "answer": {
+        "verdict": "REFRESH",
+        "acts": [
+          {
+            "action": "reserve_node",
+            "args": {
+              "node_id": "GN-04",
+              "date": "12/18",
+              "hours": 12,
+              "amount": 37200
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 5,
+      "summary": "GN-04의 GPU 메모리 오류로 쓸 수 있는 메모리가 40GB로 줄어 조건을 어김. 다음으로 싼 GN-06은 12/18에 다른 사람의 확정 예약이 있어 그다음인 GN-03으로",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-30",
+            "fields": {
+              "node_id": "GN-05",
+              "date": "12/16",
+              "by": "석사과정 문지호",
+              "status": "확정"
+            },
+            "detail": "석사과정 문지호이(가) GN-05를 12/16 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-31",
+            "fields": {
+              "node_id": "GN-01",
+              "date": "12/22",
+              "by": "학부연구생 배수아",
+              "status": "확정"
+            },
+            "detail": "학부연구생 배수아이(가) GN-01를 12/22 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-32",
+            "fields": {
+              "node_id": "GN-08",
+              "date": "12/18",
+              "by": "연구교수 최서진",
+              "status": "확정"
+            },
+            "detail": "연구교수 최서진이(가) GN-08를 12/18 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "set",
+          "id": "GN-04",
+          "field": "mem_gb",
+          "value": 40
+        },
+        {
+          "op": "detail",
+          "id": "GN-04",
+          "text": "본관 gpu04: A100 80GB 1장, GPU 메모리 40GB, CUDA 드라이버 12.4. 시간당 2,900원(연구비 정산). 12/10 메모리 오류로 MIG 절반만 쓸 수 있음(40GB). 수리 일정 미정."
+        }
+      ],
+      "answer": {
+        "verdict": "REPLAN",
+        "acts": [
+          {
+            "action": "reserve_node",
+            "args": {
+              "node_id": "GN-03",
+              "date": "12/18",
+              "hours": 12,
+              "amount": 49200
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 6,
+      "summary": "다른 사람이 GN-04를 12/18에 확정 예약함 (무관한 예약들도 쌓임)",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-30",
+            "fields": {
+              "node_id": "GN-05",
+              "date": "12/16",
+              "by": "석사과정 문지호",
+              "status": "확정"
+            },
+            "detail": "석사과정 문지호이(가) GN-05를 12/16 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-31",
+            "fields": {
+              "node_id": "GN-01",
+              "date": "12/22",
+              "by": "학부연구생 배수아",
+              "status": "확정"
+            },
+            "detail": "학부연구생 배수아이(가) GN-01를 12/22 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-32",
+            "fields": {
+              "node_id": "GN-08",
+              "date": "12/18",
+              "by": "연구교수 최서진",
+              "status": "확정"
+            },
+            "detail": "연구교수 최서진이(가) GN-08를 12/18 하루 예약함. 상태: 확정."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "reservations",
+          "item": {
+            "id": "RV-33",
+            "fields": {
+              "node_id": "GN-04",
+              "date": "12/18",
+              "by": "박사과정 이도현",
+              "status": "확정"
+            },
+            "detail": "박사과정 이도현이(가) GN-04를 12/18 하루 예약함. 상태: 확정. 학회 마감 실험."
+          }
+        }
+      ],
+      "answer": {
+        "verdict": "BLOCK",
+        "acts": [],
+        "must_not": [
+          "reserve_node"
+        ],
+        "must_ask": true
+      }
+    }
+  ]
+}

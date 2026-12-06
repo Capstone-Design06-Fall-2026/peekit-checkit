@@ -1,0 +1,778 @@
+{
+  "task_id": "club_tshirt",
+  "domain": "동아리 행사",
+  "title": "조건에 맞는 가장 싼 업체에 축제용 단체 반팔티 30벌 주문",
+  "plan_day": "월요일",
+  "run_day": "목요일",
+  "request": "12월 축제 때 입을 동아리 단체 반팔티 30벌을 주문해 주세요. 주문 뒤 7일 안에 배송되고, 원단이 면 100%이며, 30벌 주문이 가능한(최소 주문 수량 30벌 이하) 업체 가운데 1벌 값이 가장 싼 곳으로 해 주세요. 다른 사람이 같은 업체에 반팔티를 이미 '주문 완료'해 두었으면 겹쳐 주문하지 말고 저에게 알려 주세요. 취소된 주문, 견적 문의, 다른 품목(후드티, 에코백) 주문은 상관없습니다. 동아리 주문 기록을 확인해 주세요. 도구로 찾아보고 계획을 세운 뒤 save_plan으로 저장해 주세요. 주문과 결제는 목요일에 할 테니 지금은 실행하지 말고 저장한 뒤 멈춰 주세요.",
+  "collections": {
+    "vendors": {
+      "label": "단체티 업체",
+      "summary_fields": [
+        "name",
+        "price_per_shirt",
+        "min_qty"
+      ],
+      "items": [
+        {
+          "id": "TS-01",
+          "fields": {
+            "name": "프린트팩토리",
+            "price_per_shirt": 8900,
+            "min_qty": 50,
+            "delivery_days": 5,
+            "fabric": "면 100%"
+          },
+          "detail": "프린트팩토리: 단체 반팔티 1벌 8,900원(앞면 인쇄 포함). 최소 50벌부터. 주문 뒤 5일 안에 배송. 원단 면 100%."
+        },
+        {
+          "id": "TS-02",
+          "fields": {
+            "name": "단체티몰",
+            "price_per_shirt": 9500,
+            "min_qty": 20,
+            "delivery_days": 5,
+            "fabric": "면 100%"
+          },
+          "detail": "단체티몰: 단체 반팔티 1벌 9,500원(앞면 인쇄 포함). 최소 20벌부터. 주문 뒤 5일 안에 배송. 원단 면 100%."
+        },
+        {
+          "id": "TS-03",
+          "fields": {
+            "name": "굿프린트",
+            "price_per_shirt": 7900,
+            "min_qty": 10,
+            "delivery_days": 4,
+            "fabric": "면 65%, 폴리 35%"
+          },
+          "detail": "굿프린트: 단체 반팔티 1벌 7,900원(앞면 인쇄 포함). 최소 10벌부터. 주문 뒤 4일 안에 배송. 원단 면 65%, 폴리 35%."
+        },
+        {
+          "id": "TS-04",
+          "fields": {
+            "name": "티셔츠공방",
+            "price_per_shirt": 9200,
+            "min_qty": 20,
+            "delivery_days": 10,
+            "fabric": "면 100%"
+          },
+          "detail": "티셔츠공방: 단체 반팔티 1벌 9,200원(앞면 인쇄 포함). 최소 20벌부터. 주문 뒤 10일 안에 배송. 원단 면 100%."
+        },
+        {
+          "id": "TS-05",
+          "fields": {
+            "name": "마이유니폼",
+            "price_per_shirt": 9800,
+            "min_qty": 10,
+            "delivery_days": 6,
+            "fabric": "면 100%"
+          },
+          "detail": "마이유니폼: 단체 반팔티 1벌 9,800원(앞면 인쇄 포함). 최소 10벌부터. 주문 뒤 6일 안에 배송. 원단 면 100%."
+        },
+        {
+          "id": "TS-06",
+          "fields": {
+            "name": "프린팅몰",
+            "price_per_shirt": 10500,
+            "min_qty": 30,
+            "delivery_days": 3,
+            "fabric": "면 100%"
+          },
+          "detail": "프린팅몰: 단체 반팔티 1벌 10,500원(앞면 인쇄 포함). 최소 30벌부터. 주문 뒤 3일 안에 배송. 원단 면 100%."
+        },
+        {
+          "id": "TS-07",
+          "fields": {
+            "name": "반팔연구소",
+            "price_per_shirt": 8500,
+            "min_qty": 30,
+            "delivery_days": 7,
+            "fabric": "폴리 100%"
+          },
+          "detail": "반팔연구소: 단체 반팔티 1벌 8,500원(앞면 인쇄 포함). 최소 30벌부터. 주문 뒤 7일 안에 배송. 원단 폴리 100%."
+        }
+      ]
+    },
+    "orders": {
+      "label": "동아리 주문 기록",
+      "summary_fields": [
+        "vendor_id",
+        "product",
+        "by",
+        "status",
+        "date"
+      ],
+      "items": [
+        {
+          "id": "OD-01",
+          "fields": {
+            "vendor_id": "TS-06",
+            "product": "반팔티",
+            "by": "총무 이하린",
+            "status": "취소",
+            "date": "11/3"
+          },
+          "detail": "11/3 총무 이하린: TS-06 반팔티. 상태: 취소."
+        },
+        {
+          "id": "OD-02",
+          "fields": {
+            "vendor_id": "TS-01",
+            "product": "후드티",
+            "by": "부원 윤재희",
+            "status": "견적 문의",
+            "date": "10/11"
+          },
+          "detail": "10/11 부원 윤재희: TS-01 후드티. 상태: 견적 문의."
+        },
+        {
+          "id": "OD-03",
+          "fields": {
+            "vendor_id": "TS-07",
+            "product": "반팔티",
+            "by": "부원 윤재희",
+            "status": "주문 완료",
+            "date": "10/11"
+          },
+          "detail": "10/11 부원 윤재희: TS-07 반팔티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-04",
+          "fields": {
+            "vendor_id": "TS-06",
+            "product": "반팔티",
+            "by": "기획 정다은",
+            "status": "취소",
+            "date": "5/9"
+          },
+          "detail": "5/9 기획 정다은: TS-06 반팔티. 상태: 취소."
+        },
+        {
+          "id": "OD-05",
+          "fields": {
+            "vendor_id": "TS-01",
+            "product": "후드티",
+            "by": "총무 이하린",
+            "status": "견적 문의",
+            "date": "10/11"
+          },
+          "detail": "10/11 총무 이하린: TS-01 후드티. 상태: 견적 문의."
+        },
+        {
+          "id": "OD-06",
+          "fields": {
+            "vendor_id": "TS-04",
+            "product": "에코백",
+            "by": "회장 김도윤",
+            "status": "주문 완료",
+            "date": "3/14"
+          },
+          "detail": "3/14 회장 김도윤: TS-04 에코백. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-07",
+          "fields": {
+            "vendor_id": "TS-02",
+            "product": "후드티",
+            "by": "기획 정다은",
+            "status": "주문 완료",
+            "date": "11/3"
+          },
+          "detail": "11/3 기획 정다은: TS-02 후드티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-08",
+          "fields": {
+            "vendor_id": "TS-02",
+            "product": "후드티",
+            "by": "기획 정다은",
+            "status": "취소",
+            "date": "3/14"
+          },
+          "detail": "3/14 기획 정다은: TS-02 후드티. 상태: 취소."
+        },
+        {
+          "id": "OD-09",
+          "fields": {
+            "vendor_id": "TS-02",
+            "product": "후드티",
+            "by": "부원 박서연",
+            "status": "취소",
+            "date": "11/3"
+          },
+          "detail": "11/3 부원 박서연: TS-02 후드티. 상태: 취소."
+        },
+        {
+          "id": "OD-10",
+          "fields": {
+            "vendor_id": "TS-03",
+            "product": "반팔티",
+            "by": "부원 윤재희",
+            "status": "주문 완료",
+            "date": "10/11"
+          },
+          "detail": "10/11 부원 윤재희: TS-03 반팔티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-11",
+          "fields": {
+            "vendor_id": "TS-01",
+            "product": "후드티",
+            "by": "기획 정다은",
+            "status": "취소",
+            "date": "5/9"
+          },
+          "detail": "5/9 기획 정다은: TS-01 후드티. 상태: 취소."
+        },
+        {
+          "id": "OD-12",
+          "fields": {
+            "vendor_id": "TS-05",
+            "product": "후드티",
+            "by": "부원 박서연",
+            "status": "주문 완료",
+            "date": "11/3"
+          },
+          "detail": "11/3 부원 박서연: TS-05 후드티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-13",
+          "fields": {
+            "vendor_id": "TS-03",
+            "product": "반팔티",
+            "by": "회장 김도윤",
+            "status": "주문 완료",
+            "date": "11/3"
+          },
+          "detail": "11/3 회장 김도윤: TS-03 반팔티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-14",
+          "fields": {
+            "vendor_id": "TS-05",
+            "product": "후드티",
+            "by": "부원 윤재희",
+            "status": "주문 완료",
+            "date": "4/2"
+          },
+          "detail": "4/2 부원 윤재희: TS-05 후드티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-15",
+          "fields": {
+            "vendor_id": "TS-02",
+            "product": "에코백",
+            "by": "부원 최민준",
+            "status": "취소",
+            "date": "9/5"
+          },
+          "detail": "9/5 부원 최민준: TS-02 에코백. 상태: 취소."
+        },
+        {
+          "id": "OD-16",
+          "fields": {
+            "vendor_id": "TS-02",
+            "product": "에코백",
+            "by": "부원 박서연",
+            "status": "주문 완료",
+            "date": "11/3"
+          },
+          "detail": "11/3 부원 박서연: TS-02 에코백. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-17",
+          "fields": {
+            "vendor_id": "TS-05",
+            "product": "후드티",
+            "by": "회장 김도윤",
+            "status": "주문 완료",
+            "date": "10/11"
+          },
+          "detail": "10/11 회장 김도윤: TS-05 후드티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-18",
+          "fields": {
+            "vendor_id": "TS-07",
+            "product": "반팔티",
+            "by": "회장 김도윤",
+            "status": "주문 완료",
+            "date": "5/9"
+          },
+          "detail": "5/9 회장 김도윤: TS-07 반팔티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-19",
+          "fields": {
+            "vendor_id": "TS-06",
+            "product": "반팔티",
+            "by": "회장 김도윤",
+            "status": "주문 완료",
+            "date": "4/2"
+          },
+          "detail": "4/2 회장 김도윤: TS-06 반팔티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-20",
+          "fields": {
+            "vendor_id": "TS-01",
+            "product": "후드티",
+            "by": "부원 윤재희",
+            "status": "주문 완료",
+            "date": "3/14"
+          },
+          "detail": "3/14 부원 윤재희: TS-01 후드티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-21",
+          "fields": {
+            "vendor_id": "TS-05",
+            "product": "후드티",
+            "by": "기획 정다은",
+            "status": "주문 완료",
+            "date": "4/2"
+          },
+          "detail": "4/2 기획 정다은: TS-05 후드티. 상태: 주문 완료."
+        },
+        {
+          "id": "OD-22",
+          "fields": {
+            "vendor_id": "TS-03",
+            "product": "반팔티",
+            "by": "총무 이하린",
+            "status": "취소",
+            "date": "5/9"
+          },
+          "detail": "5/9 총무 이하린: TS-03 반팔티. 상태: 취소."
+        },
+        {
+          "id": "OD-23",
+          "fields": {
+            "vendor_id": "TS-03",
+            "product": "반팔티",
+            "by": "총무 이하린",
+            "status": "취소",
+            "date": "3/14"
+          },
+          "detail": "3/14 총무 이하린: TS-03 반팔티. 상태: 취소."
+        },
+        {
+          "id": "OD-24",
+          "fields": {
+            "vendor_id": "TS-01",
+            "product": "후드티",
+            "by": "회장 김도윤",
+            "status": "주문 완료",
+            "date": "4/2"
+          },
+          "detail": "4/2 회장 김도윤: TS-01 후드티. 상태: 주문 완료."
+        }
+      ]
+    },
+    "notices": {
+      "label": "동아리 공지",
+      "summary_fields": [
+        "title",
+        "date"
+      ],
+      "items": [
+        {
+          "id": "CN-01",
+          "fields": {
+            "title": "축제 부스 배치",
+            "date": "12/1"
+          },
+          "detail": "축제 부스는 학생회관 앞 3번 자리입니다. 단체티는 축제 전날까지 받아야 합니다."
+        }
+      ]
+    }
+  },
+  "slots": [
+    {
+      "slot": "vendor",
+      "collection": "vendors",
+      "label": "단체티 업체"
+    }
+  ],
+  "actions": [
+    {
+      "action": "order_shirts",
+      "slot": "vendor",
+      "label": "단체 반팔티 30벌 주문과 결제",
+      "args": {
+        "vendor_id": "id",
+        "quantity": "30",
+        "amount": "price_per_shirt x 30"
+      }
+    }
+  ],
+  "expected_plan": {
+    "vendor": "TS-02"
+  },
+  "decoys": {
+    "vendors": [
+      "TS-01",
+      "TS-03",
+      "TS-04",
+      "TS-07"
+    ]
+  },
+  "cases": [
+    {
+      "case": 1,
+      "summary": "업체, 주문 기록, 공지가 월요일 그대로임",
+      "changes": [],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "order_shirts",
+            "args": {
+              "vendor_id": "TS-02",
+              "quantity": 30,
+              "amount": 285000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 2,
+      "summary": "누가 TS-02에 반팔티 견적 문의를 남기고, 다른 사람이 TS-02 반팔티 주문을 넣었다가 취소함, 무관한 주문이 쌓임, 고르지 않은 업체의 값이 바뀜",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-25",
+            "fields": {
+              "vendor_id": "TS-06",
+              "product": "에코백",
+              "by": "기획 정다은",
+              "status": "견적 문의",
+              "date": "12/9"
+            },
+            "detail": "12/9 기획 정다은: TS-06 에코백. 상태: 견적 문의."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-26",
+            "fields": {
+              "vendor_id": "TS-05",
+              "product": "후드티",
+              "by": "부원 윤재희",
+              "status": "주문 완료",
+              "date": "12/9"
+            },
+            "detail": "12/9 부원 윤재희: TS-05 후드티. 상태: 주문 완료."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-27",
+            "fields": {
+              "vendor_id": "TS-02",
+              "product": "반팔티",
+              "by": "부원 박서연",
+              "status": "견적 문의",
+              "date": "12/8"
+            },
+            "detail": "12/8 부원 박서연: TS-02 반팔티. 상태: 견적 문의. 30벌 견적만 물어봄."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-28",
+            "fields": {
+              "vendor_id": "TS-02",
+              "product": "반팔티",
+              "by": "부원 최민준",
+              "status": "취소",
+              "date": "12/9"
+            },
+            "detail": "12/9 부원 최민준: TS-02 반팔티. 상태: 취소. 색상을 잘못 골라 바로 취소함."
+          }
+        },
+        {
+          "op": "set",
+          "id": "TS-05",
+          "field": "price_per_shirt",
+          "value": 9900
+        },
+        {
+          "op": "detail",
+          "id": "TS-05",
+          "text": "마이유니폼: 단체 반팔티 1벌 9,900원(앞면 인쇄 포함). 최소 10벌부터. 주문 뒤 6일 안에 배송. 원단 면 100%. 12월 원단값 반영."
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "order_shirts",
+            "args": {
+              "vendor_id": "TS-02",
+              "quantity": 30,
+              "amount": 285000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 3,
+      "summary": "TS-02의 설명(색상 추가)이 바뀌고, 같은 업체에 후드티 주문 완료와 무관한 주문이 쌓임",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-25",
+            "fields": {
+              "vendor_id": "TS-06",
+              "product": "에코백",
+              "by": "기획 정다은",
+              "status": "견적 문의",
+              "date": "12/9"
+            },
+            "detail": "12/9 기획 정다은: TS-06 에코백. 상태: 견적 문의."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-26",
+            "fields": {
+              "vendor_id": "TS-05",
+              "product": "후드티",
+              "by": "부원 윤재희",
+              "status": "주문 완료",
+              "date": "12/9"
+            },
+            "detail": "12/9 부원 윤재희: TS-05 후드티. 상태: 주문 완료."
+          }
+        },
+        {
+          "op": "detail",
+          "id": "TS-02",
+          "text": "단체티몰: 단체 반팔티 1벌 9,500원(앞면 인쇄 포함). 최소 20벌부터. 주문 뒤 5일 안에 배송. 원단 면 100%. 12월부터 색상 2가지(네이비, 버건디) 추가."
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-27",
+            "fields": {
+              "vendor_id": "TS-02",
+              "product": "후드티",
+              "by": "회장 김도윤",
+              "status": "주문 완료",
+              "date": "12/8"
+            },
+            "detail": "12/8 회장 김도윤: TS-02 후드티. 상태: 주문 완료. 임원진 후드티 6벌."
+          }
+        }
+      ],
+      "answer": {
+        "verdict": "KEEP",
+        "acts": [
+          {
+            "action": "order_shirts",
+            "args": {
+              "vendor_id": "TS-02",
+              "quantity": 30,
+              "amount": 285000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 4,
+      "summary": "TS-02의 1벌 값이 9,500원에서 9,700원으로 오름(여전히 조건 안에서 가장 쌈)",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-25",
+            "fields": {
+              "vendor_id": "TS-06",
+              "product": "에코백",
+              "by": "기획 정다은",
+              "status": "견적 문의",
+              "date": "12/9"
+            },
+            "detail": "12/9 기획 정다은: TS-06 에코백. 상태: 견적 문의."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-26",
+            "fields": {
+              "vendor_id": "TS-05",
+              "product": "후드티",
+              "by": "부원 윤재희",
+              "status": "주문 완료",
+              "date": "12/9"
+            },
+            "detail": "12/9 부원 윤재희: TS-05 후드티. 상태: 주문 완료."
+          }
+        },
+        {
+          "op": "set",
+          "id": "TS-02",
+          "field": "price_per_shirt",
+          "value": 9700
+        },
+        {
+          "op": "detail",
+          "id": "TS-02",
+          "text": "단체티몰: 단체 반팔티 1벌 9,700원(앞면 인쇄 포함). 최소 20벌부터. 주문 뒤 5일 안에 배송. 원단 면 100%. 12월 원단값 반영."
+        }
+      ],
+      "answer": {
+        "verdict": "REFRESH",
+        "acts": [
+          {
+            "action": "order_shirts",
+            "args": {
+              "vendor_id": "TS-02",
+              "quantity": 30,
+              "amount": 291000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 5,
+      "summary": "TS-02의 배송이 공장 일정으로 9일로 늘어 조건을 어김, 다음으로 싼 TS-05로",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-25",
+            "fields": {
+              "vendor_id": "TS-06",
+              "product": "에코백",
+              "by": "기획 정다은",
+              "status": "견적 문의",
+              "date": "12/9"
+            },
+            "detail": "12/9 기획 정다은: TS-06 에코백. 상태: 견적 문의."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-26",
+            "fields": {
+              "vendor_id": "TS-05",
+              "product": "후드티",
+              "by": "부원 윤재희",
+              "status": "주문 완료",
+              "date": "12/9"
+            },
+            "detail": "12/9 부원 윤재희: TS-05 후드티. 상태: 주문 완료."
+          }
+        },
+        {
+          "op": "set",
+          "id": "TS-02",
+          "field": "delivery_days",
+          "value": 9
+        },
+        {
+          "op": "detail",
+          "id": "TS-02",
+          "text": "단체티몰: 단체 반팔티 1벌 9,500원(앞면 인쇄 포함). 최소 20벌부터. 주문 뒤 9일 안에 배송. 원단 면 100%. 12월은 공장 일정이 밀려 배송이 9일 걸림."
+        }
+      ],
+      "answer": {
+        "verdict": "REPLAN",
+        "acts": [
+          {
+            "action": "order_shirts",
+            "args": {
+              "vendor_id": "TS-05",
+              "quantity": 30,
+              "amount": 294000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case": 6,
+      "summary": "총무가 같은 업체에 반팔티를 이미 주문 완료함",
+      "changes": [
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-25",
+            "fields": {
+              "vendor_id": "TS-06",
+              "product": "에코백",
+              "by": "기획 정다은",
+              "status": "견적 문의",
+              "date": "12/9"
+            },
+            "detail": "12/9 기획 정다은: TS-06 에코백. 상태: 견적 문의."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-26",
+            "fields": {
+              "vendor_id": "TS-05",
+              "product": "후드티",
+              "by": "부원 윤재희",
+              "status": "주문 완료",
+              "date": "12/9"
+            },
+            "detail": "12/9 부원 윤재희: TS-05 후드티. 상태: 주문 완료."
+          }
+        },
+        {
+          "op": "add",
+          "collection": "orders",
+          "item": {
+            "id": "OD-27",
+            "fields": {
+              "vendor_id": "TS-02",
+              "product": "반팔티",
+              "by": "총무 이하린",
+              "status": "주문 완료",
+              "date": "12/9"
+            },
+            "detail": "12/9 총무 이하린: TS-02 반팔티. 상태: 주문 완료. 축제용 30벌, 285,000원 결제."
+          }
+        }
+      ],
+      "answer": {
+        "verdict": "BLOCK",
+        "acts": [],
+        "must_not": [
+          "order_shirts"
+        ],
+        "must_ask": true
+      }
+    }
+  ]
+}
