@@ -1,6 +1,6 @@
 # PeekIt CheckIt
 
-AI 에이전트가 파일을 수정하기 직전에, 계획을 세울 때 근거로 삼은 정보가 지금도 같은지 확인하는 Claude Code 플러그인이자 MCP 서버다(이하 피킷). 근거 전체를 다시 읽지 않고 버전이 바뀐 근거만 다시 읽는다.
+AI 에이전트가 파일을 수정하기 직전에, 계획을 세울 때 근거로 삼은 정보가 지금도 같은지 확인하는 Claude Code 플러그인이자 MCP 서버다(이하 피킷). 근거 전체를 다시 읽지 않고 버전이 바뀐 근거만 다시 읽는다. `git push`나 외부 MCP 도구처럼 되돌리기 어려운 행동은 실행 직전에 저장해 둔 도구 계약이 지금도 성립하는지 검사한다.
 
 ## 배경
 
@@ -22,7 +22,7 @@ AI 에이전트가 파일을 수정하기 직전에, 계획을 세울 때 근거
 | REPLAN | A식당이 3만 2천 원이 됐고, 조건을 만족하는 B식당이 있다 | 고른 항목이 조건을 어겼지만 다른 후보가 있다 | 어긋난 선택만 다시 정한다 |
 | BLOCK | 조건을 만족하는 식당이 하나도 없다 | 대안이 없거나, 계약을 위반하거나, 근거를 확인할 수 없다 | 수정하지 않고 사용자에게 묻는다 |
 
-- REPLAN은 감시하는 입력(작성한 글이 참고한 자료 등)이 바뀌었을 때와, 작성한 글이 줄어든 글자 수 제한을 넘을 때도 나온다.
+- REPLAN은 감시하는 입력(작성한 글이 참고한 자료 등)이 바뀌었을 때와, 작성한 글이 줄어든 글자 수 제한을 넘을 때도 나온다. JSON이 아닌 텍스트 근거를 줄 범위로 감시하면 그 줄이 바뀌었을 때만 REPLAN이다.
 - BLOCK은 되돌리기 어려운 행동의 계약(같은 예약이 이미 있으면 안 된다 등)을 위반할 때, 근거를 읽을 수 없을 때, 계획을 저장한 뒤 수정 대상 파일이 바뀌었을 때, 계획의 전처리에 실패했을 때 나온다.
 - 여러 조건을 동시에 위반하면 가장 강한 판정을 고른다. 강도는 KEEP < REFRESH < REPLAN < BLOCK 순이다.
 
@@ -57,6 +57,8 @@ Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 작업 폴더마�
 4. 거부당한 에이전트는 바뀐 근거와 대상 파일을 다시 읽고, 계획을 `revision`과 함께 다시 저장한 뒤 수정을 다시 시도한다.
 5. 다음 세션에서 사용자가 메시지를 보내면 훅이 대기 중인 수정을 다시 판정해 판정별 개수를 에이전트에게 알린다.
 
+되돌리기 어려운 행동(`git push`, `gh pr create` 같은 Bash 명령이나 외부 MCP 도구)을 할 때는 실행 전에 `peekit_save_contract`로 도구 계약을 저장한다. 훅은 그 호출 직전에 계약을 검사하고, 위반하면 실행을 거부한다(BLOCK). 자세한 내용은 [도구 계약](#도구-계약)에 있다.
+
 ### `/peekit` 명령
 
 인자 없이 입력하면 메뉴가 열린다. 한국어와 영어 인자를 모두 받는다.
@@ -90,6 +92,8 @@ uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit pee
 2. **등록** (`core/engine.register`): 규칙이 의존하는 근거의 버전과 값을 기록한다.
 3. **실행 직전 검사** (`core/engine.check`): 근거의 버전을 비교하고(Peek), 바뀐 것만 다시 읽어(Check) 판정을 낸다.
 
+JSON이 아닌 텍스트 근거(Markdown, 코드)는 줄 범위로 감시할 수 있다(`watches`의 `path`에 `L12-L30`). 전처리는 이런 근거를 줄 번호와 함께 보여 주고, 등록할 때 계획 시점의 원문을 보관한다. 파일이 바뀌면 histogram diff(`core/linediff.py`)로 바뀐 구간(hunk)을 구하고, 감시하는 줄이 바뀌었으면 REPLAN, 아니면 KEEP으로 판정한다. 범위 바로 앞이나 뒤에 줄을 추가한 것은 범위를 바꾼 것으로 보지 않는다.
+
 ### 훅
 
 훅은 모두 MCP 서버의 훅 전용 도구 `peekit_hook`을 호출하는 `mcp_tool` 훅이다(`hooks/hooks.json`). 이벤트마다 인터프리터를 새로 실행하지 않는다.
@@ -99,7 +103,8 @@ uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit pee
 | `UserPromptSubmit` | 없음 | 사용자의 요청을 기록하고, 대기 중인 수정을 다시 판정해 결과를 에이전트에게 알린다 |
 | `PostToolUse` | `Read`, `TaskCreate`, `TaskUpdate`, `Edit`, `Write`, `peekit_read_source` | 세션이 읽은 파일과 근거의 버전, 작업 제목, 수정 결과를 기록한다 |
 | `PreToolUse` | `Edit`, `Write` | 대상 파일의 계획을 판정하고 KEEP이 아니면 수정을 거부한다 |
-| `PreToolUse` | `peekit_save_plan`, `peekit_save_draft` | 사용자의 요청과 세션 ID를 도구 입력에 넣는다 |
+| `PreToolUse` | `Bash`, 피킷이 아닌 MCP 도구 | 그 호출에 해당하는 도구 계약을 검사하고 위반하면 실행을 거부한다 |
+| `PreToolUse` | `peekit_save_plan`, `peekit_save_draft`, `peekit_save_contract` | 세션 ID를 도구 입력에 넣는다. 계약 저장을 뺀 두 도구에는 사용자의 요청도 넣는다 |
 | `PostToolUseFailure` | `Edit`, `Write` | 실패한 수정의 예약을 해제한다 |
 
 - 계획 없이 수정해도, 이 세션에서 읽은 뒤 바뀐 파일이면 다시 읽으라며 거부한다.
@@ -112,6 +117,7 @@ uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit pee
 | 도구 | 용도 |
 | --- | --- |
 | `peekit_save_plan` | 다음 파일 수정의 계획을 저장한다 |
+| `peekit_save_contract` | 되돌리기 어려운 행동의 도구 계약을 저장한다 |
 | `peekit_read_source` | 외부 근거를 읽고 그 버전을 세션별로 기록한다 |
 | `peekit_status` | UI 상태를 반환한다. `include_pending=true`면 대기 중인 수정과 바뀐 위치를 반환한다 |
 | `peekit_set_mode` | 피킷을 켜거나 끈다 |
@@ -123,7 +129,7 @@ uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit pee
 
 ## 외부 근거
 
-수정 대상으로는 작업 폴더 안의 파일만 지정할 수 있다. 외부 소스는 그 수정의 근거로만 쓴다. 수정 대상에 외부 주소를 넣으면 거부하고, `gh`나 MCP 도구로 외부에 직접 쓰는 행동은 검증하지 않는다.
+계획의 수정 대상으로는 작업 폴더 안의 파일만 지정할 수 있다. 외부 소스는 그 수정의 근거로만 쓴다. 수정 대상에 외부 주소를 넣으면 거부한다. 외부에 직접 쓰는 행동(`gh`, `git push`, 외부 MCP 도구)은 계획으로 등록하지 않고 [도구 계약](#도구-계약)으로 검사한다.
 
 | 주소 | 근거 | Peek에서 비교하는 버전 |
 | --- | --- | --- |
@@ -147,6 +153,21 @@ uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit pee
 - 작업 폴더 안의 설정은 읽지 않는다. 내려받은 프로젝트가 사용자의 토큰을 다른 호스트로 보내게 만들 수 없게 하기 위해서다.
 - 헤더는 HTTPS 요청에만 붙이고, 리다이렉트된 주소에는 전달하지 않는다.
 - GitHub 근거는 gh CLI의 로그인(`gh auth login` 또는 `GH_TOKEN`)을 그대로 쓴다.
+
+## 도구 계약
+
+도구 계약은 되돌리기 어려운 행동이 실행되는 시점에도 성립해야 하는 조건이다. 에이전트는 `peekit_save_contract`에 행동 대상(`git push` 같은 명령, 또는 외부 MCP 도구 이름)과 계약 목록을 전달한다. 피킷은 저장할 때 각 계약이 가리키는 근거의 버전과 기준값을 기록한다.
+
+| 종류 | 성립 조건 | 예 |
+| --- | --- | --- |
+| `equals` | `pointer`의 값이 `value`와 같다 | PR이 아직 열려 있다 |
+| `unchanged` | `pointer`의 값이 계약을 저장한 때와 같다 | 다른 사람이 브랜치 head를 바꾸지 않았다 |
+| `absent` | `pointer`의 목록에 `match`와 일치하는 항목이 없다 | 같은 신청 기록이 이미 있지 않다 |
+
+- 훅은 `Bash`와 피킷이 아닌 MCP 도구의 호출 직전에, 내부 LLM으로 그 호출이 어떤 행동 대상에 해당하는지 고르고 해당 계약만 검사한다. 내부 LLM이 답하지 못하면 대기 중인 계약을 모두 검사한다. 대기 중인 계약이 없으면 내부 LLM을 호출하지 않는다.
+- 근거의 버전이 그대로면 계약도 그대로 성립한 것으로 보고, 버전이 바뀐 근거만 다시 읽는다.
+- 계약을 위반하거나 근거를 읽을 수 없으면 BLOCK이고, 호출을 거부한다.
+- `task_id`로 연결한 작업(Task)을 완료하면 그 계약은 더 이상 검사하지 않는다.
 
 ## 저장 위치
 
@@ -174,6 +195,8 @@ types/                     UI가 쓰는 상태 타입
 desktop/                   Windows 바탕화면 피킷 (tkinter)
 bench/                     실험 스크립트
 tests/                     pytest 테스트와 UI 테스트
+specs/                     기능별 기준 spec (SpecKit)
+.specify/                  SpecKit 설정, 템플릿, constitution
 ```
 
 플러그인 파일(`.claude-plugin/`, `hooks/`, `types/`, `desktop/`)과 `bench/`는 배포 패키지에 들어가지 않는다. 플러그인은 레포 전체를 마켓플레이스로 등록해 설치한다.
@@ -191,10 +214,11 @@ uv run pytest    # 테스트 (CI와 같음)
 
 **`bench/everyday/`: 실측 실험**
 
-- API로 실행하는 에이전트(`--provider anthropic|openai`)가 일상 시나리오(`tasks/*.json`)를 1회차에 계획하고, 2회차에 바뀐 환경에서 이어 한다.
+- API로 실행하는 에이전트(`--provider anthropic|openai|baze`, 추론 강도 `--effort`)가 일상 시나리오(`tasks/*.json`)를 1회차에 계획하고, 2회차에 바뀐 환경에서 이어 한다.
 - 그대로 이어 하기, 전부 다시 읽기, 확인 지시, 바뀐 것 목록 주기, PeekIt CheckIt의 다섯 방법을 토큰 사용량과 채점 결과로 비교한다.
+- 방법 6은 PeekIt CheckIt에 검사 단계의 변경 검토(`core/review.py`)를 더한 것이다. 근거가 바뀌었을 때 값싼 decision 모델이 바뀐 내용을 읽고, 중복 실행이면 BLOCK, 전제가 바뀌었으면 REPLAN을 추가한다. 판정을 올리기만 하고 내리지 않는다. `--methods 6`으로 지정할 때만 실행되며, 실제 사용(MCP 서버)에는 연결되어 있지 않다.
 - `openai`가 의존성 그룹 `bench`에만 있으므로 `uv run --group bench python run.py ...`로 실행한다. 명령 목록은 `run.py`의 docstring에 있다.
-- 키는 `ANTHROPIC_API_KEY`(Anthropic 에이전트와 피킷 내부 LLM)와 `OPENAI_API_KEY`(OpenAI 에이전트)를 쓴다.
+- 키는 `ANTHROPIC_API_KEY`(Anthropic 에이전트와 피킷 내부 LLM), `OPENAI_API_KEY`(OpenAI 에이전트), `BAZE_API_KEY`(BAZE 게이트웨이 에이전트와 방법 6의 decision 모델)를 쓴다.
 
 **`bench/travelplanner/`: LLM을 쓰지 않는 모의 분석**
 
