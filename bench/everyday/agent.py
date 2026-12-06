@@ -47,6 +47,7 @@ PRICES: dict[str, list[tuple[int | None, tuple[float, float, float, float]]]] = 
     # BAZE 게이트웨이 /models의 pricing (2026-12-06 확인)
     "qwen3.8-flash": [(None, (0.15, 0.0, 0.03, 0.47))],
     "glm-5.3-flash": [(None, (0.15, 0.0, 0.03, 0.50))],
+    "gpt-6-luna-decisions": [(None, (0.10, 0.0, 0.0, 0.0))],   # 검사 단계 변경 검토(입력만 과금)
 }
 
 
