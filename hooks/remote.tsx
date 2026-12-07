@@ -1,11 +1,12 @@
 // 원격 화면(VS Code 창, 데스크톱 앱): 말풍선 그림 한 장과 그 아래 버튼 줄.
 
 import type { CoreView, ModelState, Settings, UiState } from '../types'
-import { closeAll, cycleSkin, cycleTint, openMenu, setPanel, toggleLayout, toggleMenu } from './actions'
+import { closeAll, cycleSkin, cycleTint, openMenu, setPanel, toggleLayout } from './actions'
 import { bubbleSvg } from './bubble-svg'
 import type { SvgRow } from './bubble-svg'
 import { TONE, isActive, moodOf } from './contract'
 import { T } from './copy'
+import { toggleDeskAuto } from './desk'
 import { comma, lineOf, usdText } from './format'
 import { connect, openPractice, practice, runAction, toggleUse } from './link'
 import { menuItems, menuTitle, pressItem } from './menu'
@@ -41,11 +42,13 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
   }
   if (ui.panel === 'decorate') {
     const sk = skinById(s.skin)
+    const deskOff = ui.deskOff ?? false
     return {
       rows: [
         { k: 'title', text: T.decorate.title },
         { k: 'text', text: `${T.decorate.skin} ${SKINS.indexOf(sk) + 1}/${SKINS.length}  ${sk.name}` },
         { k: 'text', text: `${T.decorate.tint} ${TINT_NAMES[s.tint]}   ${T.decorate.layout} ${s.layout === 'list' ? T.decorate.list : T.decorate.bubble}`, dim: true },
+        { k: 'text', text: `${T.decorate.desk} ${deskOff ? T.decorate.off : T.decorate.on}`, dim: true },
       ],
       btns: [
         { key: 'skin-prev', hotkey: '1', label: T.btn.prev, style: 'secondary', run: () => cycleSkin($, -1) },
@@ -54,6 +57,7 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
         { key: 'layout', hotkey: '4', label: T.btn.layout, style: 'plain', run: () => toggleLayout($) },
         ...(core.link !== 'on' || core.status?.practice
           ? [{ key: 'practice', hotkey: '5', label: T.btn.preview, style: 'plain' as const, run: () => openPractice($) }] : []),
+        { key: 'desk-auto', hotkey: '6', label: T.btn.deskAuto(deskOff), style: 'plain', run: () => toggleDeskAuto($) },
         { key: 'done', hotkey: '0', label: T.btn.done, style: 'plain', run: () => closeAll($) },
       ],
     }
@@ -69,36 +73,30 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
     btns.push(close)
     return { rows: [{ k: 'title', text: T.practice.title }, { k: 'text', text: T.practice.note, dim: true }], btns }
   }
-  if (ui.menu) {
+  // 사용 중이 아니면 메뉴가 기본 화면이다
+  if (ui.menu || !isActive(core)) {
     if (s.layout === 'list') return null
-    const btns = menuItems(core).map((it, i) => ({
+    const btns = menuItems(core, ui.menu).map((it, i) => ({
       key: it.key, hotkey: it.hotkey, label: it.label, style: i === 0 ? 'primary' : i === 1 ? 'secondary' : 'plain', run: () => pressItem($, it.key),
     }))
     return { rows: [{ k: 'title', text: menuTitle(core) }], btns }
   }
-  if (isActive(core)) {
-    const sk = skinById(s.skin)
-    if (!sk.bubble) return null
-    const st = core.status!
-    const v = st.verdict
-    const chips = [{ text: T.name, bg: BURGUNDY }]
-    if (v) chips.push({ text: v.code, bg: TONE[v.code].bg })
-    const head = v ? v.title : st.mode === 'checking' ? T.status.checking : T.status.watching
-    const rows: SvgRow[] = [{ k: 'chips', chips, title: head }, { k: 'text', text: lineOf(core) }]
-    const sv = st.savings
-    if (sv.checks && sv.tokens !== null) {
-      rows.push({ k: 'hero', text: T.save.hero(comma(sv.tokens)), amount: sv.usd !== undefined ? T.save.coin(usdText(sv.usd)) : undefined })
-    } else rows.push({ k: 'text', text: T.save.empty, dim: true })
-    const btns: RemoteBtn[] = st.actions.map((a, i) => ({ key: `act-${a.id}`, hotkey: String(i + 1), label: a.label, style: a.style, run: () => runAction($, a.id) }))
-    if (sv.checks) btns.push({ key: 'savings', hotkey: String(btns.length + 1), label: T.btn.savings, style: 'plain', run: () => setPanel($, 'savings') })
-    btns.push({ key: 'menu', hotkey: String(btns.length + 1), label: T.btn.menu, style: 'plain', run: () => openMenu($) })
-    return { rows, btns }
-  }
-  // 연결 전이나 쉬는 중: 원격 화면은 피킷 그림을 못 누르니 버튼으로 부른다
-  return {
-    rows: [{ k: 'title', text: core.link === 'on' ? lineOf(core) : T.line.sleepRemote }],
-    btns: [{ key: 'call', hotkey: '1', label: T.btn.call, style: 'primary', run: () => toggleMenu($) }],
-  }
+  const sk = skinById(s.skin)
+  if (!sk.bubble) return null
+  const st = core.status!
+  const v = st.verdict
+  const chips = [{ text: T.name, bg: BURGUNDY }]
+  if (v) chips.push({ text: v.code, bg: TONE[v.code].bg })
+  const head = v ? v.title : st.mode === 'checking' ? T.status.checking : T.status.watching
+  const rows: SvgRow[] = [{ k: 'chips', chips, title: head }, { k: 'text', text: lineOf(core) }]
+  const sv = st.savings
+  if (sv.checks && sv.tokens !== null) {
+    rows.push({ k: 'hero', text: T.save.hero(comma(sv.tokens)), amount: sv.usd !== undefined ? T.save.coin(usdText(sv.usd)) : undefined })
+  } else rows.push({ k: 'text', text: T.save.empty, dim: true })
+  const btns: RemoteBtn[] = st.actions.map((a, i) => ({ key: `act-${a.id}`, hotkey: String(i + 1), label: a.label, style: a.style, run: () => runAction($, a.id) }))
+  if (sv.checks) btns.push({ key: 'savings', hotkey: String(btns.length + 1), label: T.btn.savings, style: 'plain', run: () => setPanel($, 'savings') })
+  btns.push({ key: 'menu', hotkey: String(btns.length + 1), label: T.btn.menu, style: 'plain', run: () => openMenu($) })
+  return { rows, btns }
 }
 
 /** 절약 현황 말풍선 줄: 큰 글씨 + 금화 배지, 앞으로 더 쓸 수 있는 양, 이번 주 한도 게이지 */

@@ -36,7 +36,7 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 
 **Why this priority**: 터미널을 보지 않아도 판정을 알 수 있게 하는 것이 이 기능의 목적이다.
 
-**Independent Test**: 수동 시험. WSL 안의 Claude Code에서 `/peekit 바탕화면`으로 띄운 뒤, 실제 서버와 연결하지 않은 상태(또는 가짜 서버, 004 US5)에서 연습 장면(KEEP, REFRESH, REPLAN, BLOCK)을 바꿔 표정과 말풍선을 확인한다. 실제 서버에 연결된 상태에서는 연습 장면으로 들어갈 수 없다.
+**Independent Test**: 수동 시험. Windows나 WSL 안의 Claude Code에서 `/peekit 바탕화면`으로 띄운 뒤, 실제 서버와 연결하지 않은 상태(또는 가짜 서버, 004 US5)에서 연습 장면(KEEP, REFRESH, REPLAN, BLOCK)을 바꿔 표정과 말풍선을 확인한다. 실제 서버에 연결된 상태에서는 연습 장면으로 들어갈 수 없다.
 
 **Acceptance Scenarios**:
 
@@ -64,18 +64,22 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 
 ### User Story 3 - 띄우고 옮기고 끈다 (Priority: P3)
 
-`/peekit 바탕화면`이나 메뉴로 띄운다. 끌어서 옮기고(위치는 다음에도 유지), 마우스를 올리면 웃고, 오른쪽 클릭 메뉴의
-"피킷 끄기"로 끈다.
+사람이 보는 화면(터미널, VS Code 창, 데스크톱 앱)이 붙은 Claude Code 세션이 로드되면 저절로 뜬다. `/peekit 바탕화면`이나
+메뉴로도 띄운다. 끌어서 옮기고(위치는 다음에도 유지), 마우스를 올리면 웃고, 오른쪽 클릭 메뉴의 "피킷 끄기"로 끈다.
+플러그인 꾸미기 패널의 자동 띄우기 켜기/끄기도 같은 꺼짐 표시(`pet_off.json`)를 쓴다(008).
 
 **Why this priority**: 기본 조작이다.
 
-**Independent Test**: 수동 시험.
+**Independent Test**: 띄우기와 자동 띄우기는 `tests/peekit.test.tsx`, 창 조작은 수동 시험.
 
 **Acceptance Scenarios**:
 
 1. **Given** 이미 떠 있음, **When** 다시 띄우면, **Then** 하나만 남는다(이름 있는 mutex `PeekItDesktopPet`).
 2. **Given** 사람이 "피킷 끄기"로 끔, **When** 플러그인이 저절로 띄우려 하면, **Then** `pet_off.json`을 보고 띄우지 않는다. 사람이 다시 띄우면 `pet_off.json`을 `{"off": false}`로 바꾼다.
 3. **Given** `pet.json` 신호가 6초 안에 있음, **When** 플러그인이 저절로 띄우려 하면, **Then** 이미 떠 있다고 보고 그냥 둔다.
+4. **Given** 터미널에서 시작한 세션, 또는 나중에 VS Code 창이나 데스크톱 앱이 붙은 세션, **When** 로드되거나 붙으면, **Then** 1초 안에 저절로 띄운다. 화면이 없는 실행(`claude -p`)이나 휴대폰만 붙은 세션에서는 띄우지 않는다. 플러그인을 다시 불러오면 이미 붙어 있는 화면으로 판단한다.
+5. **Given** 꾸미기 패널, **When** 자동 띄우기를 끄면, **Then** `pet_off.json`을 `{"off": true}`로 쓴다. 지금 떠 있는 피킷은 닫지 않는다. 다시 켜면 `{"off": false}`로 바꾸고, 떠 있지 않으면 바로 띄운다.
+6. **Given** Windows에 uv가 없거나 Windows와 WSL이 아닌 OS, **When** 사람이 띄우려 하면, **Then** 띄우지 않고 그 이유를 알린다.
 
 ---
 
@@ -89,11 +93,12 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 
 ### Functional Requirements
 
-- **FR-001**: 바탕화면 피킷은 Windows Python(tkinter)으로 돌고, 투명 창에 피킷 그림을 그려야 한다.
+- **FR-001**: 바탕화면 피킷은 Windows 쪽 uv가 실행하는 uv 관리 Python(tkinter)으로 돌고, 투명 창에 피킷 그림을 그려야 한다. Windows와 WSL 모두 같은 방식으로 띄운다(`uv run --no-project --managed-python --gui-script`, 콘솔 없는 `uvw`가 없으면 `uv`를 숨긴 창으로). 프로젝트 가상환경은 쓰지 않는다. WSL의 플러그인 폴더 가상환경은 Linux MCP 서버의 것이다.
 - **FR-002**: 플러그인과는 `.peekit-desktop/` 폴더의 JSON 파일로만 이야기하고, MCP 서버를 직접 부르지 않아야 한다.
 - **FR-003**: 판정 규칙을 갖지 않는다. 표정은 플러그인이 `state.json`에 적어 준 `mood`를 그대로 쓰고, 스스로 바꾸는 것은 마우스를 올렸을 때(`smile`)와 플러그인이 꺼져 있을 때(깨어 있으면 `idle`, 아니면 `sleep`)뿐이다.
 - **FR-004**: 한 사용자 세션에 하나만 떠야 한다.
 - **FR-005**: 사람이 끈 상태(`pet_off.json`)를 플러그인의 자동 띄우기보다 우선해야 한다.
+- **FR-006**: 바탕화면 피킷은 띄운 Claude Code 세션이나 플러그인을 다시 불러오는 것과 상관없이 떠 있어야 한다. 플러그인은 PowerShell `Start-Process`로 세션과 떼어 띄운다.
 
 ### Key Entities
 
@@ -108,11 +113,13 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 
 ## Assumptions
 
-- 사용자는 Windows에서 Claude Code를 WSL 안에서 돌린다.
-- Windows에 Python 런처(`pyw`)와 tkinter가 있다.
+- 사용자는 Windows에서 Claude Code를 바로 돌리거나 WSL 안에서 돌린다.
+- Windows 쪽 `PATH`에 uv가 있다. WSL에서 쓸 때도 Windows에 uv를 설치한다.
+- WSL에서 Windows의 PowerShell을 부를 수 있다.
 
 ## 알려진 불일치
 
-- **WSL에만 맞춰진 실행**: 플러그인은 `wslpath -w`로 경로를 바꾸고 `powershell.exe`로 `pyw`를 띄운다(`launchDesk`). Windows에서 Claude Code를 바로 돌리면 `wslpath`가 없어 띄우지 못하고, macOS와 Linux 데스크톱은 지원하지 않는다. constitution의 "Windows와 WSL 양쪽"에 못 미친다.
-- **자동 시험 없음**: 이 기능을 다루는 자동 테스트가 없다.
+- **Linux와 macOS 미지원**: 바탕화면 피킷은 Windows와 WSL에서만 뜬다. 창이 Windows 전용 기능(색 하나를 투명하게 하는 창, 이름 있는 mutex, 글꼴 등록, `os.startfile`)에 기댄다. constitution 개발 제약의 "Windows와 Linux(WSL 포함) 양쪽"에서 네이티브 Linux는 빠져 있다.
+- **띄운 뒤의 실패는 모름**: 플러그인은 `Start-Process`가 돌아오면 띄운 것으로 본다. uv 관리 Python을 처음 받다가 실패하는 것처럼 그 뒤에 생긴 실패는 알리지 못한다.
+- **창 자체의 자동 시험 없음**: `desktop/peekit_pet.pyw`를 다루는 자동 테스트가 없다. 플러그인 쪽 띄우기와 자동 띄우기만 `tests/peekit.test.tsx`가 다룬다.
 - **절약량 게이지**: 004와 같이 예시 비율(사용량 40%, 절약량 22%)을 그린다.

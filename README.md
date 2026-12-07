@@ -35,6 +35,7 @@ AI 에이전트가 파일을 수정하거나 되돌리기 어려운 명령을 �
 - `PATH`에 설치된 [uv](https://docs.astral.sh/uv/)
 - 계획에서 확인할 조건을 추출할 내부 모델. 설치한 뒤 피킷 패널의 `모델 설정`에서 고른다. Claude Code 세션 모델을 고르면 키가 필요 없고, API 제공자를 고르면 사용자 상태 폴더의 `.env`나 환경변수에 `ANTHROPIC_API_KEY` 또는 `OPENAI_API_KEY`를 둔다
 - GitHub 근거를 사용할 때만 로그인된 `gh` CLI
+- 바탕화면 피킷은 Windows와 WSL에서만 뜨며, Windows 쪽 `PATH`에 uv가 있어야 한다. WSL에서 Claude Code를 쓸 때도 Windows에 uv를 따로 설치한다
 
 ### 플러그인 설치
 
@@ -71,9 +72,9 @@ Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 작업 폴더마�
 | `패널`, `pane` | 큰 피킷과 판정 기록을 표시하는 옆 패널 열기 |
 | `연결`, `connect` | MCP 서버에 연결 |
 | `모델`, `model` | 내부 모델의 제공자와 모델 고르기, 연결 시험 |
-| `꾸미기`, `skin` | 입력창 디자인과 피킷 색 선택 |
+| `꾸미기`, `skin` | 입력창 디자인과 피킷 색 선택, 바탕화면 피킷 자동 띄우기 켜고 끄기 |
 | `연습`, `practice` | 서버 연결 전 예시 데이터로 네 판정 장면 미리 보기 |
-| `바탕화면`, `desktop` | Windows 바탕화면에 피킷 표시 |
+| `바탕화면`, `desktop` | Windows 바탕화면에 피킷 표시 (Windows, WSL) |
 | `도움말`, `help` | 도움말 열기 |
 | `처음부터`, `reset` | 연결을 끊고 초기 상태로 되돌리기 (선택한 디자인 유지) |
 

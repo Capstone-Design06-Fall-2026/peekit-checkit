@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { CONTRACT, moodOf, parseStatus } from '../hooks/contract'
+import { startCommand } from '../hooks/desk'
 import { setAwaitPress, setBandDrawn } from '../hooks/register'
 import { MOODS, raster, size } from '../hooks/sprite'
 
@@ -83,23 +84,32 @@ test('검증 서버 상태 해석: 모르는 값은 버리고 기본값을 채�
   expect(moodOf({ link: 'off', status: null })).toBe('sleep')
 })
 
-test('연결 전: 잠든 피킷과 피킷 부르기 버튼', async $ => {
+test('연결 전: 띠에 바로 M2 말풍선 메뉴, 큰 버튼은 연결하기와 사용하기, 피킷은 그림', async $ => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /저를 누르면 메뉴가 열려요/ }))?.text).toBe('저를 누르면 메뉴가 열려요')
-  expect(await ui.find({ type: 'Button', key: 'call' })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'peekit-sprite' })).toBeTruthy()
-  await ui.unmount()
-})
-
-test('피킷을 누르면 M2 말풍선 메뉴, 큰 버튼은 연결하기와 사용하기', async $ => {
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'peekit-sprite' })
   expect((await ui.find({ type: 'Text', text: /피킷을 연결할까요/ }))?.text).toBe('피킷을 연결할까요?')
   const first = await ui.find({ type: 'Button', key: 'connect' })
   expect(first?.props.hotkey).toBe('1')
   // M2: 큰 버튼 두 개는 연결하기와 사용하기
   expect((await ui.find({ type: 'Button', key: 'use' }))?.props.hotkey).toBe('2')
-  expect(await ui.find({ type: 'Button', key: 'close' })).toBeTruthy()
+  // 메뉴가 기본 화면이라 닫기가 없고, 피킷 그림은 누르는 버튼이 아니다
+  expect(await ui.find({ type: 'Button', key: 'close' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'peekit-sprite' })).toBeFalsy()
+  expect(await ui.find({ key: 'peekit-sprite' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('사용 중에는 메뉴 버튼으로 메뉴를 열고, 닫기로 사용 중 띠로 돌아옴', async ($, on) => {
+  const state = { status: { ...STATUS } as any }
+  fakeEngine(on, state)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'connect' })
+  await ui.press({ key: 'use' })
+  expect(await ui.find({ type: 'Button', key: 'decorate' })).toBeFalsy()
+  await ui.press({ key: 'menu' })
+  expect((await ui.find({ type: 'Text', text: /사용 중이에요/ }))?.text).toBe('사용 중이에요. 무엇을 할까요?')
+  await ui.press({ key: 'close' })
+  expect(await ui.find({ type: 'Button', key: 'decorate' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /실행하기 직전에 바뀐 것만 확인할게요/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -107,7 +117,6 @@ test('연결하기: 퀘스트 세 단계가 끝나고, 사용하기로 켬', asy
   const state = { status: { ...STATUS } as any }
   fakeEngine(on, state)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'peekit-sprite' })
   await ui.press({ key: 'connect' })
   expect((await ui.find({ type: 'Text', text: /연결됐어요/ }))?.text).toBe('연결됐어요! 이제 사용하기를 눌러 보세요')
   await ui.press({ key: 'use' })
@@ -121,7 +130,6 @@ test('판정이 오면 띠에 판정 이름과 피킷 대사', async ($, on) => 
   const state = { status: { ...STATUS } as any }
   fakeEngine(on, state)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'peekit-sprite' })
   await ui.press({ key: 'connect' })
   await ui.press({ key: 'use' })
   await ui.press({ key: 'menu' })
@@ -139,7 +147,6 @@ test('옆 패널: 큰 피킷 칸 그림, 판정, 지난 판정', async ($, on) =
   fakeEngine(on, state)
   on('ui.open', () => ({ value: { isPlaced: true } }))
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await band.press({ key: 'peekit-sprite' })
   await band.press({ key: 'connect' })
   await band.press({ key: 'use' })
   await band.press({ key: 'menu' })
@@ -161,10 +168,15 @@ test('옆 패널: 큰 피킷 칸 그림, 판정, 지난 판정', async ($, on) =
   await pane.unmount()
 })
 
-test('좁은 터미널에서는 한 줄짜리 띠', async $ => {
+test('좁은 터미널에서는 한 줄짜리 띠, 메뉴 버튼으로 열고 닫기로 돌아옴', async $ => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, maxRows: 5 } })
-  expect(await ui.find({ type: 'Button', key: 'peekit-sprite' })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'call' })).toBeTruthy()
+  expect(await ui.find({ key: 'peekit-sprite' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeFalsy()
+  await ui.press({ key: 'menu' })
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeTruthy()
+  await ui.press({ key: 'close' })
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'menu' })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -182,25 +194,23 @@ const VS_PANE = {
   props: { title: '피킷', isFocused: false, bodyColumns: 50, placement: 'inline', scroll: { offset: 0, bodyRows: 40 }, view: {} },
 } as const
 
-test('띠가 없는 화면: 패널에 SVG 피킷과 말풍선, 누르면 메뉴', async $ => {
+test('띠가 없는 화면: 패널에 SVG 피킷과 말풍선 메뉴', async $ => {
   setBandDrawn(false)
   const pane = await $.ui.mount(VS_PANE)
   expect(await pane.find({ type: 'Svg' })).toBeTruthy()
   expect(await pane.find({ type: 'Raster' })).toBeFalsy()
-  expect(await said(pane)).toContain('피킷 부르기를 누르면 메뉴가 열려요')
-  await pane.press({ key: 'call' })
   expect(await said(pane)).toContain('피킷을 연결할까요?')
+  expect(await pane.find({ type: 'Button', key: 'connect' })).toBeTruthy()
   await pane.unmount()
 })
 
 // VS Code 창과 데스크톱 앱은 줄 수가 적게 와도 큰 띠: SVG 피킷 + 말풍선 (한 줄짜리 띠가 아님)
 for (const surface of ['vscode', 'desktop'] as const) {
-  test(`${surface} 띠: SVG 피킷과 말풍선, 누르면 M2 메뉴`, async $ => {
+  test(`${surface} 띠: SVG 피킷과 M2 말풍선 메뉴가 바로 보임`, async $ => {
     const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, maxRows: 4, bodyColumns: 40 } })
     expect(await ui.find({ type: 'Svg' })).toBeTruthy()
-    expect(await said(ui)).toContain('피킷 부르기를 누르면 메뉴가 열려요')
-    await ui.press({ key: 'call' })
     expect(await said(ui)).toContain('피킷을 연결할까요?')
+    expect(await ui.find({ type: 'Button', key: 'close' })).toBeFalsy()
     // 원격 화면은 그 화면의 버튼: 주 버튼과 보조 버튼만 나눈다
     expect((await ui.find({ type: 'Button', key: 'connect' }))?.props.variant).toBe('primary')
     expect((await ui.find({ type: 'Button', key: 'use' }))?.props.variant).toBe('secondary')
@@ -215,7 +225,7 @@ test('vscode 띠: 오른쪽 위 X로 피킷 상자를 숨김', async ($, on) => 
   expect(await ui.find({ type: 'Button', key: 'hide' })).toBeTruthy()
   await ui.press({ key: 'hide' })
   expect(await ui.find({ type: 'Svg' })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'call' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -223,7 +233,6 @@ test('실제 서버가 연습을 지원하지 않으면 꾸미기에서 장면 �
   const state = { status: { ...STATUS, practice: false } as any }
   fakeEngine(on, state)
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  await ui.press({ key: 'call' })
   await ui.press({ key: 'connect' })
   await ui.press({ key: 'use' })
   await ui.press({ key: 'menu' })
@@ -242,7 +251,6 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
   on('ui.open', () => ({ value: { isPlaced: true } }))
   setBandDrawn(false)
   const pane = await $.ui.mount(VS_PANE)
-  await pane.press({ key: 'call' })
   await pane.press({ key: 'connect' })
   expect(await said(pane)).toContain('피킷 서버를 켜지 못했어요')
   expect(await pane.find({ type: 'Button', key: 'use' })).toBeFalsy()
@@ -311,6 +319,119 @@ test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 �
   expect(JSON.parse(mine[1]?.init?.body)).toMatchObject({ id: 'j1', result: { isAnswered: true, text: '{"ok":true}' } })
 })
 
+// 바탕화면 피킷: .peekit-desktop 폴더의 파일과 띄우기 명령을 테스트가 대신 받는다
+function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: string[]; platform?: string; psExit?: number } = {}) {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const runs: string[][] = []
+  const toasts: string[] = []
+  const at = (p: string) => p.split(String.fromCharCode(92)).join('/').replace(/^.*\.peekit-desktop\//, '')
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', (_: unknown, e: any) => {
+    toasts.push(String(e.text ?? e))
+    return { value: undefined }
+  })
+  on('command.register', () => ({ value: { command: 'peekit' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('session.attach', (_: unknown, e: any) => ({ clientId: e.clientId }))
+  on('session.surfaces', () => ({ value: opts.surfaces ?? [] }))
+  on('session.info', () => ({ value: { platform: opts.platform ?? 'wsl' } }))
+  on('session.id', () => ({ value: 'sess-desk' }))
+  on('fs.exists', (_: unknown, e: any) => ({ value: files[at(e.path)] !== undefined }))
+  on('fs.read', (_: unknown, e: any) => ({ value: files[at(e.path)] ?? '' }))
+  on('fs.write', (_: unknown, e: any) => {
+    files[at(e.path)] = e.text
+    return { value: undefined }
+  })
+  on('process.run', (_: unknown, e: any) => {
+    runs.push([...e.argv])
+    if (e.argv[0] === 'wslpath') return { value: { exitCode: 0, stdout: '\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw\n', stderr: '' } }
+    return { value: { exitCode: opts.psExit ?? 0, stdout: '', stderr: '' } }
+  })
+  return { clock, runs, toasts }
+}
+
+test('바탕화면 피킷: 터미널 세션이 로드되면 저절로 띄움', async ($, on) => {
+  const d = fakeDesk(on, {})
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.runs.length).toBeGreaterThan(0)
+})
+
+test('바탕화면 피킷: 화면이 없는 실행(claude -p)은 안 띄우고, VS Code 창이 붙으면 띄움', async ($, on) => {
+  const d = fakeDesk(on, {})
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  await d.clock.advance(3000)
+  expect(d.runs.length).toBe(0)
+  await $.session.attach({ surface: 'vscode', clientId: 'vscode:default' })
+  await d.clock.advance(1000)
+  expect(d.runs.length).toBeGreaterThan(0)
+})
+
+test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄움, 꾸미기에서 다시 켜면 띄움', async ($, on) => {
+  const files: Record<string, string> = { 'pet_off.json': JSON.stringify({ off: true }) }
+  const d = fakeDesk(on, files)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(2000)
+  expect(d.runs.length).toBe(0)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'decorate' })
+  expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 끔/ })).toBeTruthy()
+  await ui.press({ key: 'desk-auto' })
+  expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(false)
+  expect(d.runs.length).toBeGreaterThan(0)
+  expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 켬/ })).toBeTruthy()
+  // 다시 끄면 피킷 창의 피킷 끄기와 같은 표시를 남긴다
+  await ui.press({ key: 'desk-auto' })
+  expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(true)
+  expect(d.toasts.join(' ')).toContain('저절로 뜨지 않아요')
+  await ui.unmount()
+})
+
+test('바탕화면 피킷 띄우기 명령: 윈도우 쪽 uvw(없으면 숨긴 uv)로, 프로젝트 환경 없이 uv 관리 파이썬', async () => {
+  const cmd = startCommand("C:\\Users\\O'Neil\\my plugin\\desktop\\peekit_pet.pyw")
+  expect(cmd).toContain("'run', '--no-project', '--managed-python', '--gui-script'")
+  // 경로의 작은따옴표는 두 번, 빈칸은 큰따옴표로 감싼다
+  expect(cmd).toContain(`'"C:\\Users\\O''Neil\\my plugin\\desktop\\peekit_pet.pyw"'`)
+  expect(cmd).toContain('Start-Process uvw -ArgumentList $a')
+  expect(cmd).toContain('Start-Process uv -ArgumentList $a -WindowStyle Hidden')
+  expect(cmd).toContain('exit 3')
+})
+
+test('바탕화면 피킷: WSL은 경로를 윈도우 경로로 바꿔 윈도우 쪽 uv로 띄움', async ($, on) => {
+  const d = fakeDesk(on, {}, { platform: 'wsl' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.runs[0]?.[0]).toBe('wslpath')
+  expect(d.runs[1]?.[0]).toBe('powershell.exe')
+  expect(d.runs[1]?.at(-1)).toContain('\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw')
+})
+
+test('바탕화면 피킷: 네이티브 윈도우는 wslpath 없이 바로 띄우고, uv가 없으면 알려 줌', async ($, on) => {
+  const d = fakeDesk(on, { 'pet_off.json': JSON.stringify({ off: true }) }, { platform: 'windows', psExit: 3 })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'decorate' })
+  await d.clock.advance(1000)
+  await ui.press({ key: 'desk-auto' })
+  expect(d.runs.map(r => r[0])).toEqual(['powershell.exe'])
+  expect(d.runs[0]?.at(-1)).toContain('desktop\\peekit_pet.pyw')
+  expect(d.toasts.join(' ')).toContain('Windows에 uv가 있어야 해요')
+  await ui.unmount()
+})
+
+test('바탕화면 피킷: Windows와 WSL이 아니면 띄우지 않고 알려 줌', async ($, on) => {
+  const d = fakeDesk(on, { 'pet_off.json': JSON.stringify({ off: true }) }, { platform: 'macos' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'decorate' })
+  await d.clock.advance(1000)
+  await ui.press({ key: 'desk-auto' })
+  expect(d.runs.length).toBe(0)
+  expect(d.toasts.join(' ')).toContain('Windows와 WSL에서만')
+  await ui.unmount()
+})
+
 // 모델 설정: 피킷 프로세스의 로컬 통로(/panel/*)를 테스트가 대신 답한다 (키의 값은 서버도 돌려주지 않는다)
 function fakeModelServer(on: any) {
   const rows: any[] = [
@@ -368,7 +489,6 @@ for (const surface of ['terminal', 'vscode'] as const) {
   test(`모델 설정 (${surface}): 기본값 없이 제공자와 모델을 직접 고르고, 키는 입력받지 않음`, async ($, on) => {
     const s = fakeModelServer(on)
     const ui = await $.ui.mount({ ...BAND, surface })
-    await ui.press({ key: surface === 'terminal' ? 'peekit-sprite' : 'call' })
     await ui.press({ key: 'model' })
     expect(await ui.find({ type: 'Text', text: /피킷이 계획을 읽을 때 쓰는 모델/ })).toBeTruthy()
     expect((await ui.find({ type: 'Select', key: 'model-provider' }))?.props.value).toBeUndefined()

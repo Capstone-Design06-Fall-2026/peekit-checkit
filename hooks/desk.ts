@@ -3,6 +3,7 @@
 //   state.json   이 창이 1초마다 쓰는 지금 상태 (연결, 지켜보기, 판정, 피킷 표정)
 //   sprites.json 피킷 그림 (표정별 픽셀 덩어리, 고른 색)
 //   request.json 바탕화면 피킷이 보낸 부탁 (use 사용하기, stop 그만 쓰기)
+//   pet_off.json 사람이 꺼 두었는지 (피킷 창의 피킷 끄기, 꾸미기의 자동 띄우기 끄기). 꺼 두면 저절로 띄우지 않는다
 // 피킷이 켜진 Claude Code 창이 여러 개면 가장 최근에 쓴 창 하나만 짝이 된다.
 
 import { closeAll } from './actions'
@@ -11,7 +12,7 @@ import { T } from './copy'
 import { errText, lineOf } from './format'
 import { apply, callTool, connect } from './link'
 import { MOODS, runsOf } from './sprite'
-import { DESK_MS, getCore, getLimits, getSettings, rt, setLimits, setUi } from './state'
+import { DESK_MS, getCore, getLimits, getSettings, getUi, rt, setLimits, setUi } from './state'
 
 let desk: { cancel(): void } | undefined
 let deskDir = ''
@@ -20,20 +21,38 @@ let deskBeat = 0
 let deskTint = ''
 let deskHandled = ''
 let deskActive = 0
-// 이 창이 바탕화면 피킷을 저절로 띄워 봤는지 (띠가 그려지는 창에서 한 번)
+// 이 창이 바탕화면 피킷을 저절로 띄워 봤는지 (로드된 뒤 한 번)
 let deskAuto = false
+// 사람이 보는 화면(터미널, VS Code 창, 데스크톱 앱)이 붙었는지. claude -p나 휴대폰만 붙은 세션은 띄우지 않는다
+let deskScreen = false
 let limitTick = 0
 const deskId = Math.random().toString(36).slice(2, 10)
 
-/** 세션을 시작할 때 짝 맞추기를 처음부터 다시 하고 1초마다 상태 파일을 쓴다 */
-export function startDesk($: any): void {
+/** 세션을 시작할 때 짝 맞추기를 처음부터 다시 하고 1초마다 상태 파일을 쓴다. surface는 세션이 시작할 때 그리는 곳 */
+export function startDesk($: any, surface: string | null | undefined): void {
   deskDir = `${$.plugin.root}/.peekit-desktop`
   deskLast = ''
   deskTint = ''
+  markScreen(surface)
+  void readScreens($)
   desk?.cancel()
   desk = $.clock.every(DESK_MS, () => {
     void deskTick($)
   })
+}
+
+/** 화면이 붙으면 기억한다. 터미널은 세션이 시작할 때, VS Code 창과 데스크톱 앱은 session.attach로 온다 */
+export function markScreen(surface: string | null | undefined): void {
+  if (surface && surface !== 'mobile') deskScreen = true
+}
+
+// 다시 불러오면 attach가 다시 오지 않으니, 이미 붙어 있는 화면을 읽는다
+async function readScreens($: any): Promise<void> {
+  try {
+    for (const s of await $.session.surfaces()) markScreen(s)
+  } catch {
+    // 못 읽으면 attach를 기다린다
+  }
 }
 
 function spritesJson(tint: string): string {
@@ -56,6 +75,9 @@ async function deskTick($: any): Promise<void> {
     const now = await $.clock.now()
     const pet = await readJson($, `${deskDir}/pet.json`)
     rt.deskAlive = !!pet && typeof pet.at === 'number' && now - pet.at < 6000
+    // 꾸미기 화면이 자동 띄우기 켬/끔을 그릴 수 있게 꺼 둔 표시를 화면 상태에 옮긴다
+    const off = (await readJson($, `${deskDir}/pet_off.json`))?.off === true
+    if (off !== ((await getUi($)).deskOff ?? false)) await setUi($, u => ({ ...u, deskOff: off }))
     if (rt.touched || !deskActive) {
       deskActive = now
       rt.touched = false
@@ -75,8 +97,8 @@ async function deskTick($: any): Promise<void> {
     }
     // 실제 구독 한도(5시간, 7일 창)를 5초마다 읽는다. 구독이 아니면 비어 있다
     if (limitTick++ % 5 === 0) void readLimits($)
-    // 띠가 그려지는 창이면 바탕화면 피킷을 저절로 띄운다 (claude -p처럼 화면이 없는 실행에서는 안 띄움)
-    if (rt.bandDrawn && !deskAuto) {
+    // 로드되면 바탕화면 피킷을 저절로 띄운다 (claude -p처럼 화면이 없는 실행에서는 안 띄움)
+    if (deskScreen && !deskAuto) {
       deskAuto = true
       void autoDesk($)
     }
@@ -152,28 +174,71 @@ async function autoDesk($: any): Promise<void> {
 
 /** 사람이 다시 켜면 꺼 둔 표시를 지우고 띄운다 */
 export async function openDesk($: any): Promise<string> {
-  if (deskDir) {
-    try {
-      await $.fs.write(`${deskDir}/pet_off.json`, JSON.stringify({ off: false }))
-    } catch {
-      // 표시를 못 써도 띄우기는 한다
-    }
-  }
+  await writeOff($, false)
   return launchDesk($)
 }
 
-/** 윈도우 바탕화면에 피킷을 띄운다 (WSL에서 윈도우 파이썬으로). 이미 떠 있으면 피킷 쪽이 알아서 하나만 남긴다 */
+/** 꾸미기의 자동 띄우기 켜기/끄기. 끄기는 피킷 창의 피킷 끄기와 같은 표시(pet_off.json)를 쓴다.
+ *  켜면 꺼 둔 표시를 지우고, 바탕화면 피킷이 안 떠 있으면 바로 띄운다 */
+export async function toggleDeskAuto($: any): Promise<void> {
+  const off = !((await getUi($)).deskOff ?? false)
+  if (off) {
+    await writeOff($, true)
+    $.ui.toast(T.cmd.deskAutoOff)
+  } else if (rt.deskAlive) {
+    await writeOff($, false)
+    $.ui.toast(T.cmd.deskAutoOn)
+  } else {
+    $.ui.toast(await openDesk($))
+  }
+  await setUi($, u => ({ ...u, deskOff: off }))
+}
+
+async function writeOff($: any, off: boolean): Promise<void> {
+  if (!deskDir) return
+  try {
+    await $.fs.write(`${deskDir}/pet_off.json`, JSON.stringify(off ? { off: true, at: await $.clock.now() } : { off: false }))
+  } catch {
+    // 표시를 못 써도 띄우기는 한다
+  }
+}
+
+// 윈도우에 uv가 없을 때 PowerShell이 돌려주는 종료 코드
+const NO_UV = 3
+
+/** 윈도우 바탕화면에 피킷을 띄운다. Windows와 WSL만 지원한다.
+ *  윈도우 쪽 uv가 uv 관리 파이썬(tkinter가 들어 있다)으로 실행한다. WSL에서도 윈도우 쪽 uv를 쓴다.
+ *  엔진의 process.run은 끝날 때까지 기다리고 spawn은 모듈과 함께 죽어서, PowerShell Start-Process로 이 세션과 떼어 띄운다.
+ *  uvw(콘솔 없는 uv)가 없으면 uv를 숨긴 창으로 띄운다.
+ *  프로젝트 환경은 쓰지 않는다(--no-project). WSL에서 플러그인 폴더의 .venv는 Linux MCP 서버의 것이라 윈도우 uv가 건드리면 안 된다.
+ *  이미 떠 있으면 피킷 쪽이 알아서 하나만 남긴다 */
 async function launchDesk($: any): Promise<string> {
   try {
+    const { platform } = await $.session.info()
+    if (platform !== 'windows' && platform !== 'wsl') return T.cmd.deskUnsupported
     const script = `${$.plugin.root}/desktop/peekit_pet.pyw`
-    const win = String((await $.process.run(['wslpath', '-w', script])).stdout ?? '').trim()
+    const win =
+      platform === 'wsl'
+        ? String((await $.process.run(['wslpath', '-w', script])).stdout ?? '').trim()
+        : script.split('/').join('\\')
     if (!win) return T.cmd.deskFail
-    const r = await $.process.run(
-      ['powershell.exe', '-NoProfile', '-Command', `Start-Process pyw -ArgumentList '-3','"${win}"'`],
-      { timeoutMs: 20000 },
-    )
+    const r = await $.process.run(['powershell.exe', '-NoProfile', '-Command', startCommand(win)], { timeoutMs: 20000 })
+    if (r.exitCode === NO_UV) return T.cmd.deskNoUv
     return r.exitCode === 0 ? T.cmd.desk : T.cmd.deskFail
   } catch (err) {
     return `${T.cmd.deskFail} (${errText(err)})`
   }
+}
+
+/** PowerShell 한 줄: uvw, 없으면 uv(숨긴 창)로 스크립트를 GUI 스크립트로 띄운다. 둘 다 없으면 NO_UV로 끝난다 */
+export function startCommand(win: string): string {
+  // PowerShell 작은따옴표 글 안의 작은따옴표는 두 번 쓴다. 큰따옴표는 Start-Process가 경로의 빈칸을 나누지 않게 한다
+  const path = `'"${win.split("'").join("''")}"'`
+  // if, elseif, else는 한 문장이라 ;로 끊으면 안 된다
+  const pick = [
+    'if (Get-Command uvw -ErrorAction SilentlyContinue) { Start-Process uvw -ArgumentList $a }',
+    'elseif (Get-Command uv -ErrorAction SilentlyContinue) { Start-Process uv -ArgumentList $a -WindowStyle Hidden }',
+    `else { exit ${NO_UV} }`,
+  ].join(' ')
+  return `$a = @('run', '--no-project', '--managed-python', '--gui-script', ${path}); ${pick}`
 }

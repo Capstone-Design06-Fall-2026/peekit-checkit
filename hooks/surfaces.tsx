@@ -1,6 +1,5 @@
 // Claude Code 화면 자리별 그리기: 입력창 위 띠, 옆 패널, 검증 서버 도구 줄의 판정 카드.
 
-import { toggleMenu } from './actions'
 import { TONE, isActive, moodOf } from './contract'
 import { T } from './copy'
 import { comma, lineOf, usdText } from './format'
@@ -10,12 +9,12 @@ import { skinById } from './skins'
 import type { Mood } from './sprite'
 import { raster, svg } from './sprite'
 import { getCards, getCore, getModel, getSettings, getUi, rt } from './state'
-import { closeX, elements, press, spriteKids, tail } from './widgets'
+import { closeX, elements, spriteKids, tail } from './widgets'
 
 /** 입력창 위 띠 */
 export async function band($: any, e: any): Promise<any> {
   const els: any = elements($, e)
-  const { Box, Button } = els
+  const { Box, Text } = els
   const ui = await getUi($)
   const core = await getCore($)
   const s = await getSettings($)
@@ -25,7 +24,6 @@ export async function band($: any, e: any): Promise<any> {
   // 메뉴를 열면 피킷이 웃는다
   const mood: Mood = ui.menu ? 'smile' : moodOf(core)
   // 원격 화면(VS Code 창, 데스크톱 앱)은 줄 수를 터미널처럼 재지 않는다. 늘 큰 띠로 그리고 피킷은 SVG로 그린다
-  // (SVG는 버튼 안에 못 넣어서 피킷 자체는 누를 수 없고, 말풍선의 피킷 부르기 버튼이 메뉴를 연다)
   if (els.remote && els.Svg) {
     // 말풍선, 꼬리, 피킷을 그림 한 장에 그린다. 띠 폭이 좁아도 피킷이 아래로 밀려나지 않는다
     return (
@@ -40,17 +38,15 @@ export async function band($: any, e: any): Promise<any> {
     const open = ui.menu || ui.panel !== 'none'
     return open ? rightSide(els, $, ui, core, s, m) : compactStrip(els, $, core)
   }
-  // 말풍선은 왼쪽, 피킷은 오른쪽, 꼬리가 피킷을 가리킨다
+  // 말풍선은 왼쪽, 피킷은 오른쪽, 꼬리가 피킷을 가리킨다. 메뉴는 말풍선에 늘 있으니 피킷은 누르는 버튼이 아니라 그림이다
   return (
     <Box flexDirection="row" alignItems="flex-end">
       <Box flexDirection="column" flexShrink={1}>
         {rightSide(els, $, ui, core, s, m)}
       </Box>
       {talking ? tail(els) : null}
-      <Box marginLeft={talking ? 1 : 2}>
-        <Button key="peekit-sprite" plain label={T.btn.call} onPress={() => press(() => toggleMenu($))}>
-          {spriteKids(els, 'mini', mood, s.tint)}
-        </Button>
+      <Box key="peekit-sprite" marginLeft={talking ? 1 : 2}>
+        <Text>{spriteKids(els, 'mini', mood, s.tint)}</Text>
       </Box>
       <Box alignSelf="flex-start" marginLeft={1}>{closeX(els, $)}</Box>
     </Box>

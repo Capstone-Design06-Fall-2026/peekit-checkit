@@ -42,6 +42,8 @@ export type Panel = 'none' | 'quest' | 'decorate' | 'help' | 'practice' | 'savin
 export type UiState = {
   // 오른쪽 위 X로 피킷 상자를 숨겼는지 (/peekit 으로 다시 나옴)
   hidden?: boolean
+  // 바탕화면 피킷 자동 띄우기를 꺼 두었는지 (pet_off.json을 옮긴 값. 꾸미기 화면이 그린다)
+  deskOff?: boolean
   menu: boolean
   panel: Panel
   quest: QuestStep[]

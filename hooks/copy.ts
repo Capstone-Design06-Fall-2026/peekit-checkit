@@ -3,8 +3,7 @@
 export const T = {
   name: '피킷',
   line: {
-    sleep: '저를 누르면 메뉴가 열려요',
-    sleepRemote: '피킷 부르기를 누르면 메뉴가 열려요',
+    sleep: '아직 연결하지 않았어요',
     connecting: '피킷을 찾고 있어요',
     error: '피킷과 연결이 끊겼어요. 다시 연결해 주세요',
     idle: '부르시면 바로 올게요',
@@ -18,7 +17,6 @@ export const T = {
   },
   menuList: { title: 'PEEKIT MENU' },
   btn: {
-    call: '피킷 부르기',
     connect: '연결하기',
     reconnect: '다시 연결하기',
     use: '사용하기',
@@ -40,6 +38,7 @@ export const T = {
     hide: '피킷 숨기기',
     model: '모델 설정',
     test: '연결 시험',
+    deskAuto: (off: boolean): string => (off ? '자동 띄우기 켜기' : '자동 띄우기 끄기'),
   },
   quest: {
     title: '연결 퀘스트',
@@ -66,6 +65,9 @@ export const T = {
     layout: '메뉴 모양',
     bubble: '말풍선',
     list: '목록',
+    desk: '바탕화면 자동 띄우기',
+    on: '켬',
+    off: '끔',
   },
   model: {
     title: '모델 설정',
@@ -170,10 +172,14 @@ export const T = {
     help: '도움말을 열었어요',
     model: '모델 설정을 열었어요',
     practice: '연습하기를 열었어요',
-    reset: '처음 켠 것처럼 돌려놨어요. 피킷을 눌러 연결해 보세요',
+    reset: '처음 켠 것처럼 돌려놨어요. 연결하기를 눌러 보세요',
     desk: '바탕화면에 피킷을 띄웠어요',
     hidden: '피킷을 숨겼어요. /peekit 을 치면 다시 나와요',
     deskFail: '바탕화면 피킷을 못 켰어요',
+    deskNoUv: '바탕화면 피킷을 띄우려면 Windows에 uv가 있어야 해요 (WSL에서도 Windows 쪽 uv를 써요)',
+    deskUnsupported: '바탕화면 피킷은 Windows와 WSL에서만 떠요',
+    deskAutoOn: '이제 Claude Code를 켜면 바탕화면 피킷이 저절로 떠요',
+    deskAutoOff: '다음부터 바탕화면 피킷이 저절로 뜨지 않아요',
     usage: '/peekit 뒤에 패널, 연결, 켜기, 모델, 꾸미기, 도움말, 연습, 바탕화면, 처음부터 중 하나를 붙여 주세요',
   },
   err: {

@@ -12,11 +12,16 @@ import { rt } from './state'
 export type Item = { key: string; label: string; hotkey: string }
 
 export function menuTitle(core: CoreView): string {
+  // 연결 중이거나 끊겼으면 그 소식을 메뉴 제목으로 보여 준다 (메뉴가 기본 화면이라 따로 알릴 곳이 없다)
+  if (core.link === 'connecting') return T.line.connecting
+  if (core.link === 'error') return T.line.error
   if (core.link !== 'on') return T.menuTitle.off
   return isActive(core) ? T.menuTitle.on : T.menuTitle.idle
 }
 
-export function menuItems(core: CoreView): Item[] {
+/** 메뉴 버튼 목록. overlay는 메뉴를 따로 연 경우(사용 중 화면의 메뉴 버튼, 좁은 띠, /peekit)로, 그때만 닫기가 붙는다.
+ *  사용 중이 아니면 메뉴가 띠의 기본 화면이라 닫을 곳이 없다 */
+export function menuItems(core: CoreView, overlay: boolean): Item[] {
   const linked = core.link === 'on'
   const items: { key: string; label: string }[] = []
   // 큰 버튼 두 개. 연결 전에는 연결하기와 사용하기 (사용하기를 먼저 누르면 연결부터 한다)
@@ -34,7 +39,7 @@ export function menuItems(core: CoreView): Item[] {
   items.push({ key: 'help', label: T.btn.help })
   if (!linked && !rt.deskAlive) items.push({ key: 'desk', label: T.btn.desk })
   const numbered: Item[] = items.map((it, i) => ({ ...it, hotkey: String(i + 1) }))
-  numbered.push({ key: 'close', label: T.btn.close, hotkey: '0' })
+  if (overlay) numbered.push({ key: 'close', label: T.btn.close, hotkey: '0' })
   return numbered
 }
 
