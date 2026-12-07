@@ -176,6 +176,8 @@ export const T = {
     desk: '바탕화면에 피킷을 띄웠어요',
     hidden: '피킷을 숨겼어요. /peekit 을 치면 다시 나와요',
     deskFail: '바탕화면 피킷을 못 켰어요',
+    deskNoUv: '바탕화면 피킷을 띄우려면 Windows에 uv가 있어야 해요 (WSL에서도 Windows 쪽 uv를 써요)',
+    deskUnsupported: '바탕화면 피킷은 Windows와 WSL에서만 떠요',
     deskAutoOn: '이제 Claude Code를 켜면 바탕화면 피킷이 저절로 떠요',
     deskAutoOff: '다음부터 바탕화면 피킷이 저절로 뜨지 않아요',
     usage: '/peekit 뒤에 패널, 연결, 켜기, 모델, 꾸미기, 도움말, 연습, 바탕화면, 처음부터 중 하나를 붙여 주세요',

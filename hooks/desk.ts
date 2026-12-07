@@ -203,18 +203,42 @@ async function writeOff($: any, off: boolean): Promise<void> {
   }
 }
 
-/** 윈도우 바탕화면에 피킷을 띄운다 (WSL에서 윈도우 파이썬으로). 이미 떠 있으면 피킷 쪽이 알아서 하나만 남긴다 */
+// 윈도우에 uv가 없을 때 PowerShell이 돌려주는 종료 코드
+const NO_UV = 3
+
+/** 윈도우 바탕화면에 피킷을 띄운다. Windows와 WSL만 지원한다.
+ *  윈도우 쪽 uv가 uv 관리 파이썬(tkinter가 들어 있다)으로 실행한다. WSL에서도 윈도우 쪽 uv를 쓴다.
+ *  엔진의 process.run은 끝날 때까지 기다리고 spawn은 모듈과 함께 죽어서, PowerShell Start-Process로 이 세션과 떼어 띄운다.
+ *  uvw(콘솔 없는 uv)가 없으면 uv를 숨긴 창으로 띄운다.
+ *  프로젝트 환경은 쓰지 않는다(--no-project). WSL에서 플러그인 폴더의 .venv는 Linux MCP 서버의 것이라 윈도우 uv가 건드리면 안 된다.
+ *  이미 떠 있으면 피킷 쪽이 알아서 하나만 남긴다 */
 async function launchDesk($: any): Promise<string> {
   try {
+    const { platform } = await $.session.info()
+    if (platform !== 'windows' && platform !== 'wsl') return T.cmd.deskUnsupported
     const script = `${$.plugin.root}/desktop/peekit_pet.pyw`
-    const win = String((await $.process.run(['wslpath', '-w', script])).stdout ?? '').trim()
+    const win =
+      platform === 'wsl'
+        ? String((await $.process.run(['wslpath', '-w', script])).stdout ?? '').trim()
+        : script.split('/').join('\\')
     if (!win) return T.cmd.deskFail
-    const r = await $.process.run(
-      ['powershell.exe', '-NoProfile', '-Command', `Start-Process pyw -ArgumentList '-3','"${win}"'`],
-      { timeoutMs: 20000 },
-    )
+    const r = await $.process.run(['powershell.exe', '-NoProfile', '-Command', startCommand(win)], { timeoutMs: 20000 })
+    if (r.exitCode === NO_UV) return T.cmd.deskNoUv
     return r.exitCode === 0 ? T.cmd.desk : T.cmd.deskFail
   } catch (err) {
     return `${T.cmd.deskFail} (${errText(err)})`
   }
+}
+
+/** PowerShell 한 줄: uvw, 없으면 uv(숨긴 창)로 스크립트를 GUI 스크립트로 띄운다. 둘 다 없으면 NO_UV로 끝난다 */
+export function startCommand(win: string): string {
+  // PowerShell 작은따옴표 글 안의 작은따옴표는 두 번 쓴다. 큰따옴표는 Start-Process가 경로의 빈칸을 나누지 않게 한다
+  const path = `'"${win.split("'").join("''")}"'`
+  // if, elseif, else는 한 문장이라 ;로 끊으면 안 된다
+  const pick = [
+    'if (Get-Command uvw -ErrorAction SilentlyContinue) { Start-Process uvw -ArgumentList $a }',
+    'elseif (Get-Command uv -ErrorAction SilentlyContinue) { Start-Process uv -ArgumentList $a -WindowStyle Hidden }',
+    `else { exit ${NO_UV} }`,
+  ].join(' ')
+  return `$a = @('run', '--no-project', '--managed-python', '--gui-script', ${path}); ${pick}`
 }

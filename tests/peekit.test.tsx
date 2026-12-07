@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { CONTRACT, moodOf, parseStatus } from '../hooks/contract'
+import { startCommand } from '../hooks/desk'
 import { setAwaitPress, setBandDrawn } from '../hooks/register'
 import { MOODS, raster, size } from '../hooks/sprite'
 
@@ -319,7 +320,7 @@ test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 �
 })
 
 // 바탕화면 피킷: .peekit-desktop 폴더의 파일과 띄우기 명령을 테스트가 대신 받는다
-function fakeDesk(on: any, files: Record<string, string>, surfaces: string[] = []) {
+function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: string[]; platform?: string; psExit?: number } = {}) {
   const clock = mock.clock(on)
   mock.store(on)
   const runs: string[][] = []
@@ -333,7 +334,8 @@ function fakeDesk(on: any, files: Record<string, string>, surfaces: string[] = [
   on('command.register', () => ({ value: { command: 'peekit' } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('session.attach', (_: unknown, e: any) => ({ clientId: e.clientId }))
-  on('session.surfaces', () => ({ value: surfaces }))
+  on('session.surfaces', () => ({ value: opts.surfaces ?? [] }))
+  on('session.info', () => ({ value: { platform: opts.platform ?? 'wsl' } }))
   on('session.id', () => ({ value: 'sess-desk' }))
   on('fs.exists', (_: unknown, e: any) => ({ value: files[at(e.path)] !== undefined }))
   on('fs.read', (_: unknown, e: any) => ({ value: files[at(e.path)] ?? '' }))
@@ -343,7 +345,8 @@ function fakeDesk(on: any, files: Record<string, string>, surfaces: string[] = [
   })
   on('process.run', (_: unknown, e: any) => {
     runs.push([...e.argv])
-    return { value: { exitCode: 0, stdout: 'C:\\peekit\\desktop\\peekit_pet.pyw', stderr: '' } }
+    if (e.argv[0] === 'wslpath') return { value: { exitCode: 0, stdout: '\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw\n', stderr: '' } }
+    return { value: { exitCode: opts.psExit ?? 0, stdout: '', stderr: '' } }
   })
   return { clock, runs, toasts }
 }
@@ -382,6 +385,50 @@ test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄�
   await ui.press({ key: 'desk-auto' })
   expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(true)
   expect(d.toasts.join(' ')).toContain('저절로 뜨지 않아요')
+  await ui.unmount()
+})
+
+test('바탕화면 피킷 띄우기 명령: 윈도우 쪽 uvw(없으면 숨긴 uv)로, 프로젝트 환경 없이 uv 관리 파이썬', async () => {
+  const cmd = startCommand("C:\\Users\\O'Neil\\my plugin\\desktop\\peekit_pet.pyw")
+  expect(cmd).toContain("'run', '--no-project', '--managed-python', '--gui-script'")
+  // 경로의 작은따옴표는 두 번, 빈칸은 큰따옴표로 감싼다
+  expect(cmd).toContain(`'"C:\\Users\\O''Neil\\my plugin\\desktop\\peekit_pet.pyw"'`)
+  expect(cmd).toContain('Start-Process uvw -ArgumentList $a')
+  expect(cmd).toContain('Start-Process uv -ArgumentList $a -WindowStyle Hidden')
+  expect(cmd).toContain('exit 3')
+})
+
+test('바탕화면 피킷: WSL은 경로를 윈도우 경로로 바꿔 윈도우 쪽 uv로 띄움', async ($, on) => {
+  const d = fakeDesk(on, {}, { platform: 'wsl' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.runs[0]?.[0]).toBe('wslpath')
+  expect(d.runs[1]?.[0]).toBe('powershell.exe')
+  expect(d.runs[1]?.at(-1)).toContain('\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw')
+})
+
+test('바탕화면 피킷: 네이티브 윈도우는 wslpath 없이 바로 띄우고, uv가 없으면 알려 줌', async ($, on) => {
+  const d = fakeDesk(on, { 'pet_off.json': JSON.stringify({ off: true }) }, { platform: 'windows', psExit: 3 })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'decorate' })
+  await d.clock.advance(1000)
+  await ui.press({ key: 'desk-auto' })
+  expect(d.runs.map(r => r[0])).toEqual(['powershell.exe'])
+  expect(d.runs[0]?.at(-1)).toContain('desktop\\peekit_pet.pyw')
+  expect(d.toasts.join(' ')).toContain('Windows에 uv가 있어야 해요')
+  await ui.unmount()
+})
+
+test('바탕화면 피킷: Windows와 WSL이 아니면 띄우지 않고 알려 줌', async ($, on) => {
+  const d = fakeDesk(on, { 'pet_off.json': JSON.stringify({ off: true }) }, { platform: 'macos' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'decorate' })
+  await d.clock.advance(1000)
+  await ui.press({ key: 'desk-auto' })
+  expect(d.runs.length).toBe(0)
+  expect(d.toasts.join(' ')).toContain('Windows와 WSL에서만')
   await ui.unmount()
 })
 
