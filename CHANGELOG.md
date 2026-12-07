@@ -4,6 +4,8 @@
 
 ### 추가
 
+- 피킷 내부 모델의 제공자와 모델을 고를 수 있다. Anthropic API, OpenAI 호환 API(OpenAI, OpenRouter, 사내 프록시), 로그인된 Claude CLI(`claude -p`), Codex CLI(`codex exec`), Antigravity CLI(`agy -p`) 가운데 하나다. 자동으로 고르지 않으며, 고른 적이 없으면 전처럼 Anthropic API의 `claude-haiku-5-5`를 쓴다. 설정은 사용자 상태 폴더의 `llm.json`에 두고 다음 호출부터 반영된다. 설정 파일이 없을 때는 `PEEKIT_LLM_PROVIDER`, `PEEKIT_LLM_MODEL`, `PEEKIT_LLM_BASE_URL`을 읽는다.
+- API 키는 피킷 패널(사용자 상태 폴더의 `keys.env`), 플러그인 설정의 민감 값(`anthropic_api_key`, `openai_api_key`), 환경변수 순으로 찾는다.
 - 판정 엔진을 코어 하나로 합쳤다(`peekit_checkit/core/`: `preprocess`, `engine`, `spec`, `llm`). 실제 사용과 벤치마크가 같은 입력(요청, 계획, 읽은 소스, 도구 인터페이스)을 같은 코어에 넣는다.
 - 전처리: 내부 LLM(Claude Haiku 5.5, `ANTHROPIC_API_KEY`)이 계획이 기대는 조건, 인자의 근거, 감시할 입력, 예산, 계약을 구조화 출력으로 만든다. 엔진이 읽은 소스에 맞춰 보고 한 번 고쳐 받으며, 끝내 실패하면 그 계획은 BLOCK된다.
 - MCP 도구 `peekit_save_plan`: 파일 수정 전에 계획(수정 대상, 제목, 읽은 소스, 쓸 값)을 저장한다. 플러그인 훅이 사용자의 요청(UserPromptSubmit)을 모아 채운다.
@@ -22,7 +24,8 @@
 - 작업에 `metadata.peekit`을 넣던 방식 대신 `peekit_save_plan`을 쓴다. 예전 형식으로 저장된 대기 작업은 다시 등록하라는 안내와 함께 막힌다(작업 상태 스키마 5).
 - 초안 저장(`peekit_save_draft`)에 사용자의 요청(`request`)이 필요하다. 예전 형식의 초안은 다시 저장해야 한다.
 - `FileRef`, `SourceRef`, `selected_value`, `value_hash`, `to_source_ref`를 공개 API에서 뺐다.
-- `anthropic`이 기본 의존성이 되었다. 키는 환경변수 `ANTHROPIC_API_KEY`로만 받는다.
+- `anthropic`과 `openai`가 기본 의존성이 되었다.
+- `AnthropicLLM`을 `peekit_checkit.core`에서 `peekit_checkit.providers`로 옮겼다. 코어(`core/llm.py`)에는 내부 LLM 인터페이스(`StructuredLLM`)와 `LLMError`만 남는다.
 - 플러그인 훅이 `python3 -I hooks/workspace.py` 명령 대신 MCP 서버의 `peekit_hook` 도구를 부른다(`mcp_tool` 훅, Claude Code 2.1.118 이상). 이벤트마다 인터프리터를 새로 띄우지 않고 `PATH`의 `python3`에도 기대지 않는다. `peekit_hook`은 `_meta.ui.visibility`가 `["app"]`이라 모델에게는 보이지 않는다. `hooks/workspace.py`와 `runtime.host.main`은 없어졌다.
 - 벤치마크(`bench/everyday`)는 `claude -p` 대신 이 프로세스가 API로 돌리는 에이전트를 쓴다(Anthropic, OpenAI). 도구 환경도 같은 프로세스 안에서 돈다. 주 에이전트와 PeekIt 내부 LLM의 사용량을 모두 잰다. `validate.py --peekit`는 없어졌다. 벤치 의존성(`openai`)은 의존성 그룹 `bench`에 둔다(`uv run --group bench`).
 

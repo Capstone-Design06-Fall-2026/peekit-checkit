@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.17.0",
     "mcp==2.2.0",
+    "openai>=3.63.0",
 ]
 
 [project.scripts]
@@ -23,7 +24,7 @@ bench = ["openai>=3.63.0"]
 dev = ["pytest>=8", "tiktoken>=0.7"]
 
 [tool.setuptools]
-packages = ["peekit_checkit", "peekit_checkit.core", "peekit_checkit.runtime"]
+packages = ["peekit_checkit", "peekit_checkit.core", "peekit_checkit.providers", "peekit_checkit.runtime"]
 include-package-data = false
 
 [tool.pytest.ini_options]

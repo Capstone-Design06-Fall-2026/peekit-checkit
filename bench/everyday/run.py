@@ -48,8 +48,11 @@ import agent
 import grade
 from env import World, list_tasks, load_task, plan_hash, task_path, world_hash
 from peekit_checkit.core import review
-from peekit_checkit.core.llm import MODEL as INTERNAL_MODEL, AnthropicLLM
+from peekit_checkit.providers import AnthropicLLM
+from peekit_checkit.providers.config import DEFAULT_MODELS
 from server import LATE_TOOLS, Everyday
+
+INTERNAL_MODEL = DEFAULT_MODELS["anthropic"]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REREAD_TOOLS = ("search", "read", "peekit_check")

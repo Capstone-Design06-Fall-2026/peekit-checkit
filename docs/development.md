@@ -7,6 +7,7 @@
 ```text
 peekit_checkit/            배포 패키지 (uvx 설치 범위)
   core/                    전처리, 판정 엔진, 근거 소스 (로컬 파일, HTTP, GitHub, WebDAV)
+  providers/               내부 모델 제공자 (Anthropic API, OpenAI 호환 API, Claude, Codex, Antigravity CLI)
   runtime/                 MCP 서버, 작업 상태, 훅 처리, 인턴 지원서 초안
 .claude-plugin/            플러그인 매니페스트와 마켓플레이스 정의
 hooks/                     훅 정의(hooks.json)와 피킷 UI (진입점 register.tsx, 파일별 역할은 그 머리 주석)
@@ -39,8 +40,8 @@ uv run pytest    # 테스트 실행 (CI와 동일)
 - API로 실행하는 에이전트(`--provider anthropic|openai|baze`, 추론 강도 `--effort`)가 일상 시나리오(`tasks/*.json`)를 1회차에 계획하고, 2회차에 변경된 환경에서 이어서 실행한다.
 - 비교 방법 1부터 5까지: 그대로 이어 하기, 전부 다시 읽기, 확인 지시, 바뀐 것 목록 주기, PeekIt CheckIt의 다섯 방법을 토큰 사용량과 채점 결과로 비교한다.
 - 방법 6: PeekIt CheckIt에 검사 단계의 변경 검토(`core/review.py`)를 추가한 방식이다. 근거가 변경되었을 때 decision 모델(`gpt-6-luna-decisions`)이 바뀐 내용을 읽고, 중복 실행이면 `BLOCK`, 전제가 바뀌었으면 `REPLAN`을 추가한다. 판정을 더 강한 단계로 높일 뿐 낮추지 않는다. `--methods 6`으로 지정할 때만 실행되며, 실제 MCP 서버에는 연결되어 있지 않다.
-- 실행 명령: `openai` 패키지가 의존성 그룹 `bench`에만 있으므로 `bench/everyday/`에서 `uv run --group bench python run.py ...`로 실행한다. 세부 하위 명령과 옵션은 `bench/everyday/run.py`의 docstring에 정리되어 있다.
-- 필요한 환경변수: `ANTHROPIC_API_KEY`(Anthropic 주 에이전트와 피킷 내부 LLM), `OPENAI_API_KEY`(OpenAI 주 에이전트), `BAZE_API_KEY`(BAZE 게이트웨이 주 에이전트와 방법 6의 decision 모델).
+- 실행 명령: `bench/everyday/`에서 `uv run --group bench python run.py ...`로 실행한다. 세부 하위 명령과 옵션은 `bench/everyday/run.py`의 docstring에 정리되어 있다.
+- 필요한 환경변수: `ANTHROPIC_API_KEY`(Anthropic 주 에이전트와 피킷 내부 LLM. 벤치의 내부 LLM은 모델 설정과 상관없이 Anthropic API를 쓴다), `OPENAI_API_KEY`(OpenAI 주 에이전트), `BAZE_API_KEY`(BAZE 게이트웨이 주 에이전트와 방법 6의 decision 모델).
 
 ### `bench/travelplanner/`: LLM 없는 모의 분석
 

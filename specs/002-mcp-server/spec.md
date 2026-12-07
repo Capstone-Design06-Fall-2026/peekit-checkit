@@ -209,7 +209,7 @@ revision을 돌려준다.
 
 ## Assumptions
 
-- 내부 LLM 키는 `ANTHROPIC_API_KEY` 환경변수로 받는다.
+- 내부 LLM의 제공자, 모델, 키는 007이 정한다. 설정을 저장한 적이 없으면 Anthropic API의 `claude-haiku-5-5`와 `ANTHROPIC_API_KEY` 환경변수를 쓴다. 계획 전처리, 도구 계약 대상 판정, 초안 전처리가 모두 같은 설정을 따른다.
 - 세션 ID와 읽기 기록은 호스트 어댑터(현재 Claude Code 훅, 004)가 넘긴다.
 
 ## 알려진 불일치

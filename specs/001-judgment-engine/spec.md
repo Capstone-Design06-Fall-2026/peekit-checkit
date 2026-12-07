@@ -6,7 +6,7 @@
 
 **Status**: Baseline (2026-12-06 구현 기준)
 
-**Input**: 현재 구현 기준 spec. 대상 코드는 `peekit_checkit/core/`(`preprocess.py`, `spec.py`, `engine.py`, `llm.py`, `contracts.py`, `evidence.py`)
+**Input**: 현재 구현 기준 spec. 대상 코드는 `peekit_checkit/core/`(`preprocess.py`, `spec.py`, `engine.py`, `llm.py`, `contracts.py`, `evidence.py`). 내부 LLM 제공자 구현(`peekit_checkit/providers/`)은 007이 다룬다
 
 ## 개요
 
@@ -108,8 +108,8 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 ### User Story 5 - 내부 LLM이 계획의 규칙을 만든다 (Priority: P1)
 
-사람이 규칙을 쓰지 않는다. 사용자의 요청, 계획, 에이전트가 읽은 소스, 도구 인터페이스를 내부 LLM(Claude Haiku
-5.5)에 주면 구조화 출력으로 규칙을 받는다. 엔진이 소스에 맞춰 보고, 틀리면 문제를 알려 한 번 더 받는다. 끝내
+사람이 규칙을 쓰지 않는다. 사용자의 요청, 계획, 에이전트가 읽은 소스, 도구 인터페이스를 내부 LLM(사용자가 고른 제공자와
+모델, 기본은 Claude Haiku 5.5)에 주면 구조화 출력으로 규칙을 받는다. 엔진이 소스에 맞춰 보고, 틀리면 문제를 알려 한 번 더 받는다. 끝내
 실패하면 그 계획은 등록되지만 검사에서 항상 BLOCK이다.
 
 **Why this priority**: 규칙이 없으면 판정할 수 없다. 실패했을 때 통과시키지 않는 것이 fail-safe다.
@@ -149,7 +149,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **FR-008**: 전처리 스키마는 모든 필드가 필수이고 union이 없어야 한다(구조화 출력 제약). "없음"은 빈 문자열, 값은 JSON 글, 예산 한도 0은 예산 없음이다.
 - **FR-009**: 참조는 `@슬롯/포인터`(고른 항목을 따라감)나 `소스URI#/포인터`, 자리는 `소스URI` 또는 `소스URI#/포인터` 글이어야 한다. 포인터는 JSON Pointer다.
 - **FR-010**: 전처리는 실패한 답에 문제 목록을 붙여 최대 `attempts`(기본 2)번 묻고, 끝내 실패하면 예외 대신 BLOCK되는 등록을 돌려줘야 한다.
-- **FR-011**: 엔진(`engine.py`)은 표준 라이브러리만 쓴다. Anthropic SDK는 호출할 때 불러오고, 키는 `ANTHROPIC_API_KEY`에서만 읽는다.
+- **FR-011**: 엔진(`engine.py`)은 표준 라이브러리만 쓴다. 코어는 내부 LLM을 `structured(system, prompt, schema)` 인터페이스(`llm.py`의 `StructuredLLM`)와 `LLMError`로만 다루고, 어떤 제공자가 답하는지 모른다. 제공자 구현과 키는 코어 밖에 있다(007).
 - **FR-012**: 결과는 판정, 발견 목록(판정, 글, 소스, 포인터), Peek한 수, `reread`(버전이 바뀌었거나 사라졌거나 확인할 수 없던 등록 소스), BLOCK/REPLAN/REFRESH별 목록, 새 인자를 담아야 하고 `describe()`로 사람이 읽을 글을 만들 수 있어야 한다.
 - **FR-013**: `check(review=...)`에 변경 검토를 넘기면, 엔진은 등록 소스에 더해 에이전트가 읽었지만 규칙이 가리키지 않는 소스(`base.seen`)도 Peek하고, 규칙 판정이 BLOCK이 아니며 내용이 바뀐 소스가 있을 때만 바뀐 소스마다 계획 시점 내용(`base.docs`)과의 diff를 검토에 넘겨야 한다. 검토(`review.py`, 기본 모델 `gpt-6-luna-decisions`)는 발견을 더하기만 해서 판정을 올릴 수는 있어도 내릴 수는 없어야 한다. 중복 실행 질문의 확률이 0.5 이상이면 BLOCK, 전제가 깨졌다는 질문이 0.5 이상이면 REPLAN(후보 없음)이고, 검토 호출이 실패하면 BLOCK이다. 검토는 표준 라이브러리(`urllib`)로 BAZE Decisions API를 부르고 키는 `BAZE_API_KEY`에서 읽는다. 검토를 넘기지 않으면 판정과 Peek 대상은 이 요구가 없을 때와 같다.
 
@@ -173,7 +173,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 ## Assumptions
 
 - 소스 내용은 대부분 JSON이고, 규칙은 JSON Pointer로 값을 가리킬 수 있다.
-- 내부 LLM은 Anthropic API의 구조화 출력을 쓴다(`claude-haiku-5-5`).
+- 내부 LLM은 제공자가 무엇이든 JSON 스키마로 강제한 출력으로 답한다. 설정이 없으면 Anthropic API의 `claude-haiku-5-5`다(007).
 - 날짜 조건의 "오늘"은 검사하는 기기의 날짜다.
 - 엔진은 등록한 소스만 Peek한다. 등록하지 않은 소스의 변경은 보지 않는다. 고른 항목이 조건을 지키는 동안에는 순위를 다시 매기지 않으므로, 컬렉션에 더 나은 후보가 새로 생겨도 KEEP이다.
 

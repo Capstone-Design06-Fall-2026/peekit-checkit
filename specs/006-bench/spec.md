@@ -127,7 +127,7 @@
 - **FR-002**: 도구 정의는 모든 실행에서 같은 순서와 글이어야 하고, `peekit_check`는 방법 5에서만 보인다. Anthropic 에이전트는 대화 중간 도구 변경으로 앞선 thinking이 무효가 되지 않게 1회차부터 `defer_loading`으로 숨긴 채 선언하고 방법 5에서 `tool_addition`으로 보인다. OpenAI 에이전트는 방법 1~4와 1회차의 도구 목록에서 빼고 방법 5에서만 넣는다.
 - **FR-003**: 모든 도구 호출과 결과(글자 수, cl100k 토큰 수)를 JSONL로 남긴다.
 - **FR-004**: 채점기는 PeekIt 코드와 데이터 모델에 기대지 않아야 한다.
-- **FR-005**: 벤치 의존성(`openai`)은 의존성 그룹 `bench`에만 둔다. 키는 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`에서 읽는다.
+- **FR-005**: 벤치는 의존성 그룹 `bench`로 실행한다(`openai`는 007의 OpenAI 호환 제공자 때문에 기본 의존성이기도 하다). 키는 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`에서 읽는다. 벤치의 PeekIt 내부 LLM은 사용자의 모델 설정(007)을 따르지 않고 Anthropic API의 `claude-haiku-5-5`로 고정한다.
 - **FR-006**: 실험 출력(`bench/*/results/`)과 정보 양 변형 작업(`tasks/_vol*.json`)은 커밋하지 않는다.
 - **FR-007**: 주 에이전트 모델을 바꿔 돌릴 수 있어야 한다. 현재 운용은 Anthropic의 sonnet, opus와 OpenAI의 terra, sol 네 모델이다.
 
