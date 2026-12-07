@@ -310,3 +310,102 @@ test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 �
   expect(asked[0]).toMatchObject({ model: 'haiku', system: 's', prompt: 'p', maxTokens: 100 })
   expect(JSON.parse(mine[1]?.init?.body)).toMatchObject({ id: 'j1', result: { isAnswered: true, text: '{"ok":true}' } })
 })
+
+// 모델 설정: 피킷 프로세스의 로컬 통로(/panel/*)를 테스트가 대신 답한다 (키의 값은 서버도 돌려주지 않는다)
+function fakeModelServer(on: any) {
+  const rows: any[] = [
+    { id: 'claude-session', label: 'Claude Code 세션 모델', kind: 'session', model: 'haiku', note: '키가 필요 없습니다.' },
+    { id: 'anthropic', label: 'Anthropic API', kind: 'api', model: 'claude-haiku-5-5', base_url: '', key: 'env' },
+    { id: 'openai', label: 'OpenAI 호환 API', kind: 'api', model: '', base_url: '', key: null },
+    { id: 'claude-cli', label: 'Claude CLI', kind: 'cli', model: 'haiku', installed: true },
+    { id: 'codex-cli', label: 'Codex CLI', kind: 'cli', model: '', installed: true, note: '토큰을 많이 써요' },
+    { id: 'agy-cli', label: 'Antigravity CLI', kind: 'cli', model: '', installed: false },
+  ]
+  const s = { provider: null as string | null, calls: [] as any[], toasts: [] as string[], auth: [] as string[] }
+  const view = () => ({ provider: s.provider, origin: s.provider ? 'file' : 'none', providers: rows, keys_file: 'C:\\state\\peekit\\.env', error: null })
+  const reply = (v: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify(v) } })
+  on('session.id', () => ({ value: 'sess-9' }))
+  on('env.get', (_: unknown, e: any) => ({ value: e.name === 'LOCALAPPDATA' ? 'C:\\state' : undefined }))
+  on('fs.exists', (_: unknown, e: any) => ({ value: /channels[\\/]sess-9\.json$/.test(e.path) }))
+  on('fs.read', (_: unknown, e: any) => ({ value: /channels[\\/]sess-9\.json$/.test(e.path) ? '{"port":5555,"token":"t9"}' : '' }))
+  on('http.fetch', (_: unknown, e: { url: string; init?: any }) => {
+    const route = e.url.replace('http://127.0.0.1:5555/panel/', '')
+    const a = e.init?.body ? JSON.parse(e.init.body) : {}
+    s.calls.push({ route, args: a })
+    s.auth.push(e.init?.headers?.Authorization)
+    const row = rows.find(r => r.id === (a.provider ?? s.provider))
+    if (route === 'save') {
+      s.provider = a.provider
+      if (a.model !== undefined) row.model = a.model
+      if (a.base_url !== undefined) row.base_url = a.base_url
+    }
+    if (route === 'models') {
+      const lists: Record<string, string[]> = { 'claude-session': ['haiku', 'sonnet', 'opus', 'fable'], anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5'], 'claude-cli': ['haiku', 'sonnet', 'opus'] }
+      return reply(lists[a.provider] ? { provider: a.provider, models: lists[a.provider] } : { provider: a.provider, models: [], error: '키가 없어 모델 목록을 가져올 수 없음' })
+    }
+    if (route === 'test') return reply({ ok: true, ms: 2300, model: row?.model })
+    return reply(view())
+  })
+  on('ui.toast', (_: unknown, e: { text: string }) => {
+    s.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('store.set', () => ({ value: undefined }))
+  on('store.get', () => ({ value: undefined }))
+  on('clock.every', () => new Promise(() => {}))
+  on('clock.after', () => new Promise(() => {}))
+  return s
+}
+
+// 입력칸은 저장할 때마다 key가 바뀌어 비워진다. 안내 글(placeholder)로 찾는다
+async function inputKey(ui: any, hint: RegExp): Promise<string> {
+  const found = (await ui.findAll({ type: 'Input' })).find((e: any) => hint.test(String(e.props.placeholder)))
+  if (!found) throw new Error(`입력칸 없음: ${hint}`)
+  return found.key
+}
+
+for (const surface of ['terminal', 'vscode'] as const) {
+  test(`모델 설정 (${surface}): 기본값 없이 제공자와 모델을 직접 고르고, 키는 입력받지 않음`, async ($, on) => {
+    const s = fakeModelServer(on)
+    const ui = await $.ui.mount({ ...BAND, surface })
+    await ui.press({ key: surface === 'terminal' ? 'peekit-sprite' : 'call' })
+    await ui.press({ key: 'model' })
+    expect(await ui.find({ type: 'Text', text: /피킷이 계획을 읽을 때 쓰는 모델/ })).toBeTruthy()
+    expect((await ui.find({ type: 'Select', key: 'model-provider' }))?.props.value).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /아직 고르지 않았어요/ })).toBeTruthy()
+    expect(s.auth.every(a => a === 'Bearer t9')).toBe(true)
+
+    // 설치되지 않은 CLI는 고를 수 없다
+    await ui.select({ key: 'model-provider', value: 'agy-cli' })
+    expect(s.provider).toBe(null)
+    expect(s.toasts.join(' ')).toContain('설치되지 않아서')
+
+    // 세션 모델을 고르면 별칭 목록이 나오고, 목록에서 모델을 고른다
+    await ui.select({ key: 'model-provider', value: 'claude-session' })
+    expect(s.provider).toBe('claude-session')
+    expect(await ui.find({ type: 'Text', text: /아직 고르지 않았어요/ })).toBeFalsy()
+    const names = await ui.find({ type: 'Select', key: 'model-name' })
+    expect((names?.props.options as any[]).map(o => o.value)).toEqual(['haiku', 'sonnet', 'opus', 'fable'])
+    await ui.select({ key: 'model-name', value: 'sonnet' })
+    expect(s.calls.at(-1)).toEqual({ route: 'save', args: { provider: 'claude-session', model: 'sonnet' } })
+
+    // OpenAI 호환 API: 목록이 없으면 이유와 직접 입력, 주소 입력칸, 키는 파일 위치만 안내
+    await ui.select({ key: 'model-provider', value: 'openai' })
+    expect(await ui.find({ type: 'Text', text: /키가 없어 모델 목록/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /키: 없음/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /OPENAI_API_KEY=\.\.\./ })).toBeTruthy()
+    await ui.input({ key: await inputKey(ui, /목록에 없는 모델 이름/), text: 'my-model' })
+    expect(s.calls.at(-1)).toEqual({ route: 'save', args: { provider: 'openai', model: 'my-model' } })
+    await ui.input({ key: await inputKey(ui, /비우면 기본 주소/), text: 'https://proxy.example/v1' })
+    expect(s.calls.find(c => c.args?.base_url)?.args).toEqual({ provider: 'openai', base_url: 'https://proxy.example/v1' })
+    expect((await ui.findAll({ type: 'Input' })).length).toBe(2)
+
+    await ui.select({ key: 'model-provider', value: 'anthropic' })
+    expect(await ui.find({ type: 'Text', text: /키: 환경변수/ })).toBeTruthy()
+    await ui.press({ key: 'model-test' })
+    expect(await ui.find({ type: 'Text', text: /연결됐어요/ })).toBeTruthy()
+    await ui.press({ key: 'close' })
+    expect(await ui.find({ type: 'Select', key: 'model-provider' })).toBeFalsy()
+    await ui.unmount()
+  })
+}

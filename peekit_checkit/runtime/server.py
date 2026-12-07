@@ -14,6 +14,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..core.engine import STRENGTH
 from ..core.llm import LLMError
+from .. import providers
+from ..providers import config as llm_config
 from ..providers import session as session_model
 from . import host
 from .channel import LocalChannel
@@ -222,7 +224,36 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
         draft_updated = time.time_ns()
         return text(result)
 
+    if channel:
+        add_panel_routes(channel)
     return server
+
+
+def add_panel_routes(channel: LocalChannel):
+    """The panel's model settings screen, over the local channel. Never a key's value."""
+    def settings(_: dict) -> dict:
+        return providers.describe()
+
+    def models(body: dict) -> dict:
+        provider = str(body.get("provider") or "")
+        try:
+            return {"provider": provider, "models": providers.models(provider)}
+        except (LLMError, llm_config.SettingsError) as exc:
+            return {"provider": provider, "models": [], "error": str(exc)}
+
+    def save(body: dict) -> dict:
+        given = {k: str(body[k]) for k in ("model", "base_url") if body.get(k) is not None}
+        try:
+            llm_config.save(str(body.get("provider") or ""), **given)
+        except llm_config.SettingsError as exc:
+            raise ValueError(str(exc)) from exc
+        return providers.describe()
+
+    def test(_: dict) -> dict:
+        return providers.test()
+
+    for name, fn in (("settings", settings), ("models", models), ("save", save), ("test", test)):
+        channel.route(name, fn)
 
 
 def main():

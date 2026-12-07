@@ -7,6 +7,7 @@ import { T } from './copy'
 import { openDesk, startDesk } from './desk'
 import { pickSettings } from './format'
 import { connect, openPractice, refresh, resetAll, toggleUse } from './link'
+import { openModel } from './model'
 import { startRelay } from './relay'
 import { AUTO_PANE_MS, BLINK_MS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
 
@@ -52,6 +53,10 @@ async function commandReply($: any, a: string): Promise<{ text: string }> {
   if (['켜기', '끄기', '사용', 'on', 'off'].includes(a)) {
     void toggleUse($)
     return { text: T.cmd.toggle }
+  }
+  if (a === '모델' || a === 'model') {
+    await openModel($)
+    return { text: T.cmd.model }
   }
   if (a === '꾸미기' || a === 'skin') {
     await setPanel($, 'decorate')

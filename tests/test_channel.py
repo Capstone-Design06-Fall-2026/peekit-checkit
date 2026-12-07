@@ -108,6 +108,23 @@ class ChannelTest(unittest.TestCase):
             self.channel.ask({"prompt": "p"}, 0.2)
         self.assertEqual(self.request("POST", "/llm/answer", {"id": "made-up", "result": {}})[0], 400)
 
+    def test_panel_routes_choose_a_provider_without_seeing_keys(self):
+        from peekit_checkit.runtime.server import add_panel_routes
+        add_panel_routes(self.channel)
+        clean = {k: v for k, v in os.environ.items() if k not in ("PEEKIT_LLM_PROVIDER", "ANTHROPIC_API_KEY")}
+        with patch.dict(os.environ, clean, clear=True), patch("shutil.which", return_value=None):
+            status, view = self.request("POST", "/panel/settings", {})
+            self.assertEqual((status, view["provider"]), (200, None))
+            self.assertTrue(view["keys_file"].endswith(".env"))
+            status, test = self.request("POST", "/panel/test", {})
+            self.assertFalse(test["ok"])
+            self.assertIn("고르지 않음", test["error"])
+            status, view = self.request("POST", "/panel/save", {"provider": "anthropic", "model": "claude-sonnet-5-5"})
+            self.assertEqual((view["provider"], view["providers"][1]["model"]), ("anthropic", "claude-sonnet-5-5"))
+            self.assertEqual(self.request("POST", "/panel/save", {"provider": "gemini"})[0], 400)
+            self.assertEqual(self.request("POST", "/panel/models", {"provider": "claude-session"})[1]["models"][0], "haiku")
+            self.assertIn("키가 없어", self.request("POST", "/panel/models", {"provider": "anthropic"})[1]["error"])
+
     def test_session_model_outside_a_session(self):
         session.attach(None)
         with self.assertRaisesRegex(LLMError, "Claude Code 세션"):

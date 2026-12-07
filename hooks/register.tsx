@@ -10,6 +10,7 @@
 //   format.ts    값 다듬기, 설정 읽기, 피킷 대사    actions.ts   메뉴와 패널, 꾸미기, 상태 줄
 //   link.ts      검증 서버 연결과 도구 호출         desk.ts      바탕화면 피킷
 //   menu.ts      메뉴 버튼 목록과 실행              widgets.tsx  버튼, 말풍선 같은 그리기 부품
+//   model.tsx    모델 설정 화면과 할 일
 //   screens.tsx  터미널 상자 화면                   savings.tsx  아낀 토큰 그리기
 //   bubble-svg.ts, remote.tsx  원격 화면 말풍선 그림 surfaces.tsx 띠, 옆 패널, 판정 카드
 //   session.ts   세션 시작, /peekit 명령, 힌트

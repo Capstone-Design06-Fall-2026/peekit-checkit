@@ -6,6 +6,7 @@ import { isActive } from './contract'
 import { T } from './copy'
 import { openDesk } from './desk'
 import { connect, openPractice, toggleUse } from './link'
+import { openModel } from './model'
 import { rt } from './state'
 
 export type Item = { key: string; label: string; hotkey: string }
@@ -28,6 +29,7 @@ export function menuItems(core: CoreView): Item[] {
     if (!rt.deskAlive) items.push({ key: 'desk', label: T.btn.desk })
   }
   if (linked) items.push({ key: 'savings', label: T.btn.savings })
+  items.push({ key: 'model', label: T.btn.model })
   items.push({ key: 'decorate', label: T.btn.decorate })
   items.push({ key: 'help', label: T.btn.help })
   if (!linked && !rt.deskAlive) items.push({ key: 'desk', label: T.btn.desk })
@@ -41,6 +43,7 @@ export async function pressItem($: any, key: string): Promise<void> {
   if (key === 'connect') await connect($)
   else if (key === 'use') await toggleUse($)
   else if (key === 'pane') await openPane($)
+  else if (key === 'model') await openModel($)
   else if (key === 'decorate') await setPanel($, 'decorate')
   else if (key === 'help') await setPanel($, 'help')
   else if (key === 'practice') await openPractice($)

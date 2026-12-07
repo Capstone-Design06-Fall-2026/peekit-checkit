@@ -37,7 +37,7 @@ export type QuestStep = {
   note?: string
 }
 
-export type Panel = 'none' | 'quest' | 'decorate' | 'help' | 'practice' | 'savings'
+export type Panel = 'none' | 'quest' | 'decorate' | 'help' | 'practice' | 'savings' | 'model'
 
 export type UiState = {
   // 오른쪽 위 X로 피킷 상자를 숨겼는지 (/peekit 으로 다시 나옴)
@@ -65,6 +65,42 @@ export type Settings = {
 
 export type Card = { code: VerdictCode; title: string }
 
+// 모델 설정 화면. 피킷 프로세스가 로컬 통로로 주는 값 (키의 값은 오지 않고 출처만 온다)
+export type ModelProvider = {
+  id: string
+  label: string
+  kind: 'session' | 'api' | 'cli'
+  model: string
+  // CLI 제공자만: PATH에 있는지
+  installed?: boolean
+  // API 제공자만: 주소(비면 기본 주소)와 키의 출처 (file 사용자 상태 폴더의 .env, env 환경변수)
+  base_url?: string
+  key?: 'file' | 'env' | null
+  note?: string
+}
+
+export type ModelView = {
+  // 고르기 전에는 null (기본값 없음)
+  provider: string | null
+  origin: 'file' | 'env' | 'none'
+  providers: ModelProvider[]
+  // API 키를 적는 파일
+  keys_file: string
+  error: string | null
+}
+
+export type ModelState = {
+  view: ModelView | null
+  // 제공자별 모델 목록. 못 가져오면 error에 이유
+  lists: Record<string, { models: string[]; error?: string }>
+  test: { ok: boolean; ms: number; model?: string; error?: string } | null
+  // 기다리는 일 (list 목록, test 연결 시험). 없으면 빈 글
+  busy: string
+  error: string
+  // 입력칸을 비우려고 저장할 때마다 올린다 (입력칸 key에 붙음)
+  rev: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     peekit: {
@@ -74,6 +110,7 @@ declare module 'claude-code' {
       cards: Record<string, Card>
       // 실제 구독 한도 한 줄 (예: 이번 주 한도 23.5% 사용 중). 한도 정보가 없으면 빈 글
       limits: string
+      model: ModelState
     }
   }
 }

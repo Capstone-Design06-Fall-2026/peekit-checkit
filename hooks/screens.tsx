@@ -1,13 +1,14 @@
-// 터미널 상자 화면: 메뉴, 연결 퀘스트, 꾸미기, 도움말, 연습, 사용 중 띠, 좁은 띠.
+// 터미널 상자 화면: 메뉴, 연결 퀘스트, 꾸미기, 도움말, 연습, 사용 중 띠, 좁은 띠. 모델 설정은 model.tsx.
 // 원격 화면(VS Code 창, 데스크톱 앱)의 말풍선 그림은 remote.tsx가 그린다.
 
-import type { CoreView, Settings, UiState } from '../types'
+import type { CoreView, ModelState, Settings, UiState } from '../types'
 import { closeAll, cycleSkin, cycleTint, openMenu, toggleLayout, toggleMenu } from './actions'
 import { TONE, isActive } from './contract'
 import { T } from './copy'
 import { lineOf } from './format'
 import { connect, openPractice, practice, runAction, toggleUse } from './link'
 import { menuItems, menuTitle, pressItem } from './menu'
+import { modelBox } from './model'
 import type { Item } from './menu'
 import { savingsBlock, savingsBox } from './savings'
 import { SKINS, skinById } from './skins'
@@ -207,7 +208,8 @@ export function compactStrip(els: any, $: any, core: CoreView): any {
 }
 
 /** 지금 열린 화면 하나를 상자로 그린다 */
-export function rightSide(els: any, $: any, ui: UiState, core: CoreView, s: Settings): any {
+export function rightSide(els: any, $: any, ui: UiState, core: CoreView, s: Settings, m: ModelState): any {
+  if (ui.panel === 'model') return modelBox(els, $, m)
   if (ui.panel === 'quest') return questBox(els, $, ui)
   if (ui.panel === 'decorate') return decorateBox(els, $, s, core)
   if (ui.panel === 'help') return helpBox(els, $)

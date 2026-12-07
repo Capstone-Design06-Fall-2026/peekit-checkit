@@ -9,7 +9,7 @@ import { compactStrip, rightSide } from './screens'
 import { skinById } from './skins'
 import type { Mood } from './sprite'
 import { raster, svg } from './sprite'
-import { getCards, getCore, getSettings, getUi, rt } from './state'
+import { getCards, getCore, getModel, getSettings, getUi, rt } from './state'
 import { closeX, elements, press, spriteKids, tail } from './widgets'
 
 /** 입력창 위 띠 */
@@ -19,6 +19,7 @@ export async function band($: any, e: any): Promise<any> {
   const ui = await getUi($)
   const core = await getCore($)
   const s = await getSettings($)
+  const m = await getModel($)
   // 말풍선이 떠 있을 때 꼬리를 단다. 입력창 디자인은 하얀 말풍선일 때만 꼬리가 있다
   const talking = ui.menu || ui.panel !== 'none' || !isActive(core) || skinById(s.skin).bubble === true
   // 메뉴를 열면 피킷이 웃는다
@@ -29,7 +30,7 @@ export async function band($: any, e: any): Promise<any> {
     // 말풍선, 꼬리, 피킷을 그림 한 장에 그린다. 띠 폭이 좁아도 피킷이 아래로 밀려나지 않는다
     return (
       <Box flexDirection="row" flexWrap="nowrap" alignItems="flex-start" justifyContent="space-between">
-        <Box flexDirection="column" flexShrink={1}>{rightSideRemote(els, $, ui, core, s, true)}</Box>
+        <Box flexDirection="column" flexShrink={1}>{rightSideRemote(els, $, ui, core, s, m, true)}</Box>
         {closeX(els, $)}
       </Box>
     )
@@ -37,13 +38,13 @@ export async function band($: any, e: any): Promise<any> {
   const roomy = e.props.maxRows >= 9 && (e.props.bodyColumns ?? 120) >= 64
   if (!roomy) {
     const open = ui.menu || ui.panel !== 'none'
-    return open ? rightSide(els, $, ui, core, s) : compactStrip(els, $, core)
+    return open ? rightSide(els, $, ui, core, s, m) : compactStrip(els, $, core)
   }
   // 말풍선은 왼쪽, 피킷은 오른쪽, 꼬리가 피킷을 가리킨다
   return (
     <Box flexDirection="row" alignItems="flex-end">
       <Box flexDirection="column" flexShrink={1}>
-        {rightSide(els, $, ui, core, s)}
+        {rightSide(els, $, ui, core, s, m)}
       </Box>
       {talking ? tail(els) : null}
       <Box marginLeft={talking ? 1 : 2}>
@@ -116,6 +117,7 @@ export async function pane($: any, e: any): Promise<any> {
   const wide = (e.props.bodyColumns ?? 0) >= 60
   if (bandless) {
     const ui = await getUi($)
+    const m = await getModel($)
     const talking = ui.menu || ui.panel !== 'none' || !isActive(core)
     const top: Record<string, unknown> = { flexDirection: wide ? 'row' : 'column', gap: wide ? 0 : 1 }
     if (wide) top.alignItems = 'flex-end'
@@ -123,7 +125,7 @@ export async function pane($: any, e: any): Promise<any> {
       <Box flexDirection="column" gap={1} paddingX={1}>
         <Box {...top}>
           <Box flexDirection="column" flexShrink={1}>
-            {els.remote && els.Svg ? rightSideRemote(els, $, ui, core, s) : rightSide(els, $, ui, core, s)}
+            {els.remote && els.Svg ? rightSideRemote(els, $, ui, core, s, m) : rightSide(els, $, ui, core, s, m)}
           </Box>
           {wide && talking && !(els.remote && els.Svg) ? tail(els) : null}
           <Box marginLeft={wide ? 1 : 0}>{art}</Box>

@@ -5,7 +5,7 @@
 
 import { atom, read, update } from 'claude-code'
 
-import type { Card, CoreView, Settings, UiState } from '../types'
+import type { Card, CoreView, ModelState, Settings, UiState } from '../types'
 import { clean } from './format'
 
 export const SERVER = 'peekit'
@@ -23,6 +23,10 @@ const setAtom = atom(
 )
 const cardAtom = atom({ plugin: 'peekit', key: 'cards' } as const, {} as Record<string, Card>)
 const limitAtom = atom({ plugin: 'peekit', key: 'limits' } as const, '' as string)
+const modelAtom = atom(
+  { plugin: 'peekit', key: 'model' } as const,
+  { view: null, lists: {}, test: null, busy: '', error: '', rev: 0 } as ModelState,
+)
 
 // 쓰는 값은 JSON이어야 하므로 모두 clean을 거친다
 
@@ -64,6 +68,14 @@ export async function getLimits($: any): Promise<string> {
 
 export async function setLimits($: any, line: string): Promise<void> {
   await update($, limitAtom, () => line)
+}
+
+export async function getModel($: any): Promise<ModelState> {
+  return read($, modelAtom)
+}
+
+export async function setModel($: any, fn: (m: ModelState) => ModelState): Promise<void> {
+  await update($, modelAtom, m => clean(fn(m)))
 }
 
 type Timer = { cancel(): void }

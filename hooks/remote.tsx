@@ -1,6 +1,6 @@
 // 원격 화면(VS Code 창, 데스크톱 앱): 말풍선 그림 한 장과 그 아래 버튼 줄.
 
-import type { CoreView, Settings, UiState } from '../types'
+import type { CoreView, ModelState, Settings, UiState } from '../types'
 import { closeAll, cycleSkin, cycleTint, openMenu, setPanel, toggleLayout, toggleMenu } from './actions'
 import { bubbleSvg } from './bubble-svg'
 import type { SvgRow } from './bubble-svg'
@@ -17,9 +17,11 @@ import { remoteButton } from './widgets'
 
 type RemoteBtn = { key: string; hotkey: string; label: string; style: string; run: () => unknown }
 
-/** 원격 화면에 그릴 말풍선 줄과 버튼. 목록 메뉴(M1)나 하얀 말풍선이 아닌 입력창 디자인은 null (상자로 그림) */
+/** 원격 화면에 그릴 말풍선 줄과 버튼. 목록 메뉴(M1), 하얀 말풍선이 아닌 입력창 디자인, 모델 설정은 null (상자로 그림) */
 function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: SvgRow[]; btns: RemoteBtn[] } | null {
   const close: RemoteBtn = { key: 'close', hotkey: '0', label: T.btn.close, style: 'plain', run: () => closeAll($) }
+  // 모델 설정은 입력칸이 있어서 그림이 아니라 상자로 그린다
+  if (ui.panel === 'model') return null
   if (ui.panel === 'quest') {
     const rows: SvgRow[] = [{ k: 'title', text: T.quest.title }]
     for (const q of ui.quest) {
@@ -116,7 +118,7 @@ function savingsRows(core: CoreView): { rows: SvgRow[]; ok: boolean } {
 }
 
 /** 원격 화면: 말풍선 그림 한 장 + 그 아래 버튼 줄. SVG 크기는 정하지 않아서 창이 좁으면 비율 그대로 줄어든다 */
-export function rightSideRemote(els: any, $: any, ui: UiState, core: CoreView, s: Settings, withPet = false): any {
+export function rightSideRemote(els: any, $: any, ui: UiState, core: CoreView, s: Settings, m: ModelState, withPet = false): any {
   const { Box } = els
   if (ui.panel === 'savings') {
     const sv = savingsRows(core)
@@ -132,12 +134,12 @@ export function rightSideRemote(els: any, $: any, ui: UiState, core: CoreView, s
   }
   const p = remotePanel($, ui, core, s)
   if (!p) {
-    // 상자로 그리는 화면(목록 메뉴, 하얀 말풍선이 아닌 입력창 디자인)은 피킷을 옆에 따로 둔다
-    if (!withPet) return rightSide(els, $, ui, core, s)
+    // 상자로 그리는 화면(목록 메뉴, 하얀 말풍선이 아닌 입력창 디자인, 모델 설정)은 피킷을 옆에 따로 둔다
+    if (!withPet) return rightSide(els, $, ui, core, s, m)
     const g = svg('big', ui.menu ? 'smile' : moodOf(core), { tint: s.tint }, 3)
     return (
       <Box flexDirection="row" alignItems="flex-end" gap={1}>
-        <Box flexDirection="column" flexShrink={1}>{rightSide(els, $, ui, core, s)}</Box>
+        <Box flexDirection="column" flexShrink={1}>{rightSide(els, $, ui, core, s, m)}</Box>
         <els.Svg source={g.source} alt={T.pane.alt} width={g.width} height={g.height} />
       </Box>
     )

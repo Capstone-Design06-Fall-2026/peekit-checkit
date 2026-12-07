@@ -17,7 +17,7 @@ export function press(run: () => unknown): unknown {
 // 그 화면의 부품 표 + 원격 화면(VS Code 창, 데스크톱 앱)인지
 export function elements($: any, e: any): any {
   const k: any = $.ui.resolve(e)
-  return { Box: k.Box, Text: k.Text, Button: k.Button, Svg: k.Svg, Raster: k.Raster, remote: e.surface !== 'terminal' }
+  return { Box: k.Box, Text: k.Text, Button: k.Button, Input: k.Input, Select: k.Select, Svg: k.Svg, Raster: k.Raster, remote: e.surface !== 'terminal' }
 }
 
 /** 원격 화면 버튼: 버튼 색은 그 화면이 정한다. 주 버튼과 보조 버튼만 나누고 나머지는 흐리게 */
@@ -27,7 +27,7 @@ export function remoteButton(els: any, key: string, hotkey: string, label: strin
   if (style === 'primary' || style === 'secondary') p.variant = style
   else p.dimColor = true
   return (
-    <Button key={key} hotkey={hotkey} label={label} {...p} onPress={() => press(run)}>
+    <Button key={key} hotkey={hotkey || undefined} label={label} {...p} onPress={() => press(run)}>
       {label}
     </Button>
   )
@@ -41,14 +41,14 @@ export function m2(els: any, key: string, hotkey: string, label: string, style: 
     const filled = style === 'primary'
     return (
       <Box borderStyle="round" borderColor={BURGUNDY} backgroundColor={filled ? BURGUNDY : WHITE} paddingX={1} minWidth={14}>
-        <Button key={key} hotkey={hotkey} plain label={label} onPress={() => press(run)}>
+        <Button key={key} hotkey={hotkey || undefined} plain label={label} onPress={() => press(run)}>
           <Text color={filled ? WHITE : BURGUNDY} bold>{label}</Text>
         </Button>
       </Box>
     )
   }
   return (
-    <Button key={key} hotkey={hotkey} plain label={label} onPress={() => press(run)}>
+    <Button key={key} hotkey={hotkey || undefined} plain label={label} onPress={() => press(run)}>
       <Text color={GREY}>{label}</Text>
     </Button>
   )
