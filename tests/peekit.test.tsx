@@ -83,23 +83,32 @@ test('검증 서버 상태 해석: 모르는 값은 버리고 기본값을 채�
   expect(moodOf({ link: 'off', status: null })).toBe('sleep')
 })
 
-test('연결 전: 잠든 피킷과 피킷 부르기 버튼', async $ => {
+test('연결 전: 띠에 바로 M2 말풍선 메뉴, 큰 버튼은 연결하기와 사용하기, 피킷은 그림', async $ => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /저를 누르면 메뉴가 열려요/ }))?.text).toBe('저를 누르면 메뉴가 열려요')
-  expect(await ui.find({ type: 'Button', key: 'call' })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'peekit-sprite' })).toBeTruthy()
-  await ui.unmount()
-})
-
-test('피킷을 누르면 M2 말풍선 메뉴, 큰 버튼은 연결하기와 사용하기', async $ => {
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'peekit-sprite' })
   expect((await ui.find({ type: 'Text', text: /피킷을 연결할까요/ }))?.text).toBe('피킷을 연결할까요?')
   const first = await ui.find({ type: 'Button', key: 'connect' })
   expect(first?.props.hotkey).toBe('1')
   // M2: 큰 버튼 두 개는 연결하기와 사용하기
   expect((await ui.find({ type: 'Button', key: 'use' }))?.props.hotkey).toBe('2')
-  expect(await ui.find({ type: 'Button', key: 'close' })).toBeTruthy()
+  // 메뉴가 기본 화면이라 닫기가 없고, 피킷 그림은 누르는 버튼이 아니다
+  expect(await ui.find({ type: 'Button', key: 'close' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'peekit-sprite' })).toBeFalsy()
+  expect(await ui.find({ key: 'peekit-sprite' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('사용 중에는 메뉴 버튼으로 메뉴를 열고, 닫기로 사용 중 띠로 돌아옴', async ($, on) => {
+  const state = { status: { ...STATUS } as any }
+  fakeEngine(on, state)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'connect' })
+  await ui.press({ key: 'use' })
+  expect(await ui.find({ type: 'Button', key: 'decorate' })).toBeFalsy()
+  await ui.press({ key: 'menu' })
+  expect((await ui.find({ type: 'Text', text: /사용 중이에요/ }))?.text).toBe('사용 중이에요. 무엇을 할까요?')
+  await ui.press({ key: 'close' })
+  expect(await ui.find({ type: 'Button', key: 'decorate' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /실행하기 직전에 바뀐 것만 확인할게요/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -107,7 +116,6 @@ test('연결하기: 퀘스트 세 단계가 끝나고, 사용하기로 켬', asy
   const state = { status: { ...STATUS } as any }
   fakeEngine(on, state)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'peekit-sprite' })
   await ui.press({ key: 'connect' })
   expect((await ui.find({ type: 'Text', text: /연결됐어요/ }))?.text).toBe('연결됐어요! 이제 사용하기를 눌러 보세요')
   await ui.press({ key: 'use' })
@@ -121,7 +129,6 @@ test('판정이 오면 띠에 판정 이름과 피킷 대사', async ($, on) => 
   const state = { status: { ...STATUS } as any }
   fakeEngine(on, state)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'peekit-sprite' })
   await ui.press({ key: 'connect' })
   await ui.press({ key: 'use' })
   await ui.press({ key: 'menu' })
@@ -139,7 +146,6 @@ test('옆 패널: 큰 피킷 칸 그림, 판정, 지난 판정', async ($, on) =
   fakeEngine(on, state)
   on('ui.open', () => ({ value: { isPlaced: true } }))
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await band.press({ key: 'peekit-sprite' })
   await band.press({ key: 'connect' })
   await band.press({ key: 'use' })
   await band.press({ key: 'menu' })
@@ -161,10 +167,15 @@ test('옆 패널: 큰 피킷 칸 그림, 판정, 지난 판정', async ($, on) =
   await pane.unmount()
 })
 
-test('좁은 터미널에서는 한 줄짜리 띠', async $ => {
+test('좁은 터미널에서는 한 줄짜리 띠, 메뉴 버튼으로 열고 닫기로 돌아옴', async $ => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, maxRows: 5 } })
-  expect(await ui.find({ type: 'Button', key: 'peekit-sprite' })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'call' })).toBeTruthy()
+  expect(await ui.find({ key: 'peekit-sprite' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeFalsy()
+  await ui.press({ key: 'menu' })
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeTruthy()
+  await ui.press({ key: 'close' })
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'menu' })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -182,25 +193,23 @@ const VS_PANE = {
   props: { title: '피킷', isFocused: false, bodyColumns: 50, placement: 'inline', scroll: { offset: 0, bodyRows: 40 }, view: {} },
 } as const
 
-test('띠가 없는 화면: 패널에 SVG 피킷과 말풍선, 누르면 메뉴', async $ => {
+test('띠가 없는 화면: 패널에 SVG 피킷과 말풍선 메뉴', async $ => {
   setBandDrawn(false)
   const pane = await $.ui.mount(VS_PANE)
   expect(await pane.find({ type: 'Svg' })).toBeTruthy()
   expect(await pane.find({ type: 'Raster' })).toBeFalsy()
-  expect(await said(pane)).toContain('피킷 부르기를 누르면 메뉴가 열려요')
-  await pane.press({ key: 'call' })
   expect(await said(pane)).toContain('피킷을 연결할까요?')
+  expect(await pane.find({ type: 'Button', key: 'connect' })).toBeTruthy()
   await pane.unmount()
 })
 
 // VS Code 창과 데스크톱 앱은 줄 수가 적게 와도 큰 띠: SVG 피킷 + 말풍선 (한 줄짜리 띠가 아님)
 for (const surface of ['vscode', 'desktop'] as const) {
-  test(`${surface} 띠: SVG 피킷과 말풍선, 누르면 M2 메뉴`, async $ => {
+  test(`${surface} 띠: SVG 피킷과 M2 말풍선 메뉴가 바로 보임`, async $ => {
     const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, maxRows: 4, bodyColumns: 40 } })
     expect(await ui.find({ type: 'Svg' })).toBeTruthy()
-    expect(await said(ui)).toContain('피킷 부르기를 누르면 메뉴가 열려요')
-    await ui.press({ key: 'call' })
     expect(await said(ui)).toContain('피킷을 연결할까요?')
+    expect(await ui.find({ type: 'Button', key: 'close' })).toBeFalsy()
     // 원격 화면은 그 화면의 버튼: 주 버튼과 보조 버튼만 나눈다
     expect((await ui.find({ type: 'Button', key: 'connect' }))?.props.variant).toBe('primary')
     expect((await ui.find({ type: 'Button', key: 'use' }))?.props.variant).toBe('secondary')
@@ -215,7 +224,7 @@ test('vscode 띠: 오른쪽 위 X로 피킷 상자를 숨김', async ($, on) => 
   expect(await ui.find({ type: 'Button', key: 'hide' })).toBeTruthy()
   await ui.press({ key: 'hide' })
   expect(await ui.find({ type: 'Svg' })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'call' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'connect' })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -223,7 +232,6 @@ test('실제 서버가 연습을 지원하지 않으면 꾸미기에서 장면 �
   const state = { status: { ...STATUS, practice: false } as any }
   fakeEngine(on, state)
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  await ui.press({ key: 'call' })
   await ui.press({ key: 'connect' })
   await ui.press({ key: 'use' })
   await ui.press({ key: 'menu' })
@@ -242,7 +250,6 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
   on('ui.open', () => ({ value: { isPlaced: true } }))
   setBandDrawn(false)
   const pane = await $.ui.mount(VS_PANE)
-  await pane.press({ key: 'call' })
   await pane.press({ key: 'connect' })
   expect(await said(pane)).toContain('피킷 서버를 켜지 못했어요')
   expect(await pane.find({ type: 'Button', key: 'use' })).toBeFalsy()
@@ -368,7 +375,6 @@ for (const surface of ['terminal', 'vscode'] as const) {
   test(`모델 설정 (${surface}): 기본값 없이 제공자와 모델을 직접 고르고, 키는 입력받지 않음`, async ($, on) => {
     const s = fakeModelServer(on)
     const ui = await $.ui.mount({ ...BAND, surface })
-    await ui.press({ key: surface === 'terminal' ? 'peekit-sprite' : 'call' })
     await ui.press({ key: 'model' })
     expect(await ui.find({ type: 'Text', text: /피킷이 계획을 읽을 때 쓰는 모델/ })).toBeTruthy()
     expect((await ui.find({ type: 'Select', key: 'model-provider' }))?.props.value).toBeUndefined()

@@ -3,8 +3,7 @@
 export const T = {
   name: '피킷',
   line: {
-    sleep: '저를 누르면 메뉴가 열려요',
-    sleepRemote: '피킷 부르기를 누르면 메뉴가 열려요',
+    sleep: '아직 연결하지 않았어요',
     connecting: '피킷을 찾고 있어요',
     error: '피킷과 연결이 끊겼어요. 다시 연결해 주세요',
     idle: '부르시면 바로 올게요',
@@ -18,7 +17,6 @@ export const T = {
   },
   menuList: { title: 'PEEKIT MENU' },
   btn: {
-    call: '피킷 부르기',
     connect: '연결하기',
     reconnect: '다시 연결하기',
     use: '사용하기',
@@ -170,7 +168,7 @@ export const T = {
     help: '도움말을 열었어요',
     model: '모델 설정을 열었어요',
     practice: '연습하기를 열었어요',
-    reset: '처음 켠 것처럼 돌려놨어요. 피킷을 눌러 연결해 보세요',
+    reset: '처음 켠 것처럼 돌려놨어요. 연결하기를 눌러 보세요',
     desk: '바탕화면에 피킷을 띄웠어요',
     hidden: '피킷을 숨겼어요. /peekit 을 치면 다시 나와요',
     deskFail: '바탕화면 피킷을 못 켰어요',

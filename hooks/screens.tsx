@@ -1,4 +1,4 @@
-// 터미널 상자 화면: 메뉴, 연결 퀘스트, 꾸미기, 도움말, 연습, 사용 중 띠, 좁은 띠. 모델 설정은 model.tsx.
+// 터미널 상자 화면: 메뉴(사용 중이 아닐 때의 기본 화면), 연결 퀘스트, 꾸미기, 도움말, 연습, 사용 중 띠, 좁은 띠. 모델 설정은 model.tsx.
 // 원격 화면(VS Code 창, 데스크톱 앱)의 말풍선 그림은 remote.tsx가 그린다.
 
 import type { CoreView, ModelState, Settings, UiState } from '../types'
@@ -19,9 +19,9 @@ import type { Tone } from './theme'
 import { bubble, m2, m6, press, remoteButton, say } from './widgets'
 
 /** M2 말풍선 메뉴: 큰 버튼 두 개(채운 버튼, 테두리 버튼) + 나머지는 작은 글자 버튼 */
-function menuBubble(els: any, $: any, core: CoreView): any {
+function menuBubble(els: any, $: any, core: CoreView, overlay: boolean): any {
   const { Box } = els
-  const items = menuItems(core)
+  const items = menuItems(core, overlay)
   const btn = (it: Item, style: string) => m2(els, it.key, it.hotkey, it.label, style, () => pressItem($, it.key))
   const top = items.slice(0, 2).map((it, i) => btn(it, i === 0 ? 'primary' : 'secondary'))
   const rest = items.slice(2).map(it => btn(it, 'plain'))
@@ -33,9 +33,9 @@ function menuBubble(els: any, $: any, core: CoreView): any {
 }
 
 /** M1 RPG 명령창 (꾸미기에서 메뉴 모양을 목록으로 바꾸면) */
-function menuList(els: any, $: any, core: CoreView): any {
+function menuList(els: any, $: any, core: CoreView, overlay: boolean): any {
   const { Box, Button, Text } = els
-  const items = menuItems(core)
+  const items = menuItems(core, overlay)
   return (
     <Box flexDirection="column" borderStyle="double" borderColor="#fffaf0" backgroundColor="#262b66" paddingX={1}>
       <Text color="#ffe08a" bold>{T.menuList.title}</Text>
@@ -50,14 +50,6 @@ function menuList(els: any, $: any, core: CoreView): any {
       )}
     </Box>
   )
-}
-
-function idleBubble(els: any, $: any, core: CoreView): any {
-  const { Box } = els
-  return bubble(els, [
-    say(els, lineOf(core)),
-    <Box flexDirection="row">{m2(els, 'call', '1', T.btn.call, 'secondary', () => toggleMenu($))}</Box>,
-  ])
 }
 
 function questBox(els: any, $: any, ui: UiState): any {
@@ -202,7 +194,7 @@ export function compactStrip(els: any, $: any, core: CoreView): any {
       <Text color="#ffffff" backgroundColor={RED} bold>{` ${T.name} `}</Text>
       {v ? <Text color="#ffffff" backgroundColor={TONE[v.code].bg} bold>{` ${v.code} `}</Text> : null}
       <Text wrap="truncate-end">{lineOf(core)}</Text>
-      {m6(els, 'call', '1', T.btn.menu, 'plain', () => toggleMenu($), { soft: 'default' })}
+      {m6(els, 'menu', '1', T.btn.menu, 'plain', () => toggleMenu($), { soft: 'default' })}
     </Box>
   )
 }
@@ -215,7 +207,9 @@ export function rightSide(els: any, $: any, ui: UiState, core: CoreView, s: Sett
   if (ui.panel === 'help') return helpBox(els, $)
   if (ui.panel === 'practice') return practiceBox(els, $)
   if (ui.panel === 'savings') return savingsBox(els, $, core)
-  if (ui.menu) return s.layout === 'list' ? menuList(els, $, core) : menuBubble(els, $, core)
-  if (isActive(core)) return skinFrame(els, $, core, s, ui.blink)
-  return idleBubble(els, $, core)
+  // 사용 중이 아니면 메뉴가 기본 화면이다. 사용 중에는 메뉴 버튼을 눌러야 메뉴가 열린다
+  if (ui.menu || !isActive(core)) {
+    return s.layout === 'list' ? menuList(els, $, core, ui.menu) : menuBubble(els, $, core, ui.menu)
+  }
+  return skinFrame(els, $, core, s, ui.blink)
 }
