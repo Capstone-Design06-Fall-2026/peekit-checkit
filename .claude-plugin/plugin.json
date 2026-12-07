@@ -12,27 +12,7 @@
         "${CLAUDE_PLUGIN_ROOT}",
         "--no-dev",
         "peekit-checkit"
-      ],
-      "env": {
-        "PEEKIT_ANTHROPIC_API_KEY": "${user_config.anthropic_api_key}",
-        "PEEKIT_OPENAI_API_KEY": "${user_config.openai_api_key}"
-      }
-    }
-  },
-  "userConfig": {
-    "anthropic_api_key": {
-      "type": "string",
-      "title": "Anthropic API 키",
-      "description": "피킷 내부 모델을 Anthropic API로 쓸 때의 키. 피킷 패널의 모델 설정에서 넣어도 됩니다.",
-      "sensitive": true,
-      "required": false
-    },
-    "openai_api_key": {
-      "type": "string",
-      "title": "OpenAI 호환 API 키",
-      "description": "피킷 내부 모델을 OpenAI 호환 API(OpenAI, OpenRouter, 사내 프록시)로 쓸 때의 키. 피킷 패널의 모델 설정에서 넣어도 됩니다.",
-      "sensitive": true,
-      "required": false
+      ]
     }
   }
 }

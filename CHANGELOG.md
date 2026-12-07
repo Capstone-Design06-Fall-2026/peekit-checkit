@@ -4,10 +4,11 @@
 
 ### 추가
 
-- 피킷 내부 모델의 제공자와 모델을 고를 수 있다. Anthropic API, OpenAI 호환 API(OpenAI, OpenRouter, 사내 프록시), 로그인된 Claude CLI(`claude -p`), Codex CLI(`codex exec`), Antigravity CLI(`agy -p`) 가운데 하나다. 자동으로 고르지 않으며, 고른 적이 없으면 전처럼 Anthropic API의 `claude-haiku-5-5`를 쓴다. 설정은 사용자 상태 폴더의 `llm.json`에 두고 다음 호출부터 반영된다. 설정 파일이 없을 때는 `PEEKIT_LLM_PROVIDER`, `PEEKIT_LLM_MODEL`, `PEEKIT_LLM_BASE_URL`을 읽는다.
-- API 키는 피킷 패널(사용자 상태 폴더의 `keys.env`), 플러그인 설정의 민감 값(`anthropic_api_key`, `openai_api_key`), 환경변수 순으로 찾는다.
+- 피킷 내부 모델의 제공자와 모델을 고를 수 있다. Claude Code 세션 모델(키 없이 지금 세션의 계정으로 답함), Anthropic API, OpenAI 호환 API(OpenAI, OpenRouter, 사내 프록시), 로그인된 Claude CLI(`claude -p`), Codex CLI(`codex exec`), Antigravity CLI(`agy -p`) 가운데 하나다. 설정은 사용자 상태 폴더의 `llm.json`에 두고 다음 호출부터 반영된다. 설정 파일이 없을 때는 `PEEKIT_LLM_PROVIDER`, `PEEKIT_LLM_MODEL`, `PEEKIT_LLM_BASE_URL`을 읽는다.
+- API 키는 사용자 상태 폴더의 `.env`, 같은 이름의 환경변수(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) 순으로 찾는다. 작업 폴더의 `.env`는 읽지 않는다.
+- 피킷 프로세스가 같은 세션의 플러그인을 위한 로컬 통로(127.0.0.1의 빈 포트, 요청마다 무작위 토큰)를 연다. 포트와 토큰은 사용자 상태 폴더의 `channels/<세션 ID>.json`에 소유자 전용으로 적고 끝날 때 지운다. Claude Code 세션 모델 요청이 이 통로로 오간다.
 - 판정 엔진을 코어 하나로 합쳤다(`peekit_checkit/core/`: `preprocess`, `engine`, `spec`, `llm`). 실제 사용과 벤치마크가 같은 입력(요청, 계획, 읽은 소스, 도구 인터페이스)을 같은 코어에 넣는다.
-- 전처리: 내부 LLM(Claude Haiku 5.5, `ANTHROPIC_API_KEY`)이 계획이 기대는 조건, 인자의 근거, 감시할 입력, 예산, 계약을 구조화 출력으로 만든다. 엔진이 읽은 소스에 맞춰 보고 한 번 고쳐 받으며, 끝내 실패하면 그 계획은 BLOCK된다.
+- 전처리: 내부 LLM(사용자가 고른 제공자와 모델)이 계획이 기대는 조건, 인자의 근거, 감시할 입력, 예산, 계약을 구조화 출력으로 만든다. 엔진이 읽은 소스에 맞춰 보고 한 번 고쳐 받으며, 끝내 실패하면 그 계획은 BLOCK된다.
 - MCP 도구 `peekit_save_plan`: 파일 수정 전에 계획(수정 대상, 제목, 읽은 소스, 쓸 값)을 저장한다. 플러그인 훅이 사용자의 요청(UserPromptSubmit)을 모아 채운다.
 - 값 인자의 근거 소스나 필드가 사라지면 BLOCK한다.
 - 외부 소스(HTTP(S), GitHub, WebDAV 캘린더)를 파일 수정의 근거로 등록할 수 있다. MCP 도구 `peekit_read_source`로 읽으면 훅이 그 버전을 세션별로 기록하고, `Edit`/`Write` 직전에 다시 확인한다.
@@ -18,6 +19,7 @@
 
 ### 바뀐 점 (호환되지 않음)
 
+- 내부 모델에 기본 제공자가 없다. 피킷 패널의 모델 설정에서 고르기 전에는 내부 모델 호출이 실패하고 계획은 BLOCK된다. `ANTHROPIC_API_KEY`로 쓰던 사용자도 Anthropic API를 한 번 골라야 한다.
 - 손으로 쓴 규칙을 없앴다. `core/rules.py`(`PeekIt`), `core/world.py`, 작업 파일의 규칙(조건, 인자 계산, 예산, 계약), 초안 저장의 고정 규칙이 모두 전처리로 바뀌었다.
 - 런타임 모듈을 `peekit_checkit/runtime/`으로 옮겼다(`server`, `workspace`, `drafts`, `host`, `source_config`, `state`). 실행 명령은 `peekit_checkit.runtime.server:main`이다.
 - Claude Code 플러그인을 레포 루트로 옮겼다(`.claude-plugin/`, `hooks/`, `types/`, `desktop/`). 배포 패키지에는 플러그인 파일이 들어가지 않는다. 플러그인은 레포를 마켓플레이스로 삼아 설치하고(`claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-checkit`), MCP 서버는 `uv run --project ${CLAUDE_PLUGIN_ROOT} --no-dev peekit-checkit`으로 뜬다. `PATH`에 uv가 있어야 한다. `runtime/start.py`, 환경변수 `PEEKIT_PYTHON`, `plugin_dir()`는 없어졌다.

@@ -21,8 +21,6 @@ from ..core.llm import USAGE_KEYS, LLMError
 
 TIMEOUT = 300
 INNER = "PEEKIT_INNER"
-# Keys PeekIt itself holds for API providers are not handed to another program.
-PRIVATE_ENV = ("PEEKIT_ANTHROPIC_API_KEY", "PEEKIT_OPENAI_API_KEY")
 
 
 def _usage(model: str, started: float, **counts) -> dict:
@@ -54,8 +52,7 @@ class CliLLM:
         exe = self.path()
         if exe is None:
             raise LLMError(f"{self.label}가 설치되지 않음 (PATH에서 {self.binary}를 찾지 못함)")
-        env = {k: v for k, v in os.environ.items() if k not in PRIVATE_ENV}
-        env[INNER] = "1"
+        env = {**os.environ, INNER: "1"}
         try:
             return subprocess.run([exe, *args], input=stdin, capture_output=True, text=True, encoding="utf-8",
                                   errors="replace", cwd=folder, env=env, timeout=timeout or self.timeout)

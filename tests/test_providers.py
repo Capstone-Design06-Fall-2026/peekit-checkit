@@ -15,7 +15,7 @@ from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CodexCliLLM
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"],
           "additionalProperties": False}
-CLEARED = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "PEEKIT_ANTHROPIC_API_KEY", "PEEKIT_OPENAI_API_KEY",
+CLEARED = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY",
            "PEEKIT_LLM_PROVIDER", "PEEKIT_LLM_MODEL", "PEEKIT_LLM_BASE_URL", "PEEKIT_INNER")
 
 
@@ -33,13 +33,13 @@ class Sandbox(unittest.TestCase):
 
 
 class SettingsTest(Sandbox):
-    def test_nothing_saved_keeps_the_old_behaviour(self):
+    def test_nothing_chosen_blocks(self):
         settings = config.load()
-        self.assertEqual((settings.provider, settings.model(), settings.origin), ("anthropic", "claude-haiku-5-5", "default"))
-        llm = providers.build(settings)
-        self.assertIsInstance(llm, AnthropicLLM)
-        self.assertEqual(llm.model, "claude-haiku-5-5")
-        self.assertIsNone(llm.api_key)  # The SDK reads ANTHROPIC_API_KEY itself, as before.
+        self.assertEqual((settings.provider, settings.origin), (None, "none"))
+        os.environ["ANTHROPIC_API_KEY"] = "env-key"  # A key alone does not choose a provider.
+        with self.assertRaisesRegex(LLMError, "아직 고르지 않음"):
+            providers.ConfiguredLLM().structured("s", "p", SCHEMA)
+        self.assertIsNone(providers.describe()["provider"])
 
     def test_environment_chooses_when_no_file(self):
         os.environ.update(PEEKIT_LLM_PROVIDER="claude-cli", PEEKIT_LLM_MODEL="sonnet")
@@ -61,6 +61,12 @@ class SettingsTest(Sandbox):
         settings = config.save("openai", base_url="")
         self.assertEqual(settings.base_url(), "")
 
+    def test_settings_file_is_private(self):
+        config.save("claude-session")
+        if os.name != "nt":
+            self.assertEqual(config.settings_file().stat().st_mode & 0o777, 0o600)
+        self.assertIsInstance(providers.ConfiguredLLM().current(), providers.SessionLLM)
+
     def test_broken_file_blocks_instead_of_choosing_another_provider(self):
         config.settings_file().parent.mkdir(parents=True, exist_ok=True)
         config.settings_file().write_text("{broken", encoding="utf-8")
@@ -74,45 +80,43 @@ class SettingsTest(Sandbox):
 
 
 class KeyTest(Sandbox):
-    def test_panel_then_plugin_then_environment(self):
+    def write_keys(self, text):
+        config.keys_file().parent.mkdir(parents=True, exist_ok=True)
+        config.keys_file().write_text(text, encoding="utf-8")
+
+    def test_user_state_env_file_then_environment(self):
         self.assertEqual(config.find_key("openai"), ("", ""))
         os.environ["OPENAI_API_KEY"] = "env-key"
         self.assertEqual(config.find_key("openai"), ("env-key", "env"))
-        os.environ["PEEKIT_OPENAI_API_KEY"] = "plugin-key"
-        self.assertEqual(config.find_key("openai"), ("plugin-key", "plugin"))
-        config.set_key("openai", "panel-key")
-        self.assertEqual(config.find_key("openai"), ("panel-key", "panel"))
-        config.set_key("openai", "")
-        self.assertEqual(config.find_key("openai"), ("plugin-key", "plugin"))
+        self.write_keys('# keys\nexport OPENAI_API_KEY="file-key"\nOTHER=x\n')
+        self.assertEqual(config.find_key("openai"), ("file-key", "file"))
+        self.assertEqual(config.find_key("anthropic"), ("", ""))
 
-    def test_empty_or_unsubstituted_plugin_value_is_no_key(self):
-        os.environ["ANTHROPIC_API_KEY"] = "env-key"
-        for blank in ("", "  ", "${user_config.anthropic_api_key}"):
-            os.environ["PEEKIT_ANTHROPIC_API_KEY"] = blank
-            self.assertEqual(config.find_key("anthropic"), ("env-key", "env"))
+    def test_workspace_env_file_is_not_read(self):
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, ".env").write_text("ANTHROPIC_API_KEY=workspace-key\n", encoding="utf-8")
+            with patch("os.getcwd", return_value=work):
+                self.assertEqual(config.find_key("anthropic"), ("", ""))
 
-    def test_panel_key_file_is_private_and_never_shown(self):
-        config.set_key("anthropic", "sk-secret-value")
-        path = config.keys_file()
-        self.assertEqual(path.read_text(encoding="utf-8"), "ANTHROPIC_API_KEY=sk-secret-value\n")
-        if os.name != "nt":
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+    def test_key_is_used_but_never_shown(self):
+        self.write_keys("ANTHROPIC_API_KEY=sk-secret-value\n")
+        config.save("anthropic")
+        llm = providers.ConfiguredLLM().current()
+        self.assertEqual((llm.api_key, llm.model), ("sk-secret-value", "claude-haiku-5-5"))
         shown = json.dumps(providers.describe())
         self.assertNotIn("sk-secret-value", shown)
-        self.assertIn('"key": "panel"', shown)
+        self.assertIn('"key": "file"', shown)
 
-    def test_key_with_a_newline_is_refused(self):
-        with self.assertRaises(config.SettingsError):
-            config.set_key("openai", "a\nOPENAI_API_KEY=b")
-
-    def test_openai_without_key_fails_the_call(self):
-        config.save("openai", model="m")
-        with self.assertRaises(LLMError):
-            providers.ConfiguredLLM().structured("s", "p", SCHEMA)
+    def test_api_without_key_fails_the_call(self):
+        for provider in ("anthropic", "openai"):
+            config.save(provider, model="m")
+            with self.assertRaisesRegex(LLMError, r"\.env"):
+                providers.ConfiguredLLM().structured("s", "p", SCHEMA)
 
 
 class GuardTest(Sandbox):
     def test_no_internal_model_inside_a_cli_peekit_started(self):
+        config.save("claude-cli")
         os.environ["PEEKIT_INNER"] = "1"
         with self.assertRaises(LLMError):
             providers.ConfiguredLLM().structured("s", "p", SCHEMA)
@@ -121,7 +125,7 @@ class GuardTest(Sandbox):
         with patch("shutil.which", return_value=None):
             view = providers.describe()
         self.assertEqual([p["id"] for p in view["providers"]], list(config.PROVIDERS))
-        self.assertEqual(view["provider"], "anthropic")
+        self.assertEqual(view["providers"][0]["kind"], "session")
         self.assertFalse(next(p for p in view["providers"] if p["id"] == "agy-cli")["installed"])
 
 
@@ -177,7 +181,7 @@ class CliTest(unittest.TestCase):
         which = patch("shutil.which", side_effect=lambda name: f"/bin/{name}")
         which.start()
         self.addCleanup(which.stop)
-        env = patch.dict(os.environ, {"PEEKIT_OPENAI_API_KEY": "secret", "PEEKIT_INNER": ""})
+        env = patch.dict(os.environ, {"PEEKIT_INNER": ""})
         env.start()
         self.addCleanup(env.stop)
 
@@ -186,7 +190,6 @@ class CliTest(unittest.TestCase):
         self.assertNotIn(prompt, " ".join(args))  # The prompt goes on stdin.
         self.assertIn(prompt, kw["input"])
         self.assertEqual(kw["env"]["PEEKIT_INNER"], "1")
-        self.assertNotIn("PEEKIT_OPENAI_API_KEY", kw["env"])
         self.assertIn("peekit-llm-", kw["cwd"])  # An empty folder, not the workspace.
         return args
 

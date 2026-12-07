@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { CONTRACT, moodOf, parseStatus } from '../hooks/contract'
 import { setAwaitPress, setBandDrawn } from '../hooks/register'
@@ -271,4 +271,42 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
   expect(screen).not.toContain('모의 실험')
   expect(screen).not.toContain('확인 1번')
   await pane.unmount()
+})
+
+test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 세션 모델로 답함', async ($, on) => {
+  const home = 'C:/Users/me/AppData/Local'
+  const files: Record<string, string> = { [home + '/peekit/channels/sess-1.json']: JSON.stringify({ port: 4321, token: 'tok' }) }
+  const fetched: { url: string; init?: any }[] = []
+  const asked: any[] = []
+  let jobs = [{ id: 'j1', request: { model: 'haiku', system: 's', prompt: 'p', schema: { type: 'object' }, maxTokens: 100 } }]
+  const clock = mock.clock(on)
+  mock.env(on, { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'peekit' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'sess-1' }))
+  // 엔진은 경로를 운영체제 방식으로 바꿔서 넘긴다
+  const at = (p: string) => files[p.split(String.fromCharCode(92)).join('/')]
+  on('fs.exists', (_: unknown, e: any) => ({ value: at(e.path) !== undefined }))
+  on('fs.read', (_: unknown, e: any) => ({ value: at(e.path) ?? '' }))
+  on('http.fetch', (_: unknown, e: any) => {
+    fetched.push(e)
+    if (e.url.endsWith('/llm/job')) {
+      const job = jobs.shift()
+      return { value: job ? { status: 200, ok: true, headers: {}, text: JSON.stringify(job) } : { status: 204, ok: true, headers: {}, text: '' } }
+    }
+    return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
+  })
+  on('model.complete', (_: unknown, e: any) => {
+    asked.push(e)
+    return { value: { isAnswered: true, text: '{"ok":true}', usage: { input_tokens: 3, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, model: 'claude-haiku-5-5', isSchemaApplied: true } as any }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  const mine = fetched.filter(f => f.url.startsWith('http://127.0.0.1:4321/'))
+  expect(mine.map(f => f.url)).toEqual(['http://127.0.0.1:4321/llm/job', 'http://127.0.0.1:4321/llm/answer'])
+  expect(mine[0]?.init?.headers?.Authorization).toBe('Bearer tok')
+  expect(asked[0]).toMatchObject({ model: 'haiku', system: 's', prompt: 'p', maxTokens: 100 })
+  expect(JSON.parse(mine[1]?.init?.body)).toMatchObject({ id: 'j1', result: { isAnswered: true, text: '{"ok":true}' } })
 })

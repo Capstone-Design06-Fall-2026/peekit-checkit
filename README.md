@@ -33,7 +33,7 @@ AI 에이전트가 파일을 수정하거나 되돌리기 어려운 명령을 �
 
 - Claude Code 2.1.118 이상
 - `PATH`에 설치된 [uv](https://docs.astral.sh/uv/)
-- 환경변수 `ANTHROPIC_API_KEY` (계획에서 확인할 조건을 추출할 때 사용)
+- 계획에서 확인할 조건을 추출할 내부 모델. 설치한 뒤 피킷 패널의 `모델 설정`에서 고른다. Claude Code 세션 모델을 고르면 키가 필요 없고, API 제공자를 고르면 사용자 상태 폴더의 `.env`나 환경변수에 `ANTHROPIC_API_KEY` 또는 `OPENAI_API_KEY`를 둔다
 - GitHub 근거를 사용할 때만 로그인된 `gh` CLI
 
 ### 플러그인 설치

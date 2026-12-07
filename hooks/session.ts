@@ -7,6 +7,7 @@ import { T } from './copy'
 import { openDesk, startDesk } from './desk'
 import { pickSettings } from './format'
 import { connect, openPractice, refresh, resetAll, toggleUse } from './link'
+import { startRelay } from './relay'
 import { AUTO_PANE_MS, BLINK_MS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
 
 export async function startSession($: any): Promise<void> {
@@ -25,6 +26,7 @@ export async function startSession($: any): Promise<void> {
     void autoPane($)
   })
   startDesk($)
+  startRelay($)
 }
 
 export async function runCommand($: any, args: string): Promise<{ text: string }> {

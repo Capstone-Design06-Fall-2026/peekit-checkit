@@ -7,8 +7,8 @@
 ```text
 peekit_checkit/            배포 패키지 (uvx 설치 범위)
   core/                    전처리, 판정 엔진, 근거 소스 (로컬 파일, HTTP, GitHub, WebDAV)
-  providers/               내부 모델 제공자 (Anthropic API, OpenAI 호환 API, Claude, Codex, Antigravity CLI)
-  runtime/                 MCP 서버, 작업 상태, 훅 처리, 인턴 지원서 초안
+  providers/               내부 모델 제공자 (Claude Code 세션 모델, Anthropic API, OpenAI 호환 API, Claude, Codex, Antigravity CLI)
+  runtime/                 MCP 서버, 플러그인과의 로컬 통로, 작업 상태, 훅 처리, 인턴 지원서 초안
 .claude-plugin/            플러그인 매니페스트와 마켓플레이스 정의
 hooks/                     훅 정의(hooks.json)와 피킷 UI (진입점 register.tsx, 파일별 역할은 그 머리 주석)
 types/                     UI 상태 타입 정의

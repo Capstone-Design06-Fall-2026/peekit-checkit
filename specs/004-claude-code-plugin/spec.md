@@ -133,7 +133,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 - **FR-006**: UI는 MCP 서버의 `peekit_status`, `peekit_set_mode`, `peekit_action`(연습은 `peekit_practice`)만 부르고, 판정 규칙을 갖지 않아야 한다.
 - **FR-007**: 연결할 때 서버의 UI 계약 번호가 `CONTRACT`(1)와 다르면 상태를 버리고 연결 오류로 표시해야 한다.
 - **FR-008**: 플러그인 파일(`.claude-plugin/`, `hooks/`, `types/`, `desktop/`)은 배포 패키지(`peekit-checkit` wheel)에 들어가지 않아야 한다.
-- **FR-009**: 플러그인 설정(`userConfig`)은 선택 항목인 민감 값 `anthropic_api_key`, `openai_api_key`를 받아 MCP 서버의 환경변수 `PEEKIT_ANTHROPIC_API_KEY`, `PEEKIT_OPENAI_API_KEY`로 넘긴다. 내부 모델이 쓰는 키의 출처 가운데 하나다(007).
+- **FR-009**: 플러그인은 같은 세션의 피킷 프로세스가 연 로컬 통로로 모델 설정 화면의 요청을 보내고, 내부 모델이 Claude Code 세션 모델일 때는 그 통로로 받은 요청을 세션의 모델(`$.model.complete`)로 실행해 답을 돌려준다. 통로 정보는 자기 세션 ID의 파일에서만 읽는다(007).
 
 ### Key Entities
 
