@@ -9,7 +9,7 @@ peekit_checkit/            배포 패키지 (uvx 설치 범위)
   core/                    전처리, 판정 엔진, 근거 소스 (로컬 파일, HTTP, GitHub, WebDAV)
   runtime/                 MCP 서버, 작업 상태, 훅 처리, 인턴 지원서 초안
 .claude-plugin/            플러그인 매니페스트와 마켓플레이스 정의
-hooks/                     훅 정의(hooks.json)와 피킷 UI(register.tsx)
+hooks/                     훅 정의(hooks.json)와 피킷 UI (진입점 register.tsx, 파일별 역할은 그 머리 주석)
 types/                     UI 상태 타입 정의
 desktop/                   Windows 바탕화면 피킷 (peekit_pet.pyw, tkinter)
 docs/                      상세 사용자 및 개발자 문서

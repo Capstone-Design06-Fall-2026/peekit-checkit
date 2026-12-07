@@ -1,0 +1,112 @@
+// 피킷 UI가 여러 파일에서 같이 쓰는 상태.
+//  - atom: Claude Code가 보관하는 상태($.state). 다시 불러와도 남는다.
+//    엔진은 read와 update에 그 파일에서 만든 atom만 받는다. 그래서 다른 파일은 아래 get과 set 함수로만 읽고 쓴다
+//  - rt: 이 모듈이 들고 있는 실행 중 값. 다시 불러오면 처음으로 돌아가고, session.start가 다시 연결한다
+
+import { atom, read, update } from 'claude-code'
+
+import type { Card, CoreView, Settings, UiState } from '../types'
+import { clean } from './format'
+
+export const SERVER = 'peekit'
+export const PANE = 'peekit'
+export const POLL_MS = 1500
+export const BLINK_MS = 650
+export const AUTO_PANE_MS = 2500
+export const DESK_MS = 1000
+
+const uiAtom = atom({ plugin: 'peekit', key: 'ui' } as const, { menu: false, panel: 'none', quest: [], blink: false } as UiState)
+const coreAtom = atom({ plugin: 'peekit', key: 'core' } as const, { link: 'off', status: null } as CoreView)
+const setAtom = atom(
+  { plugin: 'peekit', key: 'settings' } as const,
+  { v: 2, skin: 'bubble', tint: 'cream', layout: 'bubble', onboarded: false } as Settings,
+)
+const cardAtom = atom({ plugin: 'peekit', key: 'cards' } as const, {} as Record<string, Card>)
+const limitAtom = atom({ plugin: 'peekit', key: 'limits' } as const, '' as string)
+
+// 쓰는 값은 JSON이어야 하므로 모두 clean을 거친다
+
+export async function getUi($: any): Promise<UiState> {
+  return read($, uiAtom)
+}
+
+export async function setUi($: any, fn: (u: UiState) => UiState): Promise<void> {
+  await update($, uiAtom, u => clean(fn(u)))
+}
+
+export async function getCore($: any): Promise<CoreView> {
+  return read($, coreAtom)
+}
+
+export async function setCore($: any, fn: (c: CoreView) => CoreView): Promise<void> {
+  await update($, coreAtom, c => clean(fn(c)))
+}
+
+export async function getSettings($: any): Promise<Settings> {
+  return read($, setAtom)
+}
+
+export async function setSettings($: any, fn: (s: Settings) => Settings): Promise<void> {
+  await update($, setAtom, s => clean(fn(s)))
+}
+
+export async function getCards($: any): Promise<Record<string, Card>> {
+  return read($, cardAtom)
+}
+
+export async function setCards($: any, fn: (m: Record<string, Card>) => Record<string, Card>): Promise<void> {
+  await update($, cardAtom, m => clean(fn(m)))
+}
+
+export async function getLimits($: any): Promise<string> {
+  return read($, limitAtom)
+}
+
+export async function setLimits($: any, line: string): Promise<void> {
+  await update($, limitAtom, () => line)
+}
+
+type Timer = { cancel(): void }
+
+export const rt: {
+  // 연결한 검증 서버 이름
+  server: string | undefined
+  poll: Timer | undefined
+  tick: Timer | undefined
+  autoOpen: Timer | undefined
+  // 마지막으로 받은 상태 글. 같으면 다시 그리지 않는다
+  last: string
+  polling: boolean
+  // 오프라인 장면 미리 보기를 직접 열었을 때만 쓴다
+  mock: boolean
+  // 입력창 위 띠가 그려졌는지. 띠가 없는 화면에서는 같은 화면을 패널에 띄운다
+  bandDrawn: boolean
+  // 버튼은 바로 끝낸다. 할 일을 기다리게 하면 그동안 누른 숫자가 입력창으로 샌다(2.1.322 터미널에서 확인).
+  // 테스트만 setAwaitPress(true)로 버튼이 할 일을 기다리게 한다
+  awaitPress: boolean
+  // 이 창에서 버튼을 눌렀거나 프롬프트를 보냈는지 (바탕화면 피킷은 마지막으로 쓴 창과 짝을 이룬다)
+  touched: boolean
+  // 바탕화면 피킷이 떠 있는지 (pet.json 소식이 6초 안). 메뉴의 띄우기 버튼을 보일지 정한다
+  deskAlive: boolean
+} = {
+  server: undefined,
+  poll: undefined,
+  tick: undefined,
+  autoOpen: undefined,
+  last: '',
+  polling: false,
+  mock: false,
+  bandDrawn: false,
+  awaitPress: false,
+  touched: false,
+  deskAlive: false,
+}
+
+export function setAwaitPress(on: boolean): void {
+  rt.awaitPress = on
+}
+
+// 테스트에서 띠가 없는 화면을 흉내 낼 때 쓴다
+export function setBandDrawn(on: boolean): void {
+  rt.bandDrawn = on
+}

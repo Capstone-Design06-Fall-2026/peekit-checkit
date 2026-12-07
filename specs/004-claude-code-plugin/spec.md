@@ -6,7 +6,7 @@
 
 **Status**: Baseline (2026-12-06 구현 기준)
 
-**Input**: 현재 구현 기준 spec. 대상 코드는 `.claude-plugin/`, `hooks/`(`hooks.json`, `register.tsx`, `contract.ts`, `copy.ts`, `skins.ts`, `sprite.ts`, `mock.ts`), `types/index.d.ts`, `peekit_checkit/runtime/host.py`, `peekit_checkit/core/fake_core.py`
+**Input**: 현재 구현 기준 spec. 대상 코드는 `.claude-plugin/`, `hooks/`(`hooks.json`, 진입점 `register.tsx`와 UI 모듈 `state.ts`, `actions.ts`, `link.ts`, `menu.ts`, `session.ts`, `surfaces.tsx`, `screens.tsx`, `remote.tsx`, `widgets.tsx`, `savings.tsx`, `bubble-svg.ts`, `format.ts`, `theme.ts`, 그리고 `contract.ts`, `copy.ts`, `skins.ts`, `sprite.ts`, `mock.ts`), `types/index.d.ts`, `peekit_checkit/runtime/host.py`, `peekit_checkit/core/fake_core.py`
 
 ## 개요
 

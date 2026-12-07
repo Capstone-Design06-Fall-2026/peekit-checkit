@@ -6,7 +6,7 @@
 
 **Status**: Baseline (2026-12-06 구현 기준)
 
-**Input**: 현재 구현 기준 spec. 대상 코드는 `desktop/peekit_pet.pyw`, `desktop/fonts/`, `hooks/register.tsx`의 바탕화면 연동 부분
+**Input**: 현재 구현 기준 spec. 대상 코드는 `desktop/peekit_pet.pyw`, `desktop/fonts/`, `hooks/desk.ts`(바탕화면 연동)
 
 ## 개요
 

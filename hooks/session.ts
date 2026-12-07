@@ -1,0 +1,91 @@
+// 세션 단위 처리: 시작할 때 준비, /peekit 명령, 검증 서버 도구가 끝난 뒤, 입력창 힌트와 모드 표시.
+
+import type { CoreView } from '../types'
+import { autoPane, blinkTick, openMenu, openPane, pushStatus, setPanel, showPane } from './actions'
+import { isActive } from './contract'
+import { T } from './copy'
+import { openDesk, startDesk } from './desk'
+import { pickSettings } from './format'
+import { connect, openPractice, refresh, resetAll, toggleUse } from './link'
+import { AUTO_PANE_MS, BLINK_MS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
+
+export async function startSession($: any): Promise<void> {
+  await $.command.register({ name: 'peekit', description: T.cmd.desc })
+  const saved = await $.store.get('settings')
+  if (saved) await setSettings($, s => pickSettings(saved, s))
+  rt.tick?.cancel()
+  rt.tick = $.clock.every(BLINK_MS, () => {
+    void blinkTick($)
+  })
+  await setCore($, () => ({ link: 'off', status: null } as CoreView))
+  pushStatus($, await getCore($))
+  if ((await getSettings($)).onboarded) void connect($, true)
+  rt.autoOpen?.cancel()
+  rt.autoOpen = $.clock.after(AUTO_PANE_MS, () => {
+    void autoPane($)
+  })
+  startDesk($)
+}
+
+export async function runCommand($: any, args: string): Promise<{ text: string }> {
+  const reply = await commandReply($, args.trim())
+  // 입력창 위 띠가 안 그려지는 곳(VS Code 창)에서는 같은 화면을 패널로 띄운다
+  if (!rt.bandDrawn && reply.text !== T.cmd.usage) await showPane($)
+  return reply
+}
+
+async function commandReply($: any, a: string): Promise<{ text: string }> {
+  if (a === '' || a === '메뉴' || a === 'menu') {
+    await openMenu($)
+    return { text: T.cmd.menu }
+  }
+  if (a === '패널' || a === 'pane') {
+    await openPane($)
+    return { text: T.cmd.pane }
+  }
+  if (a === '연결' || a === 'connect') {
+    void connect($)
+    return { text: T.cmd.connect }
+  }
+  if (['켜기', '끄기', '사용', 'on', 'off'].includes(a)) {
+    void toggleUse($)
+    return { text: T.cmd.toggle }
+  }
+  if (a === '꾸미기' || a === 'skin') {
+    await setPanel($, 'decorate')
+    return { text: T.cmd.decorate }
+  }
+  if (a === '도움말' || a === 'help') {
+    await setPanel($, 'help')
+    return { text: T.cmd.help }
+  }
+  if (a === '연습' || a === 'practice') {
+    return { text: await openPractice($) }
+  }
+  if (a === '바탕화면' || a === 'desktop') {
+    return { text: await openDesk($) }
+  }
+  if (a === '처음부터' || a === 'reset') {
+    await resetAll($)
+    return { text: T.cmd.reset }
+  }
+  return { text: T.cmd.usage }
+}
+
+/** 검증 서버 도구가 끝나면 상태를 다시 읽고, 그 도구 줄에 붙일 판정 카드를 기억한다 */
+export async function afterCoreTool($: any, toolUseId: string): Promise<void> {
+  await refresh($)
+  const v = (await getCore($)).status?.verdict
+  if (v) await setCards($, m => ({ ...m, [toolUseId]: { code: v.code, title: v.title } }))
+}
+
+export async function hintTail($: any): Promise<string | undefined> {
+  const core = await getCore($)
+  if (!isActive(core)) return undefined
+  const v = core.status?.verdict
+  return v ? `${T.name} ${v.code}` : T.hintTail
+}
+
+export async function activeNow($: any): Promise<boolean> {
+  return isActive(await getCore($))
+}
