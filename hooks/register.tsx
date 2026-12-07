@@ -20,6 +20,7 @@ import type { Register } from 'claude-code'
 
 import { isCoreTool } from './contract'
 import { T } from './copy'
+import { markScreen } from './desk'
 import { activeNow, afterCoreTool, hintTail, runCommand, startSession } from './session'
 import { getUi, rt } from './state'
 import { band, pane, toolCard } from './surfaces'
@@ -30,8 +31,14 @@ export { setAwaitPress, setBandDrawn } from './state'
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await startSession($)
+    await startSession($, e.surface)
     return started
+  })
+
+  // VS Code 창과 데스크톱 앱은 세션이 시작한 뒤에 붙는다. 붙으면 바탕화면 피킷을 저절로 띄울 수 있다
+  on('session.attach', async (_$, e, next) => {
+    markScreen(e.surface)
+    return next(e)
   })
 
   on('command.run', { command: 'peekit' }, async ($, e) => runCommand($, String(e.args ?? '')))

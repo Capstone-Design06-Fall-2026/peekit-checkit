@@ -11,7 +11,7 @@ import { openModel } from './model'
 import { startRelay } from './relay'
 import { AUTO_PANE_MS, BLINK_MS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
 
-export async function startSession($: any): Promise<void> {
+export async function startSession($: any, surface: string | null): Promise<void> {
   await $.command.register({ name: 'peekit', description: T.cmd.desc })
   const saved = await $.store.get('settings')
   if (saved) await setSettings($, s => pickSettings(saved, s))
@@ -26,7 +26,7 @@ export async function startSession($: any): Promise<void> {
   rt.autoOpen = $.clock.after(AUTO_PANE_MS, () => {
     void autoPane($)
   })
-  startDesk($)
+  startDesk($, surface)
   startRelay($)
 }
 

@@ -6,6 +6,7 @@ import { bubbleSvg } from './bubble-svg'
 import type { SvgRow } from './bubble-svg'
 import { TONE, isActive, moodOf } from './contract'
 import { T } from './copy'
+import { toggleDeskAuto } from './desk'
 import { comma, lineOf, usdText } from './format'
 import { connect, openPractice, practice, runAction, toggleUse } from './link'
 import { menuItems, menuTitle, pressItem } from './menu'
@@ -41,11 +42,13 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
   }
   if (ui.panel === 'decorate') {
     const sk = skinById(s.skin)
+    const deskOff = ui.deskOff ?? false
     return {
       rows: [
         { k: 'title', text: T.decorate.title },
         { k: 'text', text: `${T.decorate.skin} ${SKINS.indexOf(sk) + 1}/${SKINS.length}  ${sk.name}` },
         { k: 'text', text: `${T.decorate.tint} ${TINT_NAMES[s.tint]}   ${T.decorate.layout} ${s.layout === 'list' ? T.decorate.list : T.decorate.bubble}`, dim: true },
+        { k: 'text', text: `${T.decorate.desk} ${deskOff ? T.decorate.off : T.decorate.on}`, dim: true },
       ],
       btns: [
         { key: 'skin-prev', hotkey: '1', label: T.btn.prev, style: 'secondary', run: () => cycleSkin($, -1) },
@@ -54,6 +57,7 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
         { key: 'layout', hotkey: '4', label: T.btn.layout, style: 'plain', run: () => toggleLayout($) },
         ...(core.link !== 'on' || core.status?.practice
           ? [{ key: 'practice', hotkey: '5', label: T.btn.preview, style: 'plain' as const, run: () => openPractice($) }] : []),
+        { key: 'desk-auto', hotkey: '6', label: T.btn.deskAuto(deskOff), style: 'plain', run: () => toggleDeskAuto($) },
         { key: 'done', hotkey: '0', label: T.btn.done, style: 'plain', run: () => closeAll($) },
       ],
     }

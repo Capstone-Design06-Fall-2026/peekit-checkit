@@ -318,6 +318,73 @@ test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 �
   expect(JSON.parse(mine[1]?.init?.body)).toMatchObject({ id: 'j1', result: { isAnswered: true, text: '{"ok":true}' } })
 })
 
+// 바탕화면 피킷: .peekit-desktop 폴더의 파일과 띄우기 명령을 테스트가 대신 받는다
+function fakeDesk(on: any, files: Record<string, string>, surfaces: string[] = []) {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const runs: string[][] = []
+  const toasts: string[] = []
+  const at = (p: string) => p.split(String.fromCharCode(92)).join('/').replace(/^.*\.peekit-desktop\//, '')
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', (_: unknown, e: any) => {
+    toasts.push(String(e.text ?? e))
+    return { value: undefined }
+  })
+  on('command.register', () => ({ value: { command: 'peekit' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('session.attach', (_: unknown, e: any) => ({ clientId: e.clientId }))
+  on('session.surfaces', () => ({ value: surfaces }))
+  on('session.id', () => ({ value: 'sess-desk' }))
+  on('fs.exists', (_: unknown, e: any) => ({ value: files[at(e.path)] !== undefined }))
+  on('fs.read', (_: unknown, e: any) => ({ value: files[at(e.path)] ?? '' }))
+  on('fs.write', (_: unknown, e: any) => {
+    files[at(e.path)] = e.text
+    return { value: undefined }
+  })
+  on('process.run', (_: unknown, e: any) => {
+    runs.push([...e.argv])
+    return { value: { exitCode: 0, stdout: 'C:\\peekit\\desktop\\peekit_pet.pyw', stderr: '' } }
+  })
+  return { clock, runs, toasts }
+}
+
+test('바탕화면 피킷: 터미널 세션이 로드되면 저절로 띄움', async ($, on) => {
+  const d = fakeDesk(on, {})
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.runs.length).toBeGreaterThan(0)
+})
+
+test('바탕화면 피킷: 화면이 없는 실행(claude -p)은 안 띄우고, VS Code 창이 붙으면 띄움', async ($, on) => {
+  const d = fakeDesk(on, {})
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  await d.clock.advance(3000)
+  expect(d.runs.length).toBe(0)
+  await $.session.attach({ surface: 'vscode', clientId: 'vscode:default' })
+  await d.clock.advance(1000)
+  expect(d.runs.length).toBeGreaterThan(0)
+})
+
+test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄움, 꾸미기에서 다시 켜면 띄움', async ($, on) => {
+  const files: Record<string, string> = { 'pet_off.json': JSON.stringify({ off: true }) }
+  const d = fakeDesk(on, files)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(2000)
+  expect(d.runs.length).toBe(0)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'decorate' })
+  expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 끔/ })).toBeTruthy()
+  await ui.press({ key: 'desk-auto' })
+  expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(false)
+  expect(d.runs.length).toBeGreaterThan(0)
+  expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 켬/ })).toBeTruthy()
+  // 다시 끄면 피킷 창의 피킷 끄기와 같은 표시를 남긴다
+  await ui.press({ key: 'desk-auto' })
+  expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(true)
+  expect(d.toasts.join(' ')).toContain('저절로 뜨지 않아요')
+  await ui.unmount()
+})
+
 // 모델 설정: 피킷 프로세스의 로컬 통로(/panel/*)를 테스트가 대신 답한다 (키의 값은 서버도 돌려주지 않는다)
 function fakeModelServer(on: any) {
   const rows: any[] = [

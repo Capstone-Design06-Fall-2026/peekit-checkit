@@ -38,6 +38,7 @@ export const T = {
     hide: '피킷 숨기기',
     model: '모델 설정',
     test: '연결 시험',
+    deskAuto: (off: boolean): string => (off ? '자동 띄우기 켜기' : '자동 띄우기 끄기'),
   },
   quest: {
     title: '연결 퀘스트',
@@ -64,6 +65,9 @@ export const T = {
     layout: '메뉴 모양',
     bubble: '말풍선',
     list: '목록',
+    desk: '바탕화면 자동 띄우기',
+    on: '켬',
+    off: '끔',
   },
   model: {
     title: '모델 설정',
@@ -172,6 +176,8 @@ export const T = {
     desk: '바탕화면에 피킷을 띄웠어요',
     hidden: '피킷을 숨겼어요. /peekit 을 치면 다시 나와요',
     deskFail: '바탕화면 피킷을 못 켰어요',
+    deskAutoOn: '이제 Claude Code를 켜면 바탕화면 피킷이 저절로 떠요',
+    deskAutoOff: '다음부터 바탕화면 피킷이 저절로 뜨지 않아요',
     usage: '/peekit 뒤에 패널, 연결, 켜기, 모델, 꾸미기, 도움말, 연습, 바탕화면, 처음부터 중 하나를 붙여 주세요',
   },
   err: {

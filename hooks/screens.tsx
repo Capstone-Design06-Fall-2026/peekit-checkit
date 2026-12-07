@@ -5,6 +5,7 @@ import type { CoreView, ModelState, Settings, UiState } from '../types'
 import { closeAll, cycleSkin, cycleTint, openMenu, toggleLayout, toggleMenu } from './actions'
 import { TONE, isActive } from './contract'
 import { T } from './copy'
+import { toggleDeskAuto } from './desk'
 import { lineOf } from './format'
 import { connect, openPractice, practice, runAction, toggleUse } from './link'
 import { menuItems, menuTitle, pressItem } from './menu'
@@ -90,7 +91,7 @@ function skinPreview(els: any, sk: Skin): any {
   )
 }
 
-function decorateBox(els: any, $: any, s: Settings, core: CoreView): any {
+function decorateBox(els: any, $: any, s: Settings, core: CoreView, deskOff: boolean): any {
   const { Box } = els
   const sk = skinById(s.skin)
   return bubble(els, [
@@ -100,6 +101,7 @@ function decorateBox(els: any, $: any, s: Settings, core: CoreView): any {
       {skinPreview(els, sk)}
     </Box>,
     say(els, `${T.decorate.tint} ${TINT_NAMES[s.tint]}   ${T.decorate.layout} ${s.layout === 'list' ? T.decorate.list : T.decorate.bubble}`),
+    say(els, `${T.decorate.desk} ${deskOff ? T.decorate.off : T.decorate.on}`),
     <Box flexDirection="row" gap={1}>
       {m2(els, 'skin-prev', '1', T.btn.prev, 'secondary', () => cycleSkin($, -1))}
       {m2(els, 'skin-next', '2', T.btn.next, 'primary', () => cycleSkin($, 1))}
@@ -108,6 +110,7 @@ function decorateBox(els: any, $: any, s: Settings, core: CoreView): any {
       {m2(els, 'tint', '3', T.btn.tint, 'plain', () => cycleTint($))}
       {m2(els, 'layout', '4', T.btn.layout, 'plain', () => toggleLayout($))}
       {(core.link !== 'on' || core.status?.practice) && m2(els, 'practice', '5', T.btn.preview, 'plain', () => openPractice($))}
+      {m2(els, 'desk-auto', '6', T.btn.deskAuto(deskOff), 'plain', () => toggleDeskAuto($))}
       {m2(els, 'done', '0', T.btn.done, 'plain', () => closeAll($))}
     </Box>,
   ])
@@ -203,7 +206,7 @@ export function compactStrip(els: any, $: any, core: CoreView): any {
 export function rightSide(els: any, $: any, ui: UiState, core: CoreView, s: Settings, m: ModelState): any {
   if (ui.panel === 'model') return modelBox(els, $, m)
   if (ui.panel === 'quest') return questBox(els, $, ui)
-  if (ui.panel === 'decorate') return decorateBox(els, $, s, core)
+  if (ui.panel === 'decorate') return decorateBox(els, $, s, core, ui.deskOff ?? false)
   if (ui.panel === 'help') return helpBox(els, $)
   if (ui.panel === 'practice') return practiceBox(els, $)
   if (ui.panel === 'savings') return savingsBox(els, $, core)
