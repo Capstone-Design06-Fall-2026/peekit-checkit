@@ -33,7 +33,7 @@ AI 에이전트가 파일을 수정하거나 되돌리기 어려운 명령을 �
 
 - Claude Code 2.1.118 이상
 - `PATH`에 설치된 [uv](https://docs.astral.sh/uv/)
-- 환경변수 `ANTHROPIC_API_KEY` (계획에서 확인할 조건을 추출할 때 사용)
+- 계획에서 확인할 조건을 추출할 내부 모델. 설치한 뒤 피킷 패널의 `모델 설정`에서 고른다. Claude Code 세션 모델을 고르면 키가 필요 없고, API 제공자를 고르면 사용자 상태 폴더의 `.env`나 환경변수에 `ANTHROPIC_API_KEY` 또는 `OPENAI_API_KEY`를 둔다
 - GitHub 근거를 사용할 때만 로그인된 `gh` CLI
 
 ### 플러그인 설치
@@ -46,7 +46,9 @@ claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-ch
 
 ## 사용법
 
-### 켜기와 끄기
+### 모델 고르기, 켜기와 끄기
+
+처음에는 `/peekit 모델`로 피킷이 계획을 읽을 때 쓸 내부 모델을 고른다. 기본값이 없어서, 고르기 전에는 피킷이 계획을 확인하지 못하고 작업을 멈춘다(`BLOCK`).
 
 Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 작업 폴더마다 꺼진 상태로 시작하며, 꺼져 있는 동안에는 개입하지 않는다. 사용을 멈추려면 `/peekit 끄기`를 입력한다.
 
@@ -68,6 +70,7 @@ Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 작업 폴더마�
 | `켜기`, `끄기`, `on`, `off` | 현재 작업 폴더에서 피킷 사용 켜기 또는 끄기 |
 | `패널`, `pane` | 큰 피킷과 판정 기록을 표시하는 옆 패널 열기 |
 | `연결`, `connect` | MCP 서버에 연결 |
+| `모델`, `model` | 내부 모델의 제공자와 모델 고르기, 연결 시험 |
 | `꾸미기`, `skin` | 입력창 디자인과 피킷 색 선택 |
 | `연습`, `practice` | 서버 연결 전 예시 데이터로 네 판정 장면 미리 보기 |
 | `바탕화면`, `desktop` | Windows 바탕화면에 피킷 표시 |

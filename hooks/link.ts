@@ -1,0 +1,178 @@
+// 검증 서버(MCP)와 주고받기: 연결 퀘스트, 상태 읽기, 도구 호출, 처음으로 되돌리기.
+
+import type { CoreView, QuestStep } from '../types'
+import { changeSettings, closeAll, pushStatus, setPanel, setQuest } from './actions'
+import { CONTRACT, TOOLS, isActive, parseStatus, toolText } from './contract'
+import { T } from './copy'
+import { errText } from './format'
+import { mockCall, mockReset } from './mock'
+import { POLL_MS, SERVER, getCore, rt, setCards, setCore, setUi } from './state'
+
+export async function callTool($: any, tool: string, args?: Record<string, unknown>): Promise<string> {
+  if (rt.mock) return mockCall(tool, args)
+  if (!rt.server) throw new Error(T.err.notConnected)
+  const result = await $.mcp.call(rt.server, tool, args)
+  const text = toolText(result)
+  if (result?.isError) throw new Error(text || T.err.tool)
+  return text
+}
+
+export async function apply($: any, text: string): Promise<void> {
+  rt.last = text
+  let raw: unknown = null
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    raw = null
+  }
+  const status = parseStatus(raw)
+  await setCore($, () => ({ link: 'on', status } as CoreView))
+  pushStatus($, await getCore($))
+  if (status?.message) $.ui.toast(status.message)
+}
+
+export async function refresh($: any): Promise<void> {
+  if ((!rt.server && !rt.mock) || rt.polling) return
+  rt.polling = true
+  try {
+    const text = await callTool($, TOOLS.status)
+    if (text !== rt.last) await apply($, text)
+  } catch (err) {
+    rt.last = ''
+    await setCore($, () => ({ link: 'error', status: null, error: errText(err) } as CoreView))
+    pushStatus($, await getCore($))
+  } finally {
+    rt.polling = false
+  }
+}
+
+export function startPolling($: any): void {
+  rt.poll?.cancel()
+  rt.poll = $.clock.every(POLL_MS, () => {
+    void refresh($)
+  })
+}
+
+/** 연결 퀘스트: 검증 서버 찾기 -> 상태 받아 오기 -> 약속 확인하기 */
+export async function connect($: any, quiet = false): Promise<boolean> {
+  const steps: QuestStep[] = [
+    { id: 'find', label: T.quest.find, state: 'doing' },
+    { id: 'status', label: T.quest.status, state: 'todo' },
+    { id: 'contract', label: T.quest.contract, state: 'todo' },
+  ]
+  if (!quiet) await setUi($, u => ({ ...u, menu: false, panel: 'quest', quest: steps }))
+  await setCore($, c => ({ ...c, link: 'connecting' }))
+  pushStatus($, await getCore($))
+
+  let found: any
+  try {
+    found = await $.mcp.connect(SERVER)
+  } catch {
+    found = undefined
+  }
+  rt.mock = false
+  if (!found?.isConnected) {
+    rt.server = undefined
+    rt.poll?.cancel()
+    const reason = T.quest.refused(found?.reason)
+    await setQuest($, 'find', 'fail', reason)
+    await setCore($, () => ({ link: 'error', status: null, error: reason } as CoreView))
+    pushStatus($, await getCore($))
+    return false
+  }
+  rt.server = found.server
+  await setQuest($, 'find', 'done')
+  await setQuest($, 'status', 'doing')
+
+  let text = ''
+  try {
+    text = await callTool($, TOOLS.status)
+  } catch (err) {
+    await setQuest($, 'status', 'fail', errText(err))
+    await setCore($, c => ({ ...c, link: 'error', error: errText(err) }))
+    pushStatus($, await getCore($))
+    return false
+  }
+  await setQuest($, 'status', 'done')
+  await apply($, text)
+
+  const got = (await getCore($)).status?.contract
+  const ok = got === CONTRACT
+  await setQuest($, 'contract', ok ? 'done' : 'fail', ok ? undefined : T.quest.badContract(got, CONTRACT))
+  if (!ok) {
+    rt.poll?.cancel()
+    rt.server = undefined
+    await setCore($, () => ({ link: 'error', status: null, error: T.quest.badContract(got, CONTRACT) } as CoreView))
+    return false
+  }
+  startPolling($)
+  await changeSettings($, s => ({ ...s, onboarded: true }))
+  return ok
+}
+
+export async function toggleUse($: any): Promise<void> {
+  let core = await getCore($)
+  if (core.link !== 'on') {
+    if (!(await connect($))) return
+    core = await getCore($)
+  }
+  try {
+    await apply($, await callTool($, TOOLS.setMode, { on: !isActive(core) }))
+  } catch (err) {
+    $.ui.toast(errText(err))
+  }
+  await closeAll($)
+}
+
+export async function runAction($: any, id: string): Promise<void> {
+  try {
+    await apply($, await callTool($, TOOLS.action, { id }))
+  } catch (err) {
+    $.ui.toast(errText(err))
+  }
+}
+
+export async function openPractice($: any): Promise<string> {
+  const core = await getCore($)
+  if (core.link === 'on' && !core.status?.practice) {
+    return '현재 검증 서버는 실제 지원서 자료를 사용해요'
+  }
+  if (core.link !== 'on') {
+    mockReset()
+    rt.mock = true
+    rt.server = undefined
+    await apply($, mockCall(TOOLS.status))
+  }
+  await setPanel($, 'practice')
+  return T.cmd.practice
+}
+
+export async function practice($: any, scene: string): Promise<void> {
+  try {
+    await apply($, await callTool($, TOOLS.practice, { scene }))
+  } catch (err) {
+    $.ui.toast(errText(err))
+  }
+}
+
+/** 처음 켠 것처럼: 연결을 끊고 연결 퀘스트를 다시 보게 한다 (고른 디자인과 색은 남김) */
+export async function resetAll($: any): Promise<void> {
+  if (rt.server) {
+    try {
+      await callTool($, TOOLS.setMode, { on: false })
+    } catch {
+      // 검증 서버가 이미 꺼져 있어도 처음으로는 돌아간다
+    }
+  }
+  rt.poll?.cancel()
+  rt.poll = undefined
+  rt.server = undefined
+  rt.mock = false
+  mockReset()
+  rt.last = ''
+  await changeSettings($, s => ({ ...s, onboarded: false }))
+  await setCore($, () => ({ link: 'off', status: null } as CoreView))
+  await setCards($, () => ({}))
+  await setUi($, () => ({ menu: false, panel: 'none', quest: [], blink: false }))
+  pushStatus($, await getCore($))
+}

@@ -10,7 +10,7 @@ from .contracts import ToolContract, capture as capture_contracts, check as chec
 from .engine import check, describe, register
 from .github_source import GitHubSource
 from .http_source import HttpSource
-from .llm import AnthropicLLM, LLMError
+from .llm import LLMError, StructuredLLM
 from .preprocess import PlanInput, Preprocessed, preprocess
 from .sources import LocalFileSource, PeekResult, SourceProvider, SourceRegistry, SourceSnapshot
 from .webdav_source import WebDavCalendarSource
@@ -35,7 +35,6 @@ def default_registry(
 
 
 __all__ = [
-    "AnthropicLLM",
     "GitHubSource",
     "HttpSource",
     "LLMError",
@@ -46,6 +45,7 @@ __all__ = [
     "SourceProvider",
     "SourceRegistry",
     "SourceSnapshot",
+    "StructuredLLM",
     "ToolContract",
     "WebDavCalendarSource",
     "capture_contracts",

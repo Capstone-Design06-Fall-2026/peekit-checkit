@@ -6,7 +6,7 @@
 
 **Status**: Baseline (2026-12-06 구현 기준)
 
-**Input**: 현재 구현 기준 spec. 대상 코드는 `.claude-plugin/`, `hooks/`(`hooks.json`, `register.tsx`, `contract.ts`, `copy.ts`, `skins.ts`, `sprite.ts`, `mock.ts`), `types/index.d.ts`, `peekit_checkit/runtime/host.py`, `peekit_checkit/core/fake_core.py`
+**Input**: 현재 구현 기준 spec. 대상 코드는 `.claude-plugin/`, `hooks/`(`hooks.json`, 진입점 `register.tsx`와 UI 모듈 `state.ts`, `actions.ts`, `link.ts`, `menu.ts`, `session.ts`, `surfaces.tsx`, `screens.tsx`, `remote.tsx`, `widgets.tsx`, `savings.tsx`, `bubble-svg.ts`, `format.ts`, `theme.ts`, 그리고 `contract.ts`, `copy.ts`, `skins.ts`, `sprite.ts`, `mock.ts`), `types/index.d.ts`, `peekit_checkit/runtime/host.py`, `peekit_checkit/core/fake_core.py`
 
 ## 개요
 
@@ -133,6 +133,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 - **FR-006**: UI는 MCP 서버의 `peekit_status`, `peekit_set_mode`, `peekit_action`(연습은 `peekit_practice`)만 부르고, 판정 규칙을 갖지 않아야 한다.
 - **FR-007**: 연결할 때 서버의 UI 계약 번호가 `CONTRACT`(1)와 다르면 상태를 버리고 연결 오류로 표시해야 한다.
 - **FR-008**: 플러그인 파일(`.claude-plugin/`, `hooks/`, `types/`, `desktop/`)은 배포 패키지(`peekit-checkit` wheel)에 들어가지 않아야 한다.
+- **FR-009**: 플러그인은 같은 세션의 피킷 프로세스가 연 로컬 통로로 모델 설정 화면의 요청을 보내고, 내부 모델이 Claude Code 세션 모델일 때는 그 통로로 받은 요청을 세션의 모델(`$.model.complete`)로 실행해 답을 돌려준다. 통로 정보는 자기 세션 ID의 파일에서만 읽는다(007).
 
 ### Key Entities
 

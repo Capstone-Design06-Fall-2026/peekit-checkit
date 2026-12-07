@@ -15,9 +15,9 @@ from pathlib import Path
 
 from ..core import engine
 from ..core.evidence import changed_files, file_name, fingerprint
-from ..core.llm import AnthropicLLM
 from ..core.preprocess import PlanInput, preprocess
 from ..core.sources import LocalFileSource, SourceRegistry
+from ..providers import ConfiguredLLM
 from .state import ProjectState
 
 OLD_FORMAT = "이전 형식으로 저장된 초안입니다. 다시 저장해 주세요."
@@ -64,7 +64,7 @@ class DraftWorkspace:
         self.root = root.resolve(strict=True)
         self.state = ProjectState(self.root)
         self.db_file = self.state.folder / "drafts.sqlite3"
-        self.llm = llm if llm is not None else AnthropicLLM()
+        self.llm = llm if llm is not None else ConfiguredLLM()
         self.registry = registry if registry is not None else SourceRegistry(default=LocalFileSource(self.root))
 
     def name(self, name: str) -> str:
