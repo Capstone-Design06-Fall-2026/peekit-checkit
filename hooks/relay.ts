@@ -9,11 +9,14 @@ type Timer = { cancel(): void }
 const TICK_MS = 1000
 // 서버는 일감이 없으면 5초 동안 붙잡아 두었다가 빈 답(204)을 준다
 const WAIT_MS = 15000
+// 동시에 처리하는 일감 수. 답하는 동안에도 다음 일감을 받아 간다
+const MAX_JOBS = 4
 
 type Channel = { base: string; token: string }
 
 let timer: Timer | undefined
-let busy = false
+let asking = false
+let working = 0
 let found: Channel | undefined
 
 export function startRelay($: any): void {
@@ -22,6 +25,11 @@ export function startRelay($: any): void {
   timer = $.clock.every(TICK_MS, () => {
     void relayTick($)
   })
+}
+
+export function stopRelay(): void {
+  timer?.cancel()
+  timer = undefined
 }
 
 // runtime/state.py의 user_state_home()과 같은 곳. 어느 운영체제인지 묻지 않고 후보를 차례로 본다
@@ -72,14 +80,30 @@ export async function channelFetch($: any, path: string, body?: unknown, timeout
   })
 }
 
+// 일감 요청은 한 번에 하나만 보낸다. 받은 일감은 따로 답하고, 바로 다음 일감을 받으러 간다
 async function relayTick($: any): Promise<void> {
-  if (busy) return
-  busy = true
+  if (asking || working >= MAX_JOBS) return
+  asking = true
+  let job: any
   try {
     const r = await channelFetch($, '/llm/job', undefined, WAIT_MS)
     if (r.status === 403) found = undefined
     if (r.status !== 200) return
-    const job = JSON.parse(r.text)
+    job = JSON.parse(r.text)
+  } catch {
+    // 서버가 아직 없거나 끝났다. 다음 차례에 파일부터 다시 찾는다
+    found = undefined
+    return
+  } finally {
+    asking = false
+  }
+  working++
+  void answerJob($, job)
+  void relayTick($)
+}
+
+async function answerJob($: any, job: any): Promise<void> {
+  try {
     const q = job.request || {}
     let result: Record<string, unknown>
     try {
@@ -96,9 +120,8 @@ async function relayTick($: any): Promise<void> {
     }
     await channelFetch($, '/llm/answer', { id: job.id, result })
   } catch {
-    // 서버가 아직 없거나 끝났다. 다음 차례에 파일부터 다시 찾는다
-    found = undefined
+    // 답을 못 보냈다. 서버 쪽 요청은 시간이 지나면 실패로 끝난다
   } finally {
-    busy = false
+    working--
   }
 }

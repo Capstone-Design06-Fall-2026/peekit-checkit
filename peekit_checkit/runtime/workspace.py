@@ -71,6 +71,11 @@ class Workspace:
         self.state = ProjectState(self.root)
         self.db_file = self.state.folder / "workspace.sqlite3"
         self.registry = registry if registry is not None else SourceRegistry(default=LocalFileSource(self.root))
+        # Session state: one Workspace lives in one MCP server process, which is one agent session.
+        # Nothing here is stored, so another session on the same folder never sees it.
+        self.on = False
+        self.shown: dict | None = None
+        self.prompts: dict[str, str] = {}
 
     @contextmanager
     def _db(self):
@@ -112,18 +117,20 @@ class Workspace:
             db.isolation_level = level
 
     def enabled(self) -> bool:
-        return self.state.enabled()
+        return self.on
 
     def set_enabled(self, enabled: bool):
+        """Turn PeekIt on or off for this session only. Other sessions' records stay as they are."""
+        if enabled and not self.on:
+            self.state.check_location()
+            self.prompts.clear()  # The next prompt hands the guide to the agent again.
         if not enabled:
-            self.state.set_consent(False)
-            return
-        with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if not self.enabled():
-                db.execute("DELETE FROM claims")
-                db.execute("DELETE FROM settings WHERE key='last_check' OR key LIKE 'prompt:%'")
-                self.state.set_consent(True)
+            self.shown = None
+        self.on = enabled
+
+    def show(self, result: dict):
+        """The verdict this session's UI shows."""
+        self.shown = {"time": time.time_ns(), "result": result}
 
     def setting(self, key: str):
         if self.db_file.exists():
@@ -494,7 +501,6 @@ class Workspace:
                             db.execute("UPDATE plans SET baseline=? WHERE target=? AND revision=?", (version, *claim))
                             db.execute("INSERT OR REPLACE INTO writes VALUES (?,?,?,?)", (*claim, session, version))
                     db.execute("DELETE FROM reads WHERE session=? AND path=?", (session, claim["target"]))
-                    shown = db.execute("SELECT value FROM settings WHERE key='last_check'").fetchone()
-                    if shown and json.loads(shown[0])["result"]["target"] == claim["target"]:
-                        db.execute("DELETE FROM settings WHERE key='last_check'")
+                    if self.shown and self.shown["result"].get("target") == claim["target"]:
+                        self.shown = None
                 db.execute("DELETE FROM claims WHERE session=? AND call_id=?", (session, call_id))

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -34,6 +35,38 @@ def _tail(text: str, n: int = 400) -> str:
     return text[-n:] if text else ""
 
 
+def _kill_tree(proc: subprocess.Popen):
+    """End the CLI and every process it started. A grandchild left running would keep the pipes open."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=10)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def run_tree(args: list[str], *, input: str, cwd: str, env: dict, timeout: float) -> subprocess.CompletedProcess:
+    """subprocess.run, except that a timeout ends the whole process tree and returns within a few seconds."""
+    extra = {} if os.name == "nt" else {"start_new_session": True}
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8", errors="replace", cwd=cwd, env=env, **extra)
+    try:
+        out, err = proc.communicate(input, timeout=timeout)
+    except BaseException:
+        _kill_tree(proc)
+        try:
+            proc.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            pass
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
 class CliLLM:
     binary = ""
     label = ""
@@ -54,8 +87,7 @@ class CliLLM:
             raise LLMError(f"{self.label}가 설치되지 않음 (PATH에서 {self.binary}를 찾지 못함)")
         env = {**os.environ, INNER: "1"}
         try:
-            return subprocess.run([exe, *args], input=stdin, capture_output=True, text=True, encoding="utf-8",
-                                  errors="replace", cwd=folder, env=env, timeout=timeout or self.timeout)
+            return run_tree([exe, *args], input=stdin, cwd=folder, env=env, timeout=timeout or self.timeout)
         except subprocess.TimeoutExpired as exc:
             raise LLMError(f"{self.label}가 {timeout or self.timeout:.0f}초 안에 답하지 않음") from exc
         except OSError as exc:

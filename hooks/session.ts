@@ -4,14 +4,14 @@ import type { CoreView } from '../types'
 import { autoPane, blinkTick, openMenu, openPane, pushStatus, setPanel, showPane } from './actions'
 import { isActive } from './contract'
 import { T } from './copy'
-import { openDesk, startDesk } from './desk'
+import { openDesk, startDesk, stopDesk } from './desk'
 import { pickSettings } from './format'
-import { connect, openPractice, refresh, resetAll, toggleUse } from './link'
+import { cancelRetry, connect, openPractice, refresh, resetAll, toggleUse } from './link'
 import { openModel } from './model'
-import { startRelay } from './relay'
-import { AUTO_PANE_MS, BLINK_MS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
+import { startRelay, stopRelay } from './relay'
+import { AUTO_PANE_MS, BLINK_MS, MAX_CARDS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
 
-export async function startSession($: any, surface: string | null): Promise<void> {
+export async function startSession($: any): Promise<void> {
   await $.command.register({ name: 'peekit', description: T.cmd.desc })
   const saved = await $.store.get('settings')
   if (saved) await setSettings($, s => pickSettings(saved, s))
@@ -26,8 +26,21 @@ export async function startSession($: any, surface: string | null): Promise<void
   rt.autoOpen = $.clock.after(AUTO_PANE_MS, () => {
     void autoPane($)
   })
-  startDesk($, surface)
+  startDesk($)
   startRelay($)
+}
+
+/** 세션이 끝날 때(/clear 제외): 타이머를 모두 멈추고 바탕화면 피킷의 짝을 내려놓는다 */
+export async function endSession($: any): Promise<void> {
+  rt.tick?.cancel()
+  rt.tick = undefined
+  rt.poll?.cancel()
+  rt.poll = undefined
+  rt.autoOpen?.cancel()
+  rt.autoOpen = undefined
+  cancelRetry()
+  stopRelay()
+  await stopDesk($)
 }
 
 export async function runCommand($: any, args: string): Promise<{ text: string }> {
@@ -83,7 +96,7 @@ async function commandReply($: any, a: string): Promise<{ text: string }> {
 export async function afterCoreTool($: any, toolUseId: string): Promise<void> {
   await refresh($)
   const v = (await getCore($)).status?.verdict
-  if (v) await setCards($, m => ({ ...m, [toolUseId]: { code: v.code, title: v.title } }))
+  if (v) await setCards($, m => Object.fromEntries(Object.entries({ ...m, [toolUseId]: { code: v.code, title: v.title } }).slice(-MAX_CARDS)))
 }
 
 export async function hintTail($: any): Promise<string | undefined> {

@@ -3,12 +3,19 @@
 - 마우스를 올리면 웃고, 누르면 말풍선이 뜬다: "피킷을 사용하실건가요?" [예] [아니요]
 - 예를 누르면 Claude Code 확장(peekit)이 연결하고 사용하기를 켠다. 입력창 위 띠에 피킷이 뜬다.
 - 확장에서 판정이 나오면 표정이 바뀌고 말풍선으로 알려 준다.
-- 끌어서 옮기고, 오른쪽 클릭으로 끈다.
+- 끌어서 옮기고, 오른쪽 클릭으로 이번만 닫거나 자동으로 띄우지 않게 한다.
 
-확장과는 레포 안 .peekit-desktop 폴더의 파일로 이야기한다.
+확장과는 Windows 사용자 상태 폴더의 peekit\\desktop 폴더(브리지)의 파일로 이야기한다.
+플러그인 버전마다 설치 폴더가 달라도 브리지는 하나다.
   state.json   확장이 1초마다 쓰는 지금 상태      sprites.json 확장이 쓰는 피킷 그림
   request.json 이 프로그램이 쓰는 부탁 (use, stop)
+  pet.json     이 프로그램이 2초마다 쓰는 떠 있다는 표시 (시각, 프로세스 번호, 버전)
 윈도우 파이썬(tkinter)으로 돈다. 확장의 /peekit 바탕화면 명령이 이 파일을 켠다.
+
+버전이 바뀔 때:
+- 이 기능 전 버전은 설치 폴더 안 .peekit-desktop을 썼다. 처음 뜰 때 그 폴더의 위치와 꺼짐 설정을 한 번 옮겨 오고,
+  그 폴더로 떠 있는 옛 피킷을 끝낸다.
+- state.json의 plugin.version이 이 피킷보다 높으면 그 버전의 스크립트(plugin.script)로 바꿔 띄우고 끝난다.
 """
 
 import ctypes
@@ -16,17 +23,31 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
-import tkinter as tk
-import tkinter.font as tkfont
 import uuid
 from pathlib import Path
 
+try:
+    import tkinter as tk
+    import tkinter.font as tkfont
+except ImportError:  # 시험은 tkinter 없이 이 파일의 함수만 쓴다
+    tk = tkfont = None
+
+
+def windows_state_home() -> Path:
+    """Windows 사용자 상태 폴더. 피킷 서버(runtime/state.py)와 같은 곳이다."""
+    base = os.environ.get('LOCALAPPDATA')
+    return Path(base) if base and Path(base).is_absolute() else Path.home() / 'AppData' / 'Local'
+
+
 HERE = Path(__file__).resolve().parent
-BRIDGE = HERE.parent / '.peekit-desktop'
+BRIDGE = windows_state_home() / 'peekit' / 'desktop'
+LEGACY = '.peekit-desktop'  # 이 기능 전 버전의 브리지 폴더 이름 (설치 폴더 안)
 FONT_FILE = HERE / 'fonts' / 'Jua-Regular.ttf'
 
 KEY = '#ff00fe'  # 투명하게 빼는 색. 그림에 쓰지 않는 색
@@ -41,6 +62,8 @@ BAR_USED_PCT, BAR_SAVED_PCT = 40, 22
 # 창 높이. 예전(330)에 옮겨 둔 자리는 바닥이 그대로 오게 맞춘다
 OLD_H, PET_H = 330, 390
 STALE_MS = 6000  # 확장 소식이 이만큼 없으면 꺼진 것으로 본다
+LEGACY_ALIVE_MS = 10000  # 옛 피킷의 떠 있다는 표시가 이만큼 안이면 아직 떠 있다
+REPLACE_WAIT_S = 10  # 새 피킷이 옛 피킷이 끝나기를 기다리는 시간
 WAIT_S = 25  # 예를 누른 뒤 이만큼 기다려도 안 켜지면 알려 준다
 OPEN_WAIT_S = 100  # Claude Code 창을 새로 열 때는 켜지는 데 20초쯤 걸려서 더 기다린다
 AWAKE_S = 40  # 눌러서 깨우면 이만큼 눈을 뜨고 있다
@@ -69,13 +92,128 @@ def setup_log() -> None:
         pass
 
 
-def single_instance() -> bool:
-    """이미 떠 있으면 하나만 남긴다."""
+_mutex = None
+
+
+def single_instance(wait: float = 0) -> bool:
+    """이미 떠 있으면 하나만 남긴다. wait초 동안은 먼저 뜬 피킷이 끝나기를 기다린다."""
+    global _mutex
     if sys.platform != 'win32':
         return True
-    k32 = ctypes.windll.kernel32
-    k32.CreateMutexW(None, False, 'PeekItDesktopPet')
-    return k32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    deadline = time.monotonic() + wait
+    while True:
+        handle = k32.CreateMutexW(None, False, 'PeekItDesktopPet')
+        if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+            _mutex = handle  # 프로세스가 끝날 때까지 쥐고 있는다
+            return True
+        k32.CloseHandle(ctypes.c_void_p(handle))
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+
+
+def pet_version(root: Path = HERE.parent) -> str:
+    """이 피킷 스크립트가 들어 있는 플러그인의 버전."""
+    data = read_json(root / '.claude-plugin' / 'plugin.json')
+    return str(data.get('version') or '') if isinstance(data, dict) else ''
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r'\d+', version or ''))
+
+
+def is_newer(theirs: str, mine: str) -> bool:
+    """플러그인 버전이 이 피킷보다 높을 때만 바꾼다. 모르는 버전으로는 바꾸지 않는다."""
+    return bool(version_key(theirs)) and version_key(theirs) > version_key(mine)
+
+
+def legacy_bridges(here: Path = HERE) -> list[Path]:
+    """이 기능 전 버전의 브리지 폴더들: 자기 설치 폴더 안과, 버전별 설치 폴더의 형제들 안."""
+    found = [here.parent / LEGACY]
+    try:
+        found += sorted(here.parent.parent.glob(f'*/{LEGACY}'))
+    except OSError:
+        pass
+    out = []
+    for folder in found:
+        if folder.is_dir() and folder not in out:
+            out.append(folder)
+    return out
+
+
+def migrate(bridge: Path, legacy: list[Path]) -> None:
+    """옛 폴더의 위치와 꺼짐 설정을 한 번 옮겨 온다. 새 폴더에 이미 있으면 옮기지 않는다."""
+    mark = bridge / 'migrated.json'
+    if mark.exists():
+        return
+    bridge.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for name in ('pet_pos.json', 'pet_off.json'):
+        if (bridge / name).exists():
+            continue
+        candidates = [folder / name for folder in legacy if (folder / name).is_file()]
+        if not candidates:
+            continue
+        newest = max(candidates, key=lambda f: f.stat().st_mtime)
+        if read_json(newest) is not None:
+            write_file(bridge / name, newest.read_text(encoding='utf-8'))
+            moved.append(str(newest))
+    write_file(mark, json.dumps({'at': now_ms(), 'from': moved}))
+
+
+def legacy_pids(legacy: list[Path], now: float) -> list[int]:
+    """옛 폴더로 아직 떠 있는 옛 피킷의 프로세스 번호."""
+    pids = []
+    for folder in legacy:
+        pet = read_json(folder / 'pet.json')
+        if (isinstance(pet, dict) and isinstance(pet.get('at'), (int, float)) and now - pet['at'] < LEGACY_ALIVE_MS
+                and isinstance(pet.get('pid'), int) and pet['pid'] != os.getpid() and pet['pid'] not in pids):
+            pids.append(pet['pid'])
+    return pids
+
+
+def end_pet(pid: int) -> bool:
+    """피킷을 돌리는 Python일 때만 그 프로세스를 끝낸다. 번호가 다른 프로그램에 다시 쓰였으면 그냥 둔다."""
+    if sys.platform != 'win32':
+        return False
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+    handle = k32.OpenProcess(0x1000 | 0x0001, False, pid)  # QUERY_LIMITED_INFORMATION | TERMINATE
+    if not handle:
+        return False
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_ulong(len(buf))
+        if not k32.QueryFullProcessImageNameW(ctypes.c_void_p(handle), 0, buf, ctypes.byref(size)):
+            return False
+        if Path(buf.value).name.lower() not in ('python.exe', 'pythonw.exe'):
+            return False
+        return bool(k32.TerminateProcess(ctypes.c_void_p(handle), 0))
+    finally:
+        k32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def next_announce(last: str, key: str, online: bool, quiet: bool) -> tuple[bool, str]:
+    """판정을 알릴지와 새로 기억할 판정. 연결이 끊긴 동안 읽은 것은 판정이 아니므로 기억을 바꾸지 않는다.
+    quiet는 켜자마자이거나 다른 말풍선을 보이는 중이라 알리지 않을 때다."""
+    if not online:
+        return False, last
+    return bool(key) and key != last and not quiet, key
+
+
+def write_file(path: Path, text: str) -> None:
+    """읽는 쪽이 일부만 쓰인 파일을 보지 않도록 임시 파일에 쓰고 이름을 바꾼다."""
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    tmp.write_text(text, encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def spawn_detached(args: list[str]) -> None:
+    flags = 0x00000008 | 0x00000200 if sys.platform == 'win32' else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    subprocess.Popen(args, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def dpi_aware() -> None:
@@ -176,7 +314,10 @@ class Pet:
         self.c.bind('<Button-3>', self.on_right)
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label='말풍선 닫기', command=self.close_bubble)
-        self.menu.add_command(label='피킷 끄기', command=self.quit)
+        self.menu.add_command(label='이번만 닫기', command=self.close_once)
+        self.menu.add_command(label='자동으로 띄우지 않기', command=self.quit)
+        self.version = pet_version()
+        self.replacing = ''
 
         self.poll()
         self.frame()
@@ -186,20 +327,41 @@ class Pet:
     def write(self, name: str, data: dict) -> None:
         try:
             BRIDGE.mkdir(parents=True, exist_ok=True)
-            tmp = BRIDGE / (name + '.tmp')
-            tmp.write_text(json.dumps(data), encoding='utf-8')
-            os.replace(tmp, BRIDGE / name)
+            write_file(BRIDGE / name, json.dumps(data))
         except OSError as err:
             log.warning('write %s: %s', name, err)
 
     def beat(self) -> None:
         """떠 있다는 표시. 확장은 이게 6초 안에 있으면 피킷을 또 띄우지 않는다"""
-        self.write('pet.json', {'at': now_ms(), 'pid': os.getpid()})
+        self.write('pet.json', {'at': now_ms(), 'pid': os.getpid(), 'v': self.version})
         self.root.after(2000, self.beat)
 
+    def close_once(self) -> None:
+        """이번만 닫는다. 꺼짐 설정은 그대로라 다음에 화면이 붙은 세션이 로드되면 다시 뜬다"""
+        self.root.destroy()
+
     def quit(self) -> None:
-        """사람이 끄면 다음부터 저절로 안 뜬다 (확장 메뉴의 바탕화면 피킷으로 다시 켬)"""
+        """자동으로 띄우지 않는다 (확장 메뉴의 바탕화면 피킷으로 다시 켬)"""
         self.write('pet_off.json', {'off': True, 'at': now_ms()})
+        self.root.destroy()
+
+    def maybe_replace(self) -> None:
+        """짝인 플러그인이 더 새 버전이면 그 버전의 피킷 스크립트로 바꿔 띄우고 끝난다"""
+        plugin = (self.state or {}).get('plugin') if self.online() else None
+        if not isinstance(plugin, dict):
+            return
+        version, script = str(plugin.get('version') or ''), str(plugin.get('script') or '')
+        if not script or version == self.replacing or not is_newer(version, self.version):
+            return
+        self.replacing = version  # 실패해도 같은 버전으로 다시 시도하지 않는다
+        try:
+            if not Path(script).is_file():
+                raise OSError(f'no script {script}')
+            spawn_detached([sys.executable, script, '--replace', str(os.getpid())])
+        except OSError as err:
+            log.warning('replace %s: %s', version, err)
+            return
+        log.info('replace %s -> %s', self.version, version)
         self.root.destroy()
 
     def online(self) -> bool:
@@ -219,6 +381,7 @@ class Pet:
                     self.sprites = data['moods']
                     self.sprites_mtime = sp.stat().st_mtime
             self.after_poll()
+            self.maybe_replace()
         except Exception as err:  # noqa: BLE001
             log.warning('poll: %s', err)
         self.root.after(400, self.poll)
@@ -234,14 +397,15 @@ class Pet:
         key = f"{v.get('code')}:{v.get('title')}" if isinstance(v, dict) else ''
         tokens, usd = self.saved_tokens(), self.saved_usd()
         # 켜자마자 지난 판정을 외치지 않는다. 그 뒤로 판정이 새로 나오면 이번에 아낀 만큼만 알린다
-        if key and key != self.last_verdict and not self.first_poll and self.bubble not in ('ask', 'wait', 'opening'):
+        quiet = self.first_poll or self.bubble in ('ask', 'wait', 'opening')
+        announce, self.last_verdict = next_announce(self.last_verdict, key, self.online(), quiet)
+        if announce:
             line = (self.state or {}).get('line') or ''
             got = max(0, tokens - self.last_tokens)
             self.said = f"{v.get('code')}  {v.get('title')}\n" + (f'{got:,} 토큰을 절약했어요!' if got else line)
             gained = max(0.0, usd - self.last_usd)
             self.coin_text = f'+${gained:.3f}' if 0 < gained < 1 else (f'+${gained:.2f}' if gained else '')
             self.show('said', 6)
-        self.last_verdict = key
         if self.online():
             self.last_tokens, self.last_usd = tokens, usd
             self.first_poll = False
@@ -548,7 +712,17 @@ class Pet:
 
 def main() -> None:
     setup_log()
-    if not single_instance():
+    replace = '--replace' in sys.argv[1:]
+    legacy = legacy_bridges()
+    try:
+        migrate(BRIDGE, legacy)
+    except OSError as err:
+        log.warning('migrate: %s', err)
+    # 옛 피킷은 새 브리지를 읽지 못하므로 새 피킷이 끝낸다
+    ended = [pid for pid in legacy_pids(legacy, now_ms()) if end_pet(pid)]
+    if ended:
+        log.info('ended legacy pets %s', ended)
+    if not single_instance(REPLACE_WAIT_S if replace or ended else 0):
         return
     dpi_aware()
     load_font()

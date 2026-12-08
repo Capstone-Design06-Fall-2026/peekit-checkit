@@ -125,6 +125,48 @@ class ChannelTest(unittest.TestCase):
             self.assertEqual(self.request("POST", "/panel/models", {"provider": "claude-session"})[1]["models"][0], "haiku")
             self.assertIn("키가 없어", self.request("POST", "/panel/models", {"provider": "anthropic"})[1]["error"])
 
+    def test_a_plugin_working_on_a_job_is_alive_and_a_second_call_is_answered(self):
+        self.request("GET", "/llm/job")
+        taken = []
+        t = threading.Thread(target=lambda: taken.append(self.request("GET", "/llm/job")[1]), daemon=True)
+        t.start()
+        first = threading.Thread(target=lambda: self.channel.ask({"prompt": "slow"}, 10), daemon=True)
+        first.start()
+        t.join(5)
+        job = taken[0]
+        # Long after the plugin last asked for a job, it is still working on this one.
+        with patch.object(channel_module.time, "monotonic", return_value=channel_module.time.monotonic() + 60):
+            self.assertTrue(self.channel.alive())
+        second = self.plugin(lambda req: {"n": 2})
+        self.assertEqual(self.channel.ask({"prompt": "fast"}, 5), {"n": 2})
+        second.join(5)
+        self.request("POST", "/llm/answer", {"id": job["id"], "result": {"n": 1}})
+        first.join(5)
+        self.assertEqual(self.channel.taken, {})
+
+    def test_close_removes_only_a_file_this_process_wrote(self):
+        self.channel.announce("same")
+        path = channels_folder() / "same.json"
+        path.write_text(json.dumps({"port": 1, "token": "another process"}), encoding="utf-8")
+        self.channel.close()
+        self.assertTrue(path.exists())
+
+    def test_sweep_removes_old_files_nobody_answers_on(self):
+        self.channel.announce("live")
+        folder = channels_folder()
+        (folder / "dead.json").write_text(json.dumps({"port": 1, "token": "t"}), encoding="utf-8")
+        (folder / "broken.json").write_text("{", encoding="utf-8")
+        (folder / "fresh.json").write_text(json.dumps({"port": 1, "token": "t"}), encoding="utf-8")
+        later = channel_module.time.time() + channel_module.STALE + 60
+        os.utime(folder / "fresh.json", (later, later))
+        channel_module.sweep(now=later)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["fresh.json", "live.json"])
+
+    def test_server_reports_the_package_version(self):
+        from importlib import metadata
+        from peekit_checkit.runtime.server import package_version
+        self.assertEqual(package_version(), metadata.version("peekit-checkit"))
+
     def test_session_model_outside_a_session(self):
         session.attach(None)
         with self.assertRaisesRegex(LLMError, "Claude Code 세션"):

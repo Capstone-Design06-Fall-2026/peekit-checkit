@@ -6,7 +6,19 @@ import { CONTRACT, TOOLS, isActive, parseStatus, toolText } from './contract'
 import { T } from './copy'
 import { errText } from './format'
 import { mockCall, mockReset } from './mock'
-import { POLL_MS, SERVER, getCore, rt, setCards, setCore, setUi } from './state'
+import {
+  POLL_MS,
+  RETRY_FAST_FOR_MS,
+  RETRY_FAST_MS,
+  RETRY_SLOW_MS,
+  SERVER,
+  getCore,
+  getSettings,
+  rt,
+  setCards,
+  setCore,
+  setUi,
+} from './state'
 
 export async function callTool($: any, tool: string, args?: Record<string, unknown>): Promise<string> {
   if (rt.mock) return mockCall(tool, args)
@@ -41,9 +53,33 @@ export async function refresh($: any): Promise<void> {
     rt.last = ''
     await setCore($, () => ({ link: 'error', status: null, error: errText(err) } as CoreView))
     pushStatus($, await getCore($))
+    // 서버가 다시 뜨면 저절로 이어지게 상태 읽기를 멈추고 다시 연결해 본다
+    if (!rt.mock) {
+      rt.poll?.cancel()
+      rt.poll = undefined
+      await scheduleRetry($)
+    }
   } finally {
     rt.polling = false
   }
+}
+
+/** 한 번 연결한 적이 있으면 다시 시도한다. 처음 1분은 2초, 그 뒤로는 15초 간격 */
+async function scheduleRetry($: any): Promise<void> {
+  if (rt.retry || !(await getSettings($)).onboarded) return
+  const now = await $.clock.now()
+  if (!rt.retrySince) rt.retrySince = now
+  const wait = now - rt.retrySince < RETRY_FAST_FOR_MS ? RETRY_FAST_MS : RETRY_SLOW_MS
+  rt.retry = $.clock.after(wait, () => {
+    rt.retry = undefined
+    void connect($, true, true)
+  })
+}
+
+export function cancelRetry(): void {
+  rt.retry?.cancel()
+  rt.retry = undefined
+  rt.retrySince = 0
 }
 
 export function startPolling($: any): void {
@@ -53,16 +89,21 @@ export function startPolling($: any): void {
   })
 }
 
-/** 연결 퀘스트: 검증 서버 찾기 -> 상태 받아 오기 -> 약속 확인하기 */
-export async function connect($: any, quiet = false): Promise<boolean> {
+/** 연결 퀘스트: 검증 서버 찾기 -> 상태 받아 오기 -> 약속 확인하기.
+ *  again은 재시도 타이머가 부른 것이다. 사람이 누른 연결은 재시도를 멈추고 이 연결을 진행한다 */
+export async function connect($: any, quiet = false, again = false): Promise<boolean> {
+  if (!again) cancelRetry()
   const steps: QuestStep[] = [
     { id: 'find', label: T.quest.find, state: 'doing' },
     { id: 'status', label: T.quest.status, state: 'todo' },
     { id: 'contract', label: T.quest.contract, state: 'todo' },
   ]
   if (!quiet) await setUi($, u => ({ ...u, menu: false, panel: 'quest', quest: steps }))
-  await setCore($, c => ({ ...c, link: 'connecting' }))
-  pushStatus($, await getCore($))
+  // 재시도 중에는 연결 끊김을 그대로 보이고, 이어지면 바로 바꾼다
+  if (!again) {
+    await setCore($, c => ({ ...c, link: 'connecting' }))
+    pushStatus($, await getCore($))
+  }
 
   let found: any
   try {
@@ -78,6 +119,7 @@ export async function connect($: any, quiet = false): Promise<boolean> {
     await setQuest($, 'find', 'fail', reason)
     await setCore($, () => ({ link: 'error', status: null, error: reason } as CoreView))
     pushStatus($, await getCore($))
+    await scheduleRetry($)
     return false
   }
   rt.server = found.server
@@ -91,6 +133,7 @@ export async function connect($: any, quiet = false): Promise<boolean> {
     await setQuest($, 'status', 'fail', errText(err))
     await setCore($, c => ({ ...c, link: 'error', error: errText(err) }))
     pushStatus($, await getCore($))
+    await scheduleRetry($)
     return false
   }
   await setQuest($, 'status', 'done')
@@ -105,6 +148,7 @@ export async function connect($: any, quiet = false): Promise<boolean> {
     await setCore($, () => ({ link: 'error', status: null, error: T.quest.badContract(got, CONTRACT) } as CoreView))
     return false
   }
+  cancelRetry()
   startPolling($)
   await changeSettings($, s => ({ ...s, onboarded: true }))
   return ok
@@ -164,6 +208,7 @@ export async function resetAll($: any): Promise<void> {
       // 검증 서버가 이미 꺼져 있어도 처음으로는 돌아간다
     }
   }
+  cancelRetry()
   rt.poll?.cancel()
   rt.poll = undefined
   rt.server = undefined

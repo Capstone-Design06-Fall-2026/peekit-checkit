@@ -13,20 +13,24 @@
 바탕화면 피킷은 Windows 바탕화면에 떠다니는 피킷 캐릭터다. Claude Code 플러그인(004)의 상태를 터미널 밖에서
 보여 주고, 사용하기를 켜고 끄는 부탁을 보낸다. 판정은 하지 않는 표현 계층이다(constitution I).
 
-플러그인과는 플러그인 폴더 안 `.peekit-desktop/` 폴더의 파일로 이야기한다.
+플러그인과는 Windows 사용자 상태 폴더의 `peekit\desktop` 폴더(브리지)의 파일로 이야기한다(009). 플러그인 버전마다
+설치 폴더가 달라도 브리지는 하나이고, WSL의 플러그인도 Windows 쪽 같은 폴더를 쓴다. 파일은 임시 파일에 쓴 뒤 이름을
+바꿔 한 번에 바꾼다.
 
 | 파일 | 쓰는 쪽 | 내용 |
 |---|---|---|
-| `state.json` | 플러그인(바뀌면 바로, 그대로면 약 3초마다) | 연결, 지켜보기, 판정, 표정(`mood`), 맡은 창(`owner`, `active`), 처리한 부탁(`handled`) |
-| `sprites.json` | 플러그인 | 표정별 픽셀 그림과 고른 색 |
+| `state.json` | 짝인 플러그인(바뀌면 바로, 그대로면 약 3초마다) | 연결, 지켜보기, 판정, 표정(`mood`), 맡은 창(`owner`, `active`), 처리한 부탁(`handled`), 플러그인 버전과 피킷 스크립트(`plugin`) |
+| `sprites.json` | 짝인 플러그인 | 표정별 픽셀 그림과 고른 색 |
 | `request.json` | 바탕화면 피킷 | 부탁: `use`(사용하기), `stop`(그만 쓰기) |
-| `pet.json` | 바탕화면 피킷(2초마다) | 살아 있음 신호(시각, pid) |
-| `pet_off.json` | 둘 다 | 사람이 꺼 두었는지(`off`) |
+| `pet.json` | 바탕화면 피킷(2초마다) | 살아 있음 신호(시각, pid, 피킷 버전 `v`) |
+| `pet_off.json` | 둘 다 | 사람이 자동 띄우기를 꺼 두었는지(`off`) |
 | `pet_pos.json` | 바탕화면 피킷 | 창 위치 |
+| `migrated.json` | 바탕화면 피킷 | 옛 브리지 폴더에서 옮겨 온 시각. 있으면 다시 옮기지 않는다 |
 | `pet.log` | 바탕화면 피킷 | 로그 |
 
-Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나가 `state.json`을 맡는다. 맡은 창이 5초 넘게 쓰지 않으면
-다른 창이 넘겨받는다.
+사람이 보는 화면(터미널, VS Code 창, 데스크톱 앱)이 붙은 Claude Code 창만 짝이 될 수 있다. 그런 창이 여럿이면 가장
+최근에 사용자가 만진 창 하나가 `state.json`을 맡는다. 맡은 창이 5초 넘게 쓰지 않거나 짝을 내려놓으면(`at: 0`) 다른
+창이 넘겨받는다. 화면이 모두 떨어지거나 세션이 끝난 창은 짝을 바로 내려놓는다.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -41,6 +45,7 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 **Acceptance Scenarios**:
 
 1. **Given** 바탕화면 피킷이 떠 있음, **When** 플러그인이 판정에 맞춰 `state.json`의 `mood`와 판정을 바꾸면, **Then** 그 표정과 말풍선을 보인다. 다른 말풍선(물음, 기다림)이 열려 있는 동안의 알림은 띄우지 않는다.
+3. **Given** 판정 P를 이미 알림, **When** 연결이 잠깐 끊겼다 같은 P로 돌아오거나 짝인 창이 바뀌어도 P이면, **Then** 다시 알리지 않는다. 다른 판정이 나오거나, 판정이 지워졌다 다시 나오면 알린다(009).
 2. **Given** `sprites.json`의 색이 바뀜, **When** 다음 갱신, **Then** 고른 색으로 그린다.
 
 ---
@@ -65,19 +70,38 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 ### User Story 3 - 띄우고 옮기고 끈다 (Priority: P3)
 
 사람이 보는 화면(터미널, VS Code 창, 데스크톱 앱)이 붙은 Claude Code 세션이 로드되면 저절로 뜬다. `/peekit 바탕화면`이나
-메뉴로도 띄운다. 끌어서 옮기고(위치는 다음에도 유지), 마우스를 올리면 웃고, 오른쪽 클릭 메뉴의 "피킷 끄기"로 끈다.
-플러그인 꾸미기 패널의 자동 띄우기 켜기/끄기도 같은 꺼짐 표시(`pet_off.json`)를 쓴다(008).
+메뉴로도 띄운다. 끌어서 옮기고(위치는 다음에도 유지), 마우스를 올리면 웃는다. 오른쪽 클릭 메뉴는 "말풍선 닫기",
+"이번만 닫기", "자동으로 띄우지 않기"다(009). 이번만 닫으면 꺼짐 표시를 바꾸지 않아 다음에 화면이 붙은 세션이 로드될 때
+다시 뜨고, 자동으로 띄우지 않기는 꺼짐 표시(`pet_off.json`)를 켠 뒤 닫는다. 플러그인 꾸미기 패널의 자동 띄우기
+켜기/끄기도 같은 꺼짐 표시를 쓴다(008).
 
 **Why this priority**: 기본 조작이다.
 
-**Independent Test**: 띄우기와 자동 띄우기는 `tests/peekit.test.tsx`, 창 조작은 수동 시험.
+**Independent Test**: 띄우기와 자동 띄우기는 `tests/peekit.test.tsx`, 닫기 메뉴가 쓰는 파일은 `tests/test_desktop_pet.py`, 창 조작은 수동 시험.
 
 **Acceptance Scenarios**:
 
 1. **Given** 이미 떠 있음, **When** 다시 띄우면, **Then** 하나만 남는다(이름 있는 mutex `PeekItDesktopPet`).
-2. **Given** 사람이 "피킷 끄기"로 끔, **When** 플러그인이 저절로 띄우려 하면, **Then** `pet_off.json`을 보고 띄우지 않는다. 사람이 다시 띄우면 `pet_off.json`을 `{"off": false}`로 바꾼다.
+2. **Given** 사람이 "자동으로 띄우지 않기"로 닫음, **When** 플러그인이 저절로 띄우려 하면, **Then** `pet_off.json`을 보고 띄우지 않는다. 사람이 다시 띄우면 `pet_off.json`을 `{"off": false}`로 바꾼다.
 3. **Given** `pet.json` 신호가 6초 안에 있음, **When** 플러그인이 저절로 띄우려 하면, **Then** 이미 떠 있다고 보고 그냥 둔다.
-4. **Given** 터미널에서 시작한 세션, 또는 나중에 VS Code 창이나 데스크톱 앱이 붙은 세션, **When** 로드되거나 붙으면, **Then** 1초 안에 저절로 띄운다. 화면이 없는 실행(`claude -p`)이나 휴대폰만 붙은 세션에서는 띄우지 않는다. 플러그인을 다시 불러오면 이미 붙어 있는 화면으로 판단한다.
+4. **Given** 터미널에서 시작한 세션, 또는 나중에 VS Code 창이나 데스크톱 앱이 붙은 세션, **When** 로드되거나 붙으면, **Then** 1초 안에 저절로 띄운다. 화면이 없는 실행(`claude -p`)이나 휴대폰만 붙은 세션에서는 띄우지 않고 브리지 폴더에 쓰지도 않는다. 붙은 화면은 1초마다 다시 확인한다.
+7. **Given** 사람이 "이번만 닫기"로 닫음, **When** 화면이 붙은 Claude Code 세션이 새로 로드되면, **Then** 다시 뜬다.
+
+---
+
+### User Story 4 - 업데이트해도 피킷이 하나로 이어진다 (Priority: P2)
+
+플러그인 버전이 바뀌어도 같은 브리지 폴더를 쓰고, 떠 있는 피킷은 새 버전으로 바뀐다(009).
+
+**Why this priority**: 롤링 릴리스라 PR마다 버전이 바뀌고, 버전마다 설치 폴더가 따로 생긴다.
+
+**Independent Test**: `tests/test_desktop_pet.py`, 수동 시험(009 quickstart).
+
+**Acceptance Scenarios**:
+
+1. **Given** 이 기능 전 버전이 설치 폴더 안 `.peekit-desktop`에 남긴 위치와 꺼짐 표시, **When** 새 피킷이 처음 뜨면, **Then** 새 폴더에 없을 때만 가장 최근 것을 한 번 옮겨 온다.
+2. **Given** 이 기능 전 버전의 피킷이 떠 있음, **When** 새 피킷이 뜨면, **Then** 옛 폴더의 살아 있음 신호(10초 안)와 pid를 보고, 그 프로세스가 Python일 때만 끝낸 뒤 대신 남는다.
+3. **Given** 떠 있는 피킷보다 높은 버전의 플러그인이 짝, **When** `state.json`의 `plugin.version`을 읽으면, **Then** `plugin.script`를 `--replace <pid>`로 띄우고 끝난다. 새 피킷은 단일 실행 잠금을 최대 10초 기다린다. 같거나 낮은 버전으로는 바뀌지 않는다.
 5. **Given** 꾸미기 패널, **When** 자동 띄우기를 끄면, **Then** `pet_off.json`을 `{"off": true}`로 쓴다. 지금 떠 있는 피킷은 닫지 않는다. 다시 켜면 `{"off": false}`로 바꾸고, 떠 있지 않으면 바로 띄운다.
 6. **Given** Windows에 uv가 없거나 Windows와 WSL이 아닌 OS, **When** 사람이 띄우려 하면, **Then** 띄우지 않고 그 이유를 알린다.
 
@@ -94,15 +118,16 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 ### Functional Requirements
 
 - **FR-001**: 바탕화면 피킷은 Windows 쪽 uv가 실행하는 uv 관리 Python(tkinter)으로 돌고, 투명 창에 피킷 그림을 그려야 한다. Windows와 WSL 모두 같은 방식으로 띄운다(`uv run --no-project --managed-python --gui-script`, 콘솔 없는 `uvw`가 없으면 `uv`를 숨긴 창으로). 프로젝트 가상환경은 쓰지 않는다. WSL의 플러그인 폴더 가상환경은 Linux MCP 서버의 것이다.
-- **FR-002**: 플러그인과는 `.peekit-desktop/` 폴더의 JSON 파일로만 이야기하고, MCP 서버를 직접 부르지 않아야 한다.
+- **FR-002**: 플러그인과는 브리지 폴더(Windows 사용자 상태 폴더의 `peekit\desktop`)의 JSON 파일로만 이야기하고, MCP 서버를 직접 부르지 않아야 한다. 양쪽 모두 파일을 한 번에 바뀌도록 쓴다.
 - **FR-003**: 판정 규칙을 갖지 않는다. 표정은 플러그인이 `state.json`에 적어 준 `mood`를 그대로 쓰고, 스스로 바꾸는 것은 마우스를 올렸을 때(`smile`)와 플러그인이 꺼져 있을 때(깨어 있으면 `idle`, 아니면 `sleep`)뿐이다.
-- **FR-004**: 한 사용자 세션에 하나만 떠야 한다.
+- **FR-004**: 한 사용자 세션에 하나만 떠야 한다. 새 버전으로 바뀔 때도 하나만 남는다.
 - **FR-005**: 사람이 끈 상태(`pet_off.json`)를 플러그인의 자동 띄우기보다 우선해야 한다.
-- **FR-006**: 바탕화면 피킷은 띄운 Claude Code 세션이나 플러그인을 다시 불러오는 것과 상관없이 떠 있어야 한다. 플러그인은 PowerShell `Start-Process`로 세션과 떼어 띄운다.
+- **FR-006**: 바탕화면 피킷은 띄운 Claude Code 세션이나 플러그인을 다시 불러오는 것과 상관없이 떠 있어야 한다. 플러그인은 PowerShell `Start-Process`로 세션과 떼어 띄운다. 짝인 세션이 끝나면 피킷은 꺼진 상태로 남거나 다른 창과 짝이 된다.
+- **FR-007**: 짝과 부탁 처리는 사람이 보는 화면이 붙은 세션만 한다(004 FR-010).
 
 ### Key Entities
 
-- **브리지 폴더** `.peekit-desktop/`: 위 표의 파일들. `.gitignore`에 들어 있다.
+- **브리지 폴더** `<Windows 사용자 상태 폴더>\peekit\desktop`: 위 표의 파일들. 예전 위치(`.peekit-desktop/`)는 `.gitignore`에 남아 있다.
 
 ## Success Criteria *(mandatory)*
 
@@ -121,5 +146,5 @@ Claude Code 창이 여럿이면 가장 최근에 사용자가 만진 창 하나�
 
 - **Linux와 macOS 미지원**: 바탕화면 피킷은 Windows와 WSL에서만 뜬다. 창이 Windows 전용 기능(색 하나를 투명하게 하는 창, 이름 있는 mutex, 글꼴 등록, `os.startfile`)에 기댄다. constitution 개발 제약의 "Windows와 Linux(WSL 포함) 양쪽"에서 네이티브 Linux는 빠져 있다.
 - **띄운 뒤의 실패는 모름**: 플러그인은 `Start-Process`가 돌아오면 띄운 것으로 본다. uv 관리 Python을 처음 받다가 실패하는 것처럼 그 뒤에 생긴 실패는 알리지 못한다.
-- **창 자체의 자동 시험 없음**: `desktop/peekit_pet.pyw`를 다루는 자동 테스트가 없다. 플러그인 쪽 띄우기와 자동 띄우기만 `tests/peekit.test.tsx`가 다룬다.
+- **창 자체의 자동 시험 없음**: 창 그리기와 조작은 자동 테스트가 없다. `tests/test_desktop_pet.py`는 브리지 위치, 옮겨 오기, 교체 판단, 알림 판단, 닫기 메뉴가 쓰는 파일만 다룬다.
 - **절약량 게이지**: 004와 같이 예시 비율(사용량 40%, 절약량 22%)을 그린다.

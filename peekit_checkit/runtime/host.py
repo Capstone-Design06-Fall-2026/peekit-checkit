@@ -7,7 +7,6 @@ peekit_hook tool, which answers with answer() below. No separate interpreter sta
 import json
 import sqlite3
 import sys
-import time
 from pathlib import Path
 
 from ..core.engine import STRENGTH
@@ -45,14 +44,13 @@ def deny(reason: str):
 
 
 def publish(work: Workspace, result: dict):
-    work.record("last_check", {"time": time.time_ns(), "result": result})
+    work.show(result)
 
 
 def prompt(work: Workspace, session: str, text: str | None):
     work.add_request(session, text)
     plans = work.resume(adapters=(DraftWorkspace(work.root),))
-    key = "prompt:" + session
-    previous = work.setting(key)
+    previous = work.prompts.get(session)
     reads = []
     if plans:
         # Only engine-defined codes and counts cross the hook's instruction boundary.
@@ -64,12 +62,13 @@ def prompt(work: Workspace, session: str, text: str | None):
             payload += " For application drafts check the posting and open only the questions needed."
         publish(work, max(plans, key=lambda p: STRENGTH[p["verdict"]]))
     else:
+        work.shown = None  # Nothing is pending, so the verdict this session showed is settled.
         reads = work.previous_reads(session)
         payload = ("There are prior reads with no registered action. " + LOOKUP) if reads else ""
     current = fingerprint(json.dumps([plans, reads], ensure_ascii=True).encode())
     if previous == current:
         return {}
-    work.record(key, current)
+    work.prompts[session] = current
     text = (GUIDE + "\n" if previous is None else "") + (payload or "No pending file edits.")
     return context("UserPromptSubmit", text)
 

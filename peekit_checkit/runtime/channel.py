@@ -15,6 +15,7 @@ import hmac
 import json
 import re
 import secrets
+import socket
 import threading
 import time
 import uuid
@@ -28,6 +29,7 @@ SESSION = re.compile(r"[A-Za-z0-9_-]{1,128}")
 MAX_BODY = 8 * 1024 * 1024
 POLL_WAIT = 5       # seconds a plugin's job request is held open when there is no job
 ALIVE = POLL_WAIT + 10  # a plugin that asked for a job this recently is still there
+STALE = 24 * 60 * 60    # seconds after which a channel file nobody answers on is left over from an ended process
 
 
 class ChannelError(RuntimeError):
@@ -45,6 +47,7 @@ class LocalChannel:
         self.jobs: list[dict] = []
         self.answers: dict[str, dict] = {}
         self.pending: set[str] = set()
+        self.taken: dict[str, float] = {}  # jobs the plugin took and has not answered yet
         self.cond = threading.Condition()
         self.waiting = 0
         self.last_poll = 0.0
@@ -88,7 +91,13 @@ class LocalChannel:
 
     def close(self):
         for path in self.files:
-            path.unlink(missing_ok=True)
+            # Another process of the same session may have announced itself under this name since.
+            try:
+                mine = json.loads(path.read_text(encoding="utf-8")).get("token") == self.token
+            except (OSError, ValueError, AttributeError):
+                mine = False
+            if mine:
+                path.unlink(missing_ok=True)
         self.files.clear()
         if self.http:
             self.http.shutdown()
@@ -149,7 +158,11 @@ class LocalChannel:
             self.waiting += 1
             try:
                 self.cond.wait_for(lambda: bool(self.jobs), POLL_WAIT)
-                return self.jobs.pop(0) if self.jobs else None
+                if not self.jobs:
+                    return None
+                job = self.jobs.pop(0)
+                self.taken[job["id"]] = time.monotonic()
+                return job
             finally:
                 self.waiting -= 1
                 self.last_poll = time.monotonic()
@@ -165,7 +178,8 @@ class LocalChannel:
     # ---------- this process's side ----------
 
     def alive(self) -> bool:
-        return self.waiting > 0 or time.monotonic() - self.last_poll < ALIVE
+        """A plugin is there while it waits for a job, asked recently, or is still working on one it took."""
+        return self.waiting > 0 or bool(self.taken) or time.monotonic() - self.last_poll < ALIVE
 
     def ask(self, request: dict, timeout: float) -> dict:
         """Hand request to the plugin and wait for its answer. Raises ChannelError when no plugin is there."""
@@ -184,3 +198,37 @@ class LocalChannel:
                 return self.answers.pop(job["id"])
             finally:
                 self.pending.discard(job["id"])
+                self.taken.pop(job["id"], None)
+
+
+def sweep(folder: Path | None = None, now: float | None = None):
+    """Remove channel files left by processes that ended without cleaning up: older than a day, and nothing
+    accepts a connection on their port."""
+    folder = folder or channels_folder()
+    now = time.time() if now is None else now
+    try:
+        files = list(folder.glob("*.json"))
+    except OSError:
+        return
+    for path in files:
+        try:
+            if now - path.stat().st_mtime < STALE:
+                continue
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        try:
+            port = json.loads(text).get("port")
+        except (ValueError, AttributeError):
+            port = None
+        if isinstance(port, int) and 0 < port < 65536 and _answers(port):
+            continue
+        path.unlink(missing_ok=True)
+
+
+def _answers(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            return True
+    except OSError:
+        return False

@@ -14,6 +14,7 @@ from mcp.client.stdio import stdio_client
 from fake_llm import FakeLLM, condition, spec, value, watch
 from peekit_checkit import Workspace
 from peekit_checkit.core.evidence import OutsideWorkspace
+from peekit_checkit.runtime import host
 from plugin import hooks as plugin_hooks
 from plugin import manifest, server_params
 
@@ -63,7 +64,8 @@ class WorkspaceTests(unittest.TestCase):
         self.work.set_enabled(True)
         self.bind()
         reopened = Workspace(self.root)
-        self.assertTrue(reopened.enabled())
+        # A new session starts off, while the saved plan stays for whichever session turns PeekIt on.
+        self.assertFalse(reopened.enabled())
         self.assertEqual(reopened.resume()[0]["verdict"], "KEEP")
         self.assertFalse(reopened.db_file.is_relative_to(self.root))
         other = self.root.parent / "second-project"
@@ -76,6 +78,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_opt_out_does_not_need_a_readable_database(self):
         self.work.set_enabled(True)
+        self.work.db_file.parent.mkdir(parents=True)
         connection = sqlite3.connect(self.work.db_file)
         with connection:
             connection.execute("CREATE VIEW stats AS SELECT 1 AS total")
@@ -84,6 +87,45 @@ class WorkspaceTests(unittest.TestCase):
             self.work.resume()
         self.work.set_enabled(False)
         self.assertFalse(self.work.enabled())
+
+    def test_mode_and_shown_verdict_belong_to_one_session(self):
+        legacy = self.work.state.folder / "enabled"
+        legacy.parent.mkdir(parents=True)
+        legacy.touch()  # Earlier versions turned PeekIt on per folder with this file.
+        self.assertFalse(self.work.enabled())
+        other = Workspace(self.root)
+        self.work.set_enabled(True)
+        self.assertFalse(other.enabled())
+        other.set_enabled(True)
+        self.assertIsNotNone(host.prompt(other, "two", REQUEST))
+        self.bind()
+        self.write_config(60)
+        denied = host.answer(self.work, {"hook_event_name": "PreToolUse", "session_id": "first", "cwd": str(self.root),
+                                         "tool_name": "Edit", "tool_use_id": "e1",
+                                         "tool_input": {"file_path": str(self.target)}})
+        self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.work.shown["result"]["verdict"], "REFRESH")
+        self.assertIsNone(other.shown)
+        # Turning one session off and on leaves the other session's plan and records alone.
+        self.work.set_enabled(False)
+        self.work.set_enabled(True)
+        self.assertEqual(other.resume()[0]["verdict"], "REFRESH")
+        self.assertEqual(other.request("two"), REQUEST)
+        update = host.prompt(other, "two", REQUEST)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("REFRESH", update)
+        self.assertNotIn(host.GUIDE, update)  # The other session already has the guide.
+        # A successful edit of the target clears what this session showed.
+        self.read("first", self.config)
+        self.save("first", values={"timeout": 60}, revision=1)
+        self.assertIsNone(self.work.begin_write("first", "e2", "README.md"))
+        self.target.write_text("60초\n", encoding="utf-8")
+        self.work.finish_write("first", "e2", True)
+        self.assertIsNone(self.work.shown)
+        # A prompt with nothing pending clears it too.
+        self.work.show({"target": "notes.md", "verdict": "BLOCK"})
+        self.assertEqual(self.work.resume(), [])
+        host.prompt(self.work, "first", "다음 일")
+        self.assertIsNone(self.work.shown)
 
     def save(self, session, target="README.md", action="기본 제한 시간 수정", values=None, revision=0, **kw):
         values = {"timeout": json.loads(self.config.read_text(encoding="utf-8"))["timeout_seconds"]} if values is None else values
@@ -164,7 +206,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_old_records_become_gaps(self):
         self.work.set_enabled(True)
-        self.work.db_file.unlink(missing_ok=True)
+        self.work.db_file.parent.mkdir(parents=True)
         old = sqlite3.connect(self.work.db_file)
         with old:
             old.execute("""CREATE TABLE plans (target TEXT PRIMARY KEY, revision INTEGER NOT NULL, label TEXT NOT NULL,
@@ -292,7 +334,10 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(await invoke("UserPromptSubmit", prompt=REQUEST), {})
                 self.assertEqual(await invoke("PreToolUse", "Edit", {"file_path": str(self.target)}), {})
                 self.assertFalse(self.work.db_file.exists())
+                # PeekIt is on for the server's own session, not for a Workspace another process opens.
                 self.work.set_enabled(True)
+                self.assertEqual(await invoke("PreToolUse", "Edit", {"file_path": str(self.target)}), {})
+                await client.call_tool("peekit_set_mode", {"on": True})
                 self.assertIn("peekit_save_plan", (await invoke("UserPromptSubmit", prompt=REQUEST))["additionalContext"])
                 self.assertEqual(await invoke("UserPromptSubmit", prompt="README도 같이 고쳐 줘."), {})
                 self.assertEqual(await invoke("PostToolUse", "TaskCreate", {"subject": "기본값 문서"}, {"task": {"id": "1"}}), {})
@@ -340,6 +385,9 @@ class WorkspaceTests(unittest.TestCase):
                     result = await client.call_tool(hook["tool"], fill(hook["input"], data))
                     return json.loads(result.content[0].text).get("hookSpecificOutput", {})
 
+                # A new server process is a new session: off until it is turned on, the saved plan kept.
+                self.assertEqual(await invoke("PreToolUse", "Edit", write), {})
+                await client.call_tool("peekit_set_mode", {"on": True})
                 resumed = (await invoke("UserPromptSubmit", prompt="이어서 해 줘"))["additionalContext"]
                 self.assertIn("REFRESH", resumed)
                 for item in ("보통 속도", "기본값 문서", "timeout_seconds", "README.md"):
@@ -350,7 +398,7 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertIn("REFRESH", denied["permissionDecisionReason"])
                 for item in ("보통 속도", "기본값 문서", "timeout_seconds", "README.md"):
                     self.assertNotIn(item, denied["permissionDecisionReason"])
-                self.work.set_enabled(False)
+                await client.call_tool("peekit_set_mode", {"on": False})
                 self.assertEqual(await invoke("PreToolUse", "Edit", write), {})
 
         asyncio.run(after_restart())

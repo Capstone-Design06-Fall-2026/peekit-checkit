@@ -1,7 +1,9 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +13,7 @@ from peekit_checkit import providers
 from peekit_checkit.core.llm import LLMError
 from peekit_checkit.providers import config
 from peekit_checkit.providers.api import AnthropicLLM, OpenAICompatibleLLM
-from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CodexCliLLM
+from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CliLLM, CodexCliLLM
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"],
           "additionalProperties": False}
@@ -164,7 +166,7 @@ class ApiTest(unittest.TestCase):
 
 
 class FakeCli:
-    """Stands in for subprocess.run: records the call and answers like the CLI would."""
+    """Stands in for run_tree: records the call and answers like the CLI would."""
 
     def __init__(self, answer):
         self.answer = answer
@@ -197,7 +199,7 @@ class CliTest(unittest.TestCase):
         fake = FakeCli(lambda a, kw: json.dumps({
             "is_error": False, "structured_output": {"answer": "hi"}, "modelUsage": {"claude-haiku-5-5": {}},
             "usage": {"input_tokens": 2, "output_tokens": 9, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 0}}))
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             answer, used = ClaudeCliLLM("haiku").structured("sys", "the prompt", SCHEMA)
         self.assertEqual((answer, used["model"], used["cache_creation_input_tokens"]), ({"answer": "hi"}, "claude-haiku-5-5", 100))
         args = self.check_run(fake, "the prompt")
@@ -207,7 +209,7 @@ class CliTest(unittest.TestCase):
 
     def test_claude_cli_error(self):
         fake = FakeCli(lambda a, kw: json.dumps({"is_error": True, "result": "Not logged in", "usage": {}}))
-        with patch("subprocess.run", fake), self.assertRaisesRegex(LLMError, "Not logged in"):
+        with patch("peekit_checkit.providers.cli.run_tree", fake), self.assertRaisesRegex(LLMError, "Not logged in"):
             ClaudeCliLLM("haiku").structured("sys", "p", SCHEMA)
 
     def test_codex_cli(self):
@@ -218,7 +220,7 @@ class CliTest(unittest.TestCase):
             return "\n".join([json.dumps({"type": "turn.started"}), json.dumps({"type": "turn.completed", "usage": {
                 "input_tokens": 20000, "cached_input_tokens": 5000, "output_tokens": 15}})])
         fake = FakeCli(answer)
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             result, used = CodexCliLLM("gpt-6-luna").structured("sys", "the prompt", SCHEMA)
         self.assertEqual(result, {"answer": "hi"})
         self.assertEqual((used["input_tokens"], used["cache_read_input_tokens"], used["output_tokens"]), (15000, 5000, 15))
@@ -228,7 +230,7 @@ class CliTest(unittest.TestCase):
 
     def test_codex_model_list_keeps_listed_models(self):
         fake = FakeCli(lambda a, kw: json.dumps({"models": [{"slug": "a", "visibility": "list"}, {"slug": "b", "visibility": "hide"}]}))
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             self.assertEqual(CodexCliLLM().models(), ["a"])
 
     def test_agy_cli(self):
@@ -239,7 +241,7 @@ class CliTest(unittest.TestCase):
                 "status": "SUCCESS", "structured_output": {"answer": "hi"},
                 "usage": {"input_tokens": 13000, "output_tokens": 100, "cache_read_tokens": 9000}}})])
         fake = FakeCli(answer)
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             result, used = AgyCliLLM("gemini-4-neon-low").structured("sys", "the prompt", SCHEMA)
         self.assertEqual((result, used["input_tokens"], used["cache_read_input_tokens"]), ({"answer": "hi"}, 4000, 9000))
         args = self.check_run(fake, "the prompt")
@@ -252,8 +254,54 @@ class CliTest(unittest.TestCase):
     def test_timeout(self):
         def slow(args, **kw):
             raise subprocess.TimeoutExpired(args, 1)
-        with patch("subprocess.run", slow), self.assertRaises(LLMError):
+        with patch("peekit_checkit.providers.cli.run_tree", slow), self.assertRaises(LLMError):
             ClaudeCliLLM().structured("sys", "p", SCHEMA)
+
+
+GRANDCHILD = """
+import subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+print(child.pid, flush=True)
+open(sys.argv[1], "w").write(str(child.pid))
+time.sleep(60)
+"""
+
+
+class TreeCli(CliLLM):
+    binary = sys.executable
+    label = "Test CLI"
+
+
+class CliTreeTest(unittest.TestCase):
+    def test_timeout_ends_grandchildren_and_returns_soon(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "pid"
+            started = time.monotonic()
+            with self.assertRaisesRegex(LLMError, "2초 안에"):
+                TreeCli(timeout=2).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+            self.assertLess(time.monotonic() - started, 2 + 6)
+            pid = int(pid_file.read_text())
+            deadline = time.monotonic() + 5
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(alive(pid))
+
+
+def alive(pid: int) -> bool:
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # A killed child of an ended parent may linger as a zombie until reaped.
+        state = Path(f"/proc/{pid}/stat").read_text().split()[2]
+        return state != "Z"
+    except OSError:
+        return True
 
 
 if __name__ == "__main__":

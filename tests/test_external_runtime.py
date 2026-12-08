@@ -71,6 +71,7 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.work.set_enabled(True)
         self.hook("UserPromptSubmit", None, prompt=REQUEST)
         self.server = create_server(DraftWorkspace(self.root, llm=FakeLLM(spec(bindings=[value("due", self.url, "/due")]))))
+        asyncio.run(self.server.call_tool("peekit_set_mode", {"on": True}))  # PeekIt is on per server session.
 
     def publish(self, issue, etag):
         Issue.body = json.dumps(issue).encode()

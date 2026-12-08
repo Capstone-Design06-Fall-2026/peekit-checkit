@@ -6,6 +6,7 @@ import sqlite3
 import time
 from datetime import datetime
 from functools import wraps
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +19,17 @@ from .. import providers
 from ..providers import config as llm_config
 from ..providers import session as session_model
 from . import host
-from .channel import LocalChannel
+from .channel import LocalChannel, sweep
 from .drafts import DraftWorkspace
 from .source_config import configured_registry
 from .workspace import Workspace
+
+
+def package_version() -> str:
+    try:
+        return metadata.version("peekit-checkit")
+    except metadata.PackageNotFoundError:
+        return "0"
 
 
 def text(value: dict | list) -> str:
@@ -33,7 +41,7 @@ TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 �
 
 
 def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None) -> MCPServer:
-    server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.1", log_level="WARNING",
+    server = MCPServer(name="peekit", title="피킷 작업 검증", version=package_version(), log_level="WARNING",
                        instructions="PeekIt checks a saved plan before its workspace edit runs (save with "
                                     "peekit_save_plan) and tool contracts before irreversible Bash or external MCP "
                                     "actions run (save with peekit_save_contract). Draft tools are for internship "
@@ -76,7 +84,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
     def status():
         enabled = work.enabled()
         visible = verdict if enabled else None
-        recent = work.setting("last_check") if enabled else None
+        recent = work.shown if enabled else None
         if recent and recent["time"] > draft_updated:
             item = recent["result"]
             code = item["verdict"]
@@ -159,7 +167,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
 
     @tool
     def peekit_set_mode(on: bool) -> str:
-        """Enable or disable draft validation for this session."""
+        """Enable or disable PeekIt for this session."""
         nonlocal active, verdict
         work.set_enabled(on)
         verdict = None
@@ -177,7 +185,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
             raise ValueError("알 수 없는 메뉴입니다.")
         plans = work.resume(adapters=(workspace,))
         if plans:
-            work.record("last_check", {"time": time.time_ns(), "result": max(plans, key=lambda p: STRENGTH[p["verdict"]])})
+            work.show(max(plans, key=lambda p: STRENGTH[p["verdict"]]))
         elif active:
             remember(workspace.review(active))
         else:
@@ -258,6 +266,7 @@ def add_panel_routes(channel: LocalChannel):
 
 def main():
     root = Path(os.environ.get("PEEKIT_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+    sweep()
     channel = LocalChannel()
     channel.start()
     session_model.attach(channel)

@@ -14,6 +14,12 @@ export const POLL_MS = 1500
 export const BLINK_MS = 650
 export const AUTO_PANE_MS = 2500
 export const DESK_MS = 1000
+// 연결 재시도 간격: 처음 1분은 2초, 그 뒤로는 15초
+export const RETRY_FAST_MS = 2000
+export const RETRY_SLOW_MS = 15000
+export const RETRY_FAST_FOR_MS = 60000
+// 도구 줄 판정 카드는 최근 것만 남긴다
+export const MAX_CARDS = 100
 
 const uiAtom = atom({ plugin: 'peekit', key: 'ui' } as const, { menu: false, panel: 'none', quest: [], blink: false } as UiState)
 const coreAtom = atom({ plugin: 'peekit', key: 'core' } as const, { link: 'off', status: null } as CoreView)
@@ -86,6 +92,9 @@ export const rt: {
   poll: Timer | undefined
   tick: Timer | undefined
   autoOpen: Timer | undefined
+  // 연결 재시도 타이머와 실패가 시작된 시각
+  retry: Timer | undefined
+  retrySince: number
   // 마지막으로 받은 상태 글. 같으면 다시 그리지 않는다
   last: string
   polling: boolean
@@ -105,6 +114,8 @@ export const rt: {
   poll: undefined,
   tick: undefined,
   autoOpen: undefined,
+  retry: undefined,
+  retrySince: 0,
   last: '',
   polling: false,
   mock: false,

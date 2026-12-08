@@ -22,31 +22,15 @@ class ProjectState:
         self.root = root
         identity = hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
         self.folder = user_state_home() / identity
-        self.consent = self.folder / "enabled"
 
-    def _check_location(self):
+    def check_location(self):
+        """State lives outside the workspace. Earlier versions' per-folder "enabled" file is ignored."""
         if (self.folder.parent.is_symlink() or self.folder.is_symlink()
                 or self.folder.resolve().is_relative_to(self.root)):
             raise ValueError("피킷 기록은 작업 폴더 밖의 사용자 저장 공간에 보관해 주세요.")
 
-    def enabled(self) -> bool:
-        try:
-            self._check_location()
-            return not self.consent.is_symlink() and self.consent.is_file()
-        except (OSError, RuntimeError, ValueError):
-            return False
-
-    def set_consent(self, on: bool):
-        self._check_location()
-        if not on:
-            self.consent.unlink(missing_ok=True)
-        elif not self.enabled():
-            # Create exclusively: do not follow a link or overwrite an existing file.
-            with self.consent.open("xb"):
-                pass
-
     def connect(self, path: Path, timeout: int) -> sqlite3.Connection:
-        self._check_location()
+        self.check_location()
         self.folder.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         self.folder.mkdir(mode=0o700, exist_ok=True)
         if path.is_symlink() or (path.exists() and not path.is_file()):
