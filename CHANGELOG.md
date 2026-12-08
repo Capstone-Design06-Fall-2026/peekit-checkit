@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.3 - 2026-12-09
+## 0.5.4 - 2026-12-09
 
 ### 문서·spec 정비
 
@@ -10,6 +10,12 @@
   - `002`·`004`: 인턴 지원서 초안 레거시 제거 반영(#34), 수정·실행 완료 시 계획·계약 해제, `PowerShell`/`NotebookEdit` 감시 포함, `/peekit 켜기`/`끄기` 명시적 동작 반영(#35).
   - `005`·`009`: 바탕화면 피킷의 단일 실행·세션 분리 전제를 폐기하고 화면이 붙은 세션과 1:1 수명 결합(작업 폴더 이름표, 모든 종료 경로 동반 종료)으로 기준 재정렬(#33).
   - `006`: `everyday` 과제 수 현실화(23개), BAZE 의존성 제거(#34), `travelplanner`를 초반 LLM 없는 보조 실험(보관)으로 범위 명시.
+
+## 0.5.3 - 2026-12-09
+
+### 문서
+
+- `AGENTS.md`의 명세 주도 개발 규칙을 갱신해 기본 Spec Kit 실행 순서(`speckit-specify` → `speckit-plan` → `speckit-tasks` → `speckit-implement` → `speckit-converge`), 품질 검증 스킬(`speckit-clarify`, `speckit-checklist`, `speckit-analyze`), 자동 단계 연결·미완료 단계 재개·외부 워크플로우 엔진 미실행 원칙을 명시했다.
 
 ## 0.5.2 - 2026-12-08
 
