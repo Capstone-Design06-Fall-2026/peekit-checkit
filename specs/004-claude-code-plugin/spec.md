@@ -36,7 +36,7 @@ Claude가 Edit이나 Write를 부르면 PreToolUse 훅이 서버의 `begin_write
 **Acceptance Scenarios**:
 
 1. **Given** 사용하기가 켜지고 대기 계획의 수정 직전 검사(002 US2)가 KEEP이 아님, **When** Edit의 PreToolUse, **Then** `permissionDecision: deny`와 "PeekIt <판정>. ..." 이유를 돌려준다. 근거 소스가 바뀌었어도 다시 평가해 KEEP이면 통과시킨다.
-2. **Given** 훅 처리 중 예외(`OutsideWorkspace` 제외) 또는 상태 DB 스키마 버전 불일치(`SchemaVersionError`), **When** PreToolUse, **Then** 수정을 거부한다(일반 예외는 "PeekIt 확인 필요", 스키마 불일치는 "PeekIt BLOCK. ... 세션을 재시작해 주세요."). 다른 이벤트에서는 같은 안내를 맥락으로만 알린다(010).
+2. **Given** 훅 처리 중 예외(`OutsideWorkspace` 제외), 엔진 수정 거부(`WriteDeniedError`), 또는 상태 DB 스키마 버전 불일치(`SchemaVersionError`), **When** PreToolUse, **Then** 수정을 거부한다. `WriteDeniedError`(읽은 뒤 파일 변경, 동시 수정 충돌, 요청 ID 누락)와 `SchemaVersionError`(세션 재시작 안내)는 "PeekIt BLOCK. <엔진 사유>"로 구체적 이유를 전달하고, 그 외 일반 예외는 원문을 노출하지 않고 "PeekIt 확인 필요"로 거부한다(010, 011). 다른 이벤트에서는 같은 안내를 맥락으로만 알린다.
 3. **Given** 사용하기가 켜지고 Bash나 외부 MCP 도구(PeekIt 도구가 아닌 `mcp__*`)의 PreToolUse, **When** 서버의 계약 실행 직전 검사(002 US7)가 BLOCK이면, **Then** `permissionDecision: deny`와 "PeekIt BLOCK. ..." 이유를 돌려준다. 대기 중인 계약이 없거나 모두 성립하면 빈 출력이다.
 4. **Given** 작업 폴더 밖 파일(절대 경로), **When** Edit, **Then** 관여하지 않는다(Claude Code의 원래 권한을 따른다). 작업 폴더 안의 심볼릭 링크가 밖을 가리키거나 경로가 `..`로 밖으로 나가면 2번처럼 거부한다(003 US1).
 5. **Given** 사용하기가 꺼짐, **When** 어떤 이벤트든, **Then** 빈 출력이다.
@@ -54,7 +54,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 **Acceptance Scenarios**:
 
-1. **Given** UserPromptSubmit, **When** 프롬프트가 오면, **Then** 세션 요청 기록에 더하고, 처음이면 사용 안내(GUIDE)를, 대기 수정이 있으면 판정별 개수만 맥락으로 넣는다. 지난번과 같으면 아무것도 넣지 않는다.
+1. **Given** UserPromptSubmit, **When** 프롬프트가 오면, **Then** 세션 요청 기록에 더하고, 처음이면 사용 안내(GUIDE)를, 대기 수정(계획, 재등록 필요 대상, 근거 미연결 작업, 도구 계약, 초안)이 있으면 판정별 개수와 상태 조회 안내만 맥락으로 넣는다. 대기 수정이 없으면 다른 세션의 읽기 기록이 있더라도 "이전 읽기" 안내를 포함하지 않고 대기 수정이 없음을 알린다(011). 지난번과 같으면 아무것도 넣지 않는다.
 2. **Given** Read의 PostToolUse, **When** 파일 전체를 잘림 없이 읽었으면, **Then** 그 내용의 버전을 세션 읽기로 기록한다. 부분 읽기는 버전 없이 기록한다.
 3. **Given** `peekit_read_source`의 PostToolUse, **When** 결과가 오면, **Then** 돌려준 uri와 버전을 세션 읽기로 기록한다.
 4. **Given** `peekit_save_plan`/`peekit_save_draft`의 PreToolUse, **When** 호출하면, **Then** 입력의 `request`를 주 세션의 사용자 요청으로 채운다(`updatedInput`, 주 세션 요청이 없으면 입력값 유지). `peekit_save_plan`에는 `session`도 이 세션으로 채운다(`peekit_save_draft`에는 session 인자가 없다). 서브에이전트는 주 세션의 요청을 쓴다. `peekit_save_contract`에는 `session`만 채우고 `request`는 넣지 않는다.
@@ -136,7 +136,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 - **FR-002**: `peekit_hook`은 UI visibility가 `["app"]`이라 모델에게 보이지 않아야 한다.
 - **FR-003**: 훅 대상은 UserPromptSubmit, PostToolUse(`Read|TaskCreate|TaskUpdate|Edit|Write|...peekit_read_source`), PreToolUse(`Edit|Write|Bash|mcp__.*`), PostToolUseFailure(`Edit|Write`)다.
 - **FR-004**: PreToolUse의 처리 실패는 수정이나 실행을 거부해야 한다(fail-safe). `host.answer()`와 `peekit_hook` 진입부는 `OutsideWorkspace` 외 모든 `Exception`을 거부로 변환하고, `hooks/hooks.json`의 `PreToolUse`에는 `"onFailure": "block"`을 두어 MCP 서버 미기동·종료·시간 초과 때도 Claude Code가 실행을 차단하게 한다(010). 비차단 이벤트에는 `"onFailure": "block"`을 두지 않는다.
-- **FR-005**: 훅이 모델에게 넣는 맥락은 판정 코드, 개수, 안내 글만 담고 파일이나 외부 소스의 값을 담지 않아야 한다.
+- **FR-005**: 훅이 모델에게 전달하는 맥락과 거부 사유는 판정 코드, 개수, 안내 글, 그리고 엔진이 정한 거부 문구(`WriteDeniedError`의 고정 문구와 한 줄 대상 경로, `SchemaVersionError`의 재시작 안내)만 포함하고 파일 내용, 외부 소스 값, 일반 예외 원문은 포함하지 않아야 한다(011).
 - **FR-006**: UI는 MCP 서버의 `peekit_status`, `peekit_set_mode`, `peekit_action`(연습은 `peekit_practice`)만 부르고, 판정 규칙을 갖지 않아야 한다.
 - **FR-007**: 연결할 때 서버의 UI 계약 번호가 `CONTRACT`(1)와 다르거나 `modeScope`가 `"session"`이 아니면, 상태를 그리지 않고(연결됨을 보이지 않고) 연결 오류로 표시하며 다시 시도하지 않아야 한다. 연결된 뒤 상태 읽기에서 그런 상태가 오면 상태 읽기를 멈추고 같게 한다(009).
 - **FR-008**: 플러그인 파일(`.claude-plugin/`, `hooks/`, `types/`, `desktop/`)은 배포 패키지(`peekit-checkit` wheel)에 들어가지 않아야 한다.

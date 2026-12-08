@@ -11,7 +11,7 @@ from pathlib import Path
 from ..core.engine import STRENGTH
 from ..core.evidence import OutsideWorkspace, fingerprint
 from .drafts import DraftWorkspace
-from .workspace import SchemaVersionError, Workspace
+from .workspace import SchemaVersionError, Workspace, WriteDeniedError
 
 GUIDE = (
     "PeekIt is on. For a planned file edit, after reading its target (if it exists) and the sources it is based "
@@ -50,7 +50,6 @@ def prompt(work: Workspace, session: str, text: str | None):
     work.add_request(session, text)
     plans = work.resume(adapters=(DraftWorkspace(work.root),))
     previous = work.prompts.get(session)
-    reads = []
     if plans:
         # Only engine-defined codes and counts cross the hook's instruction boundary.
         counts = {code: sum(p["verdict"] == code for p in plans) for code in STRENGTH}
@@ -62,9 +61,8 @@ def prompt(work: Workspace, session: str, text: str | None):
         publish(work, max(plans, key=lambda p: STRENGTH[p["verdict"]]))
     else:
         work.settle()  # Nothing is pending, so the verdict this session showed (a draft's too) is settled.
-        reads = work.previous_reads(session)
-        payload = ("There are prior reads with no registered action. " + LOOKUP) if reads else ""
-    current = fingerprint(json.dumps([plans, reads], ensure_ascii=True).encode())
+        payload = ""
+    current = fingerprint(json.dumps(plans, ensure_ascii=True).encode())
     if previous == current:
         return {}
     work.prompts[session] = current
@@ -183,7 +181,7 @@ def answer(work: Workspace, data: dict, llm=None) -> dict:
     except OutsideWorkspace:
         # Native tools retain their ordinary permissions outside this project.
         return {}
-    except SchemaVersionError as err:
+    except (SchemaVersionError, WriteDeniedError) as err:
         reason = f"PeekIt BLOCK. {err}"
         return deny(reason) if event == "PreToolUse" else context(event, reason)
     except Exception:
