@@ -7,8 +7,8 @@
 - 끌어서 옮기면 작업 폴더별 위치(pos/<열쇠>.json)에 기억한다.
 - 오른쪽 클릭: "이번만 닫기"(이 세션만), "자동으로 띄우지 않기"(모든 세션).
 
-브리지 폴더: Windows 사용자 상태 폴더의 peekit\\desktop (브리지 2판, specs/012-session-bound-pet/contracts/bridge.md).
-상태와 전이는 specs/012-session-bound-pet/state-machine.md의 3, 4절을 따른다.
+브리지 폴더: Windows 사용자 상태 폴더의 peekit\\desktop (브리지 2판, specs/005-desktop-pet/contracts/bridge.md).
+상태와 전이는 specs/004-claude-code-plugin/state-machine.md의 7절을 따른다.
 """
 
 import ctypes
@@ -575,7 +575,7 @@ class WslWatcher:
             self.handle_eof(proc)
 
     def handle_eof(self, proc: subprocess.Popen | None = None) -> None:
-        """감시 셸이 gone 없이 끝났을 때의 RECHECK 전이(state-machine.md 3.2)."""
+        """감시 셸이 gone 없이 끝났을 때의 RECHECK 전이(state-machine.md 7.2)."""
         with self._lock:
             if self._closed:
                 return
@@ -658,7 +658,7 @@ _UNSET = object()
 
 
 class LeaseMonitor:
-    """주인의 생사를 판단하는 순수 감시 객체(state-machine.md 3.1). tkinter 없이 시계를 주입해 시험한다."""
+    """주인의 생사를 판단하는 순수 감시 객체(state-machine.md 7.1). tkinter 없이 시계를 주입해 시험한다."""
 
     def __init__(
         self,
@@ -1521,7 +1521,7 @@ def cleanup_legacy() -> list[int]:
 
 
 def main() -> None:
-    """시작 순서(state-machine.md 3, 4절):
+    """시작 순서(state-machine.md 7, 7.5절):
     인자 해석 -> (--cleanup이면 이전 피킷 정리만) -> --owner 검증 -> 이전 피킷 정리
     -> 감시 스레드 시작(새 박동 + W 확인 전에는 창을 보이지 않음)
     -> (--replace면 숨긴 창 + replacing.<d>.json) -> 주인별 잠금(PeekItPet.<d>)

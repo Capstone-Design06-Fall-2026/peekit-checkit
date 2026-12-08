@@ -418,7 +418,7 @@ class WorkspaceTests(unittest.TestCase):
                 listed = {t.name: t for t in (await client.list_tools()).tools}
                 self.assertEqual(listed[hooks["PreToolUse"][0]["hooks"][0]["tool"]].meta, {"ui": {"visibility": ["app"]}})
                 self.assertTrue(all("ui" not in (t.meta or {}) for name, t in listed.items() if name != "peekit_hook"))
-                # The model sees only the general verification tools (013 contracts/mcp-tools.md).
+                # The model sees only the general verification tools (002 FR-001).
                 self.assertEqual(sorted(listed), sorted([
                     "peekit_hook", "peekit_save_plan", "peekit_read_source", "peekit_status", "peekit_set_mode",
                     "peekit_action", "peekit_save_contract"]))

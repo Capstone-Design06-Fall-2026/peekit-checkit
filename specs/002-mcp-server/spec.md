@@ -4,9 +4,9 @@
 
 **Created**: 2026-12-06
 
-**Status**: Baseline (2026-12-06 구현 기준)
+**Status**: Baseline (0.7.0 구현 기준)
 
-**Input**: 현재 구현 및 의도 정렬 기준 spec(2026-12-09 점검 반영). 대상 코드는 `peekit_checkit/runtime/`(`server.py`, `workspace.py`, `state.py`. 과거 시연용 `drafts.py`는 013에서 없앰)
+**Input**: 현재 구현 및 의도 정렬 기준 spec(2026-12-09 점검 반영). 대상 코드는 `peekit_checkit/runtime/`(`server.py`, `workspace.py`, `state.py`)
 
 ## 개요
 
@@ -56,8 +56,8 @@ revision을 돌려준다.
 
 1. **Given** 대기 계획, **When** `Workspace.begin_write()`에서 대상 파일이 계획 때와 다르면, **Then** BLOCK("수정할 파일이 바뀌었습니다")을 돌려준다.
 2. **Given** 대기 계획, **When** 엔진 판정이 KEEP이 아니면, **Then** 그 판정과 바뀐 곳(`changes`)을 돌려주고 수정을 예약하지 않는다.
-3. **Given** KEEP, **When** `begin_write()`, **Then** 대상에 120초짜리 수정 예약(claim)을 잡는다. 다른 세션이 같은 파일을 예약 중이면 `WriteDeniedError`("다른 세션이 이 파일을 수정 중입니다.", `ValueError` 하위 클래스)다(011).
-4. **Given** 계획 없는 일반 수정, **When** 이 세션이 읽은 뒤 파일이 바뀌었으면, **Then** `WriteDeniedError`("수정하기 전에 현재 파일을 다시 읽어 주세요: <대상>", `ValueError` 하위 클래스)다(011). 수정 요청 ID가 비어 있어도 `WriteDeniedError`다.
+3. **Given** KEEP, **When** `begin_write()`, **Then** 대상에 120초짜리 수정 예약(claim)을 잡는다. 다른 세션이 같은 파일을 예약 중이면 `WriteDeniedError`("다른 세션이 이 파일을 수정 중입니다.", `ValueError` 하위 클래스)다.
+4. **Given** 계획 없는 일반 수정, **When** 이 세션이 읽은 뒤 파일이 바뀌었으면, **Then** `WriteDeniedError`("수정하기 전에 현재 파일을 다시 읽어 주세요: <대상>", `ValueError` 하위 클래스)다. 수정 요청 ID가 비어 있어도 `WriteDeniedError`다.
 5. **Given** 파일 수정이 실제로 진행되어 끝남(KEEP 통과, BLOCK 뒤 사용자 승인·우회 진행 포함), **When** 수정이 완료되면, **Then** 별도의 작업(Task) 완료 표시를 기다리지 않고 그 계획은 대기에서 해제한다(FR-011, 현재 코드 불일치는 #35).
 6. **Given** 수정 성공이나 실패, **When** 어느 경로든, **Then** 수정 성공 시 이 세션의 대상 읽기 기록을 지우고, 성공이든 실패든 예약은 지운다.
 
@@ -90,8 +90,8 @@ revision을 돌려준다.
 
 **Acceptance Scenarios**:
 
-1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 바뀐 위치를 데이터로 돌려준다. 대기 항목이 없을 때 반환하는 `previous_reads`는 보관 기한이 지난 세션과 현재 세션의 읽기를 제외한다(011).
-2. **Given** 대기 계획, **When** `peekit_action("check")`, **Then** 가장 센 판정을 이 세션의 표시 판정으로 두고 상태에 보인다(009).
+1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 바뀐 위치를 데이터로 돌려준다. 대기 항목이 없을 때 반환하는 `previous_reads`는 보관 기한이 지난 세션과 현재 세션의 읽기를 제외한다.
+2. **Given** 대기 계획, **When** `peekit_action("check")`, **Then** 가장 센 판정을 이 세션의 표시 판정으로 두고 상태에 보인다(FR-015).
 3. **Given** 일반 작업(TaskCreate)과 연결된 계획, **When** 작업이 completed이고 그 revision의 기록된 쓰기 버전과 지금 파일이 같으면, **Then** 계획을 닫는다. 작업 상태만으로는 닫지 않는다.
 4. **Given** 근거가 아직 연결되지 않은 작업, **When** 이어 받으면, **Then** "근거가 아직 연결되지 않았습니다" BLOCK으로 보인다.
 5. **Given** 예전 형식(스키마 5 이전)의 대기 계획, **When** 열면, **Then** "peekit_save_plan으로 다시 등록해 주세요" BLOCK이다.
@@ -100,7 +100,7 @@ revision을 돌려준다.
 
 ### User Story 5 - 사용하기를 켜고 끈다 (Priority: P2)
 
-Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 꺼져 있으면 `peekit_status()`(대기 목록 없이)와 `peekit_set_mode`만 동작하고, 나머지 도구는 오류를 내며 훅은 아무것도 하지 않는다. 새 세션은 꺼진 채 시작하고, `/clear` 뒤나 세션 도중 서버가 다시 떠도 그대로다(세션 ID마다 남긴 표시로 이어 감, FR-008). 같은 작업 폴더의 다른 세션에는 영향이 없다.
+Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세션 사용하기 계약](contracts/session-mode.md)). 꺼져 있으면 `peekit_status()`(대기 목록 없이)와 `peekit_set_mode`만 동작하고, 나머지 도구는 오류를 내며 훅은 아무것도 하지 않는다. 새 세션은 꺼진 채 시작하고, `/clear` 뒤나 세션 도중 서버가 다시 떠도 그대로다(세션 ID마다 남긴 표시로 이어 감, FR-008). 같은 작업 폴더의 다른 세션에는 영향이 없다.
 
 **Why this priority**: 받은 프로젝트를 여는 것만으로 PeekIt이 개입하면 안 된다.
 
@@ -117,9 +117,9 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 
 ---
 
-### User Story 6 - (없앰) 지원서 초안 도구
+### User Story 6 - (비어 있음)
 
-과거 특정 도메인 시연용이던 인턴 지원서 초안 도구(`peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`)는 013에서 없앴다. 서버는 작업 폴더의 예전 초안 저장 파일(`drafts.sqlite3`)을 만들거나 읽거나 고치지 않고, 이미 있으면 그대로 둔다. 다른 spec이 US7을 가리키므로 번호는 비워 둔다.
+번호 6은 0.6.x까지 있던 시연용 인턴 지원서 초안 도구(`peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`)의 자리였다. 서버는 이 도구를 내지 않고, 작업 폴더의 예전 초안 저장 파일(`drafts.sqlite3`)을 만들거나 읽거나 고치지 않으며, 이미 있으면 그대로 둔다. 다른 spec이 US7을 가리키므로 번호를 당기지 않는다.
 
 ---
 
@@ -155,7 +155,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 - 같은 내용으로 다시 저장: 파일 계획은 전처리를 다시 돌린 뒤 등록 전체가 같을 때만 revision을 올리지 않는데, 실제 LLM의 등록에는 호출 사용량(소요 시간 포함)이 들어가 사실상 매번 revision이 오른다.
 - 다른 수정이 진행 중(유효한 claim): 계획 저장도 거부한다.
 - 상태 폴더가 작업 폴더 안에 있거나 심볼릭 링크임: 거부한다. 상태 DB에 trigger나 view가 있으면 거부한다.
-- 상태 DB가 더 새 스키마: `SchemaVersionError`(`ValueError` 하위 클래스)로 "작업 기록이 더 새 버전의 피킷에서 저장됐습니다. 이 Claude Code 세션을 재시작해 주세요." 오류를 낸다(010).
+- 상태 DB가 더 새 스키마: `SchemaVersionError`(`ValueError` 하위 클래스)로 "작업 기록이 더 새 버전의 피킷에서 저장됐습니다. 이 Claude Code 세션을 재시작해 주세요." 오류를 낸다.
 - 도구 안에서 난 `ValueError`, `OSError`, `sqlite3.OperationalError`, `LLMError`는 MCP `ToolError`로 돌려준다.
 
 ## Requirements *(mandatory)*
@@ -169,20 +169,20 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 - **FR-005**: 수정 예약은 대상마다 하나다. 120초가 지난 예약은 다른 `begin_write()`가 지우고 새로 잡을 수 있고, 계획 저장은 그 예약을 무시한다(지우지는 않음). 같은 세션과 호출 ID의 재시도는 허용한다. `finish_write()`는 만료 시각을 보지 않으므로, 회수되지 않은 예약이면 120초가 지나도 완료를 받아들인다.
 - **FR-006**: 호스트 세션이 있으면 근거는 그 세션이 완전히 읽은 버전이어야 한다. 같은 revision의 대기 계획에 기록된 근거 버전과 지금 버전이 같으면 예외다. 대상은 이미 있는 파일이고 같은 revision의 대기 계획 기준선과 다를 때만 그 세션이 읽은 버전이어야 한다.
 - **FR-007**: 상태는 사용자 상태 폴더(`%LOCALAPPDATA%\peekit\<작업 폴더 해시>` 또는 `$XDG_STATE_HOME/peekit/<해시>`, 기본 `~/.local/state/peekit/<해시>`)에 두고, 작업 폴더의 파일을 상태로 읽지 않아야 한다.
-- **FR-008**: Claude Code 세션마다 명시적으로 켜야 동작한다. 켜진 동안 서버는 받은 세션 ID와 켤 때의 세션 ID에 사용자 상태 폴더의 `sessions/<세션 ID>` 표시를 남기고(꺼진 동안 지나간 ID에는 남기지 않음), 같은 세션 ID로 다시 뜬 서버는 하루 안의 표시를 보고 켜진 상태로 시작한다. 끄면 그 서버가 남긴 표시를 모두 지운다. 끄기는 DB 없이도 되어야 한다(009 state-machine.md 2).
-- **FR-009**: 작업 상태 DB는 스키마 버전(현재 6)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다. 새 테이블이나 기본값이 있는 열 추가 같은 하위 호환 변경은 스키마 버전을 올리지 않고, 이전 버전과 호환되지 않는 구조 변경일 때만 올린다. 현재 서버보다 높은 스키마를 만나면 `SchemaVersionError`로 세션 재시작을 안내한다(010).
-- **FR-010**: `include_pending` 없이 부른 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 하고, 사용하기가 세션 단위임을 `modeScope: "session"`으로 알린다(009). 부를 때마다 지금 세션 ID의 통로 파일이 없으면 다시 쓴다.
+- **FR-008**: Claude Code 세션마다 명시적으로 켜야 동작한다. 켜진 동안 서버는 받은 세션 ID와 켤 때의 세션 ID에 사용자 상태 폴더의 `sessions/<세션 ID>` 표시를 남기고(꺼진 동안 지나간 ID에는 남기지 않음), 같은 세션 ID로 다시 뜬 서버는 하루 안의 표시를 보고 켜진 상태로 시작한다. 끄면 그 서버가 남긴 표시를 모두 지운다. 끄기는 DB 없이도 되어야 한다. 세부 규칙은 [세션 사용하기 계약](contracts/session-mode.md)과 [상태 머신](../004-claude-code-plugin/state-machine.md) 2절에 있다.
+- **FR-009**: 작업 상태 DB는 스키마 버전(현재 6)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다. 새 테이블이나 기본값이 있는 열 추가 같은 하위 호환 변경은 스키마 버전을 올리지 않고, 이전 버전과 호환되지 않는 구조 변경일 때만 올린다. 현재 서버보다 높은 스키마를 만나면 `SchemaVersionError`로 세션 재시작을 안내한다.
+- **FR-010**: `include_pending` 없이 부른 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 하고, 사용하기가 세션 단위임을 `modeScope: "session"`으로 알린다. 부를 때마다 지금 세션 ID의 통로 파일이 없으면 다시 쓴다.
 - **FR-011**: 계획과 도구 계약은 어떤 경로로든(KEEP 통과, BLOCK 뒤 사용자 승인·우회 진행 포함) 해당 수정·행동이 실제로 진행되어 끝나면 더 이상 관여하지 않고 대기에서 해제해야 한다(작업 삭제·완료 포함, #35).
 - **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다.
-- **FR-017**: 세션별 읽기 기록(`reads`)과 사용자 요청 기록(`settings`의 `request:<세션>`)은 서브에이전트를 포함해 마지막 활동 시각(`session_activity`)을 기록하고, 24시간(`SESSION_TTL`) 동안 활동이 없으면 자동으로 정리해야 한다(서버 시작 시와 세션 기록 시 1시간 간격). 정리는 대기 계획, 도구 계약, 근거 미연결 작업, 재등록 필요 대상, 초안을 삭제하지 않으며, 상태 DB가 없는 작업 폴더에 빈 DB를 새로 생성하지 않아야 한다. 기존 스키마 6 DB의 `prompt:*` 잔재는 즉시 삭제하고 미추적 기존 세션 기록에는 정리 시점 기준의 보관 기한을 부여한다(011).
+- **FR-017**: 세션별 읽기 기록(`reads`)과 사용자 요청 기록(`settings`의 `request:<세션>`)은 서브에이전트를 포함해 마지막 활동 시각(`session_activity`)을 기록하고, 24시간(`SESSION_TTL`) 동안 활동이 없으면 자동으로 정리해야 한다(서버 시작 시와 세션 기록 시 1시간 간격). 정리는 대기 계획, 도구 계약, 근거 미연결 작업, 재등록 필요 대상을 삭제하지 않으며, 상태 DB가 없는 작업 폴더에 빈 DB를 새로 생성하지 않아야 한다. 기존 스키마 6 DB의 `prompt:*` 잔재는 즉시 삭제하고 미추적 기존 세션 기록에는 정리 시점 기준의 보관 기한을 부여한다.
 - **FR-013**: `peekit_save_contract`는 행동 대상마다 계약 목록과 기준선을 저장하고, 대기 중인 계약은 대상마다 하나다.
 - **FR-014**: Bash나 외부 MCP 도구의 실행 직전 검사는 그 호출에 해당하는 대기 계약만 검사하고, 해당 여부를 정하지 못하면 모든 대기 계약을 검사해야 한다. 위반이 있으면 BLOCK이다.
-- **FR-015**: 화면에 보일 판정(`peekit_status`의 `verdict`)은 이 세션의 훅 거부, 메시지 때의 재판정, `peekit_action("check")`에서 나온 것만이다. 그 대상의 수정이 성공하거나, 메시지 때 대기 항목이 없거나, `check`에 대기 항목이 없거나, 훅의 세션 ID가 바뀌면(`/clear`, `/resume`) 지운다. 저장하지 않으므로 세션을 넘어 남지 않는다(009).
-- **FR-016**: 서버 정보의 버전은 설치된 패키지 버전이어야 한다(009).
+- **FR-015**: 화면에 보일 판정(`peekit_status`의 `verdict`)은 이 세션의 훅 거부, 메시지 때의 재판정, `peekit_action("check")`에서 나온 것만이다. 그 대상의 수정이 성공하거나, 메시지 때 대기 항목이 없거나, `check`에 대기 항목이 없거나, 훅의 세션 ID가 바뀌면(`/clear`, `/resume`) 지운다. 저장하지 않으므로 세션을 넘어 남지 않는다.
+- **FR-016**: 서버 정보의 버전은 설치된 패키지 버전이어야 한다.
 
 ### Key Entities
 
-- **Workspace**: 작업 폴더 하나의 상태. 테이블 `plans`(대상별 대기 계획, revision, 기준선, 등록), `reads`(세션별 읽은 버전), `claims`(수정 예약), `tasks`(일반 작업과 계획 연결), `writes`(쓴 버전), `contracts`(행동 대상별 도구 계약과 기준선, revision, 대기 여부), `gaps`(다시 등록해야 하는 대상), `settings`(요청 기록), `session_activity`(세션별 마지막 활동 시각, 011). 세션 값: 사용하기 `on`(세션 표시 파일로 이어짐), 받은 세션 ID, 표시 판정 `shown`, 세션별 마지막 안내 글(셋은 저장하지 않음).
+- **Workspace**: 작업 폴더 하나의 상태. 테이블 `plans`(대상별 대기 계획, revision, 기준선, 등록), `reads`(세션별 읽은 버전), `claims`(수정 예약), `tasks`(일반 작업과 계획 연결), `writes`(쓴 버전), `contracts`(행동 대상별 도구 계약과 기준선, revision, 대기 여부), `gaps`(다시 등록해야 하는 대상), `settings`(요청 기록), `session_activity`(세션별 마지막 활동 시각). 세션 값: 사용하기 `on`(세션 표시 파일로 이어짐), 받은 세션 ID, 표시 판정 `shown`, 세션별 마지막 안내 글(셋은 저장하지 않음).
 - **Plan**: 대상 파일, revision, 제목, 대상 기준선 버전, 엔진 등록(001), 대기 여부.
 - **Contract 기록**: 행동 대상(명령이나 도구 이름), revision, 제목, 계약 목록(001의 ToolContract), 저장 시점 기준선, 대기 여부.
 - **ProjectState**: 작업 폴더 경로 해시로 정한 사용자 상태 폴더.
@@ -203,7 +203,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 
 ## 알려진 불일치
 
-- **지난 판정 목록이 늘 비어 있음 (FR-010)**: 상태의 `history`는 UI 계약의 칸이라 남아 있지만, 이것을 채우던 초안 도구가 013에서 사라져 늘 `[]`이다. 파일 계획과 계약의 판정으로 채우는 일은 아직 없다.
+- **지난 판정 목록이 늘 비어 있음 (FR-010)**: 상태의 `history`는 UI 계약의 칸이라 남아 있지만, 이것을 채우던 초안 도구가 0.7.0에서 사라져 늘 `[]`이다. 파일 계획과 계약의 판정으로 채우는 일은 아직 없다.
 - **실행 완료된 계획·계약이 대기에서 풀리지 않음 (FR-011, US2, US7, #35)**: 현재 Claude Code 훅 경로는 `finish_write(complete=False)`로 동작해 파일을 성공 수정해도 `TaskUpdate(completed)`가 없으면 계획이 대기로 남는다. 도구 계약도 `task_id` 없이 저장하거나 실행이 끝나도 해제 경로가 없어 계속 남아 무관한 호출까지 막을 수 있다.
 - **에이전트 비종속(constitution II)의 빈틈 (#36)**: 수정 직전 검사(`begin_write`/`finish_write`), 계약 실행 직전 검사(`check_contracts`), 세션 읽기 기록, 사용자 요청 채우기는 지금 Claude Code 훅(004)으로만 불린다. Codex, Antigravity 같은 다른 에이전트가 수정·실행 직전에 부를 수 있는 MCP 도구가 아직 없고, `CLAUDE_PROJECT_DIR` 환경변수에 기댄다.
 - **전처리 예외로 계획이 저장되지 않음 (FR-002 위반, #36)**: 001의 "전처리의 잡히지 않는 예외"가 나면 `save_plan`이 `checkpoint()` 전에 오류로 끝나 BLOCK 계획이 남지 않는다. 그 대상에 이미 대기 계획이 없으면 수정은 일반 수정 경로로 간다.

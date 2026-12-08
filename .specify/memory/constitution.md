@@ -79,10 +79,12 @@ PeekIt CheckIt은 AI 에이전트가 계획한 시점과 실행하는 시점 사
 
 ## 개발 흐름
 
-- 기능은 SpecKit 흐름(specify → plan → tasks → implement)으로 정의하고 개발한다. 에이전트마다 명령 표기가
-  다르다(Claude Code `/speckit-plan`, Codex `$speckit-plan`).
-- `specs/001`~`specs/006`은 2026-12-06 시점의 구현을 적은 기준 spec이다. 기존 기능을 바꾸면 해당 기준 spec도
-  함께 고친다.
+- `specs/` 아래 폴더 하나는 기능 하나의 기준 spec이다. 기준 spec은 그 기능의 지금 동작만 적고, 작업 이력은 git과
+  `CHANGELOG.md`에 남긴다.
+- 새 기능은 SpecKit 흐름(specify → plan → tasks → implement)으로 정의하고 개발한다. 그 흐름이 만든
+  `specs/NNN-이름/`이 그 기능의 기준 spec이 된다. 에이전트마다 명령 표기가 다르다(Claude Code `/speckit-plan`,
+  Codex `$speckit-plan`).
+- 기존 기능의 변경과 제거는 새 spec을 만들지 않는다. 그 기능의 기준 spec을 먼저 고친 뒤 구현한다.
 - spec과 코드가 어긋난 곳은 spec의 "알려진 불일치"에 적고, 고치는 일은 별도 작업으로 한다.
 - PR은 주제마다 나눈다. 요청에 없던 수정은 같은 PR에 섞지 않는다.
 - constitution이나 spec의 변경과 그것을 구현하는 코드 변경은 같은 주제이므로 같은 PR에 담을 수 있다.
@@ -97,4 +99,4 @@ PeekIt CheckIt은 AI 에이전트가 계획한 시점과 실행하는 시점 사
 - 버전은 semantic versioning을 따른다. 원칙을 없애거나 뜻을 바꾸면 MAJOR, 원칙이나 절을 더하면 MINOR, 문구만
   다듬으면 PATCH를 올린다.
 
-**Version**: 0.3.0 | **Ratified**: 2026-12-06 | **Last Amended**: 2026-12-09
+**Version**: 0.4.0 | **Ratified**: 2026-12-06 | **Last Amended**: 2026-12-09

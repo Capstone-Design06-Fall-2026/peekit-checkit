@@ -6,7 +6,7 @@ import { T } from './copy'
 import type { Mood } from './sprite'
 
 export const CONTRACT = 1
-// 사용하기가 세션 단위인 서버만 이 값을 준다 (009). 0.4.0 서버는 같은 약속 번호지만 작업 폴더 단위다
+// 사용하기가 세션 단위인 서버만 이 값을 준다 (002 US5). 0.4.0 서버는 같은 약속 번호지만 작업 폴더 단위다
 export const MODE_SCOPE = 'session'
 
 export const TOOLS = {

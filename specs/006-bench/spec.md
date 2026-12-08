@@ -118,7 +118,7 @@
 - API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다. 단 HTTP 400, 401, 403, 404는 다시 해도 안 되는 오류로 보고 벤치 실행 전체를 멈춘다(`fatal`).
 - 폭주: 에이전트 시도 한 번의 대화 턴을 `--max-turns`(기본 40)로 자른다. SDK 자체 재시도(`max_retries=8`)와 `--retries`의 새 시도는 이 상한에 들어가지 않으므로 실제 API 요청 수의 상한은 아니다.
 - tiktoken이 없으면 토큰 수를 UTF-8 바이트 수 / 3으로 어림하고 기록에 그 사실을 남긴다. 인코딩 파일은 `tokenizer/`에 함께 둔다.
-- 없는 방법이나 제공자: `--methods`에 1~5 밖의 값이 오면 실행 전에 오류로 끝나고, `--provider`는 `anthropic`, `openai`만 받는다(예전 방법 6과 BAZE 제공자는 013에서 없앰).
+- 없는 방법이나 제공자: `--methods`에 1~5 밖의 값이 오면 실행 전에 오류로 끝나고, `--provider`는 `anthropic`, `openai`만 받는다(예전 방법 6과 BAZE 제공자는 0.7.0에서 없앰).
 - 예전 실행 기록: 방법 6이 섞인 `runs.jsonl`도 `summarize.py`가 오류 없이 읽고, 이름표가 없는 방법은 번호로 보인다.
 
 ## Requirements *(mandatory)*
