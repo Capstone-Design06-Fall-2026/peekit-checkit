@@ -1,5 +1,6 @@
 """The core pipeline with a fake internal model: preprocessing output in, Peek/Check verdicts out."""
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -125,6 +126,38 @@ def test_register_rejects_rules_that_do_not_fit_the_plan():
     assert any("조건을 만족하지 않음" in e for e in errors)
     assert any("/fields/price" in e for e in errors)
     assert engine.check(reg, registry(monday))["verdict"] == "BLOCK"
+
+
+class _Timeout(SourceRegistry):
+    """A provider failing with an exception no source contract names (gh running past its time limit)."""
+
+    def peek(self, uri):
+        raise subprocess.TimeoutExpired(["gh"], 30)
+
+
+class _Broken(SourceRegistry):
+    def read(self, uri):
+        raise RuntimeError("boom")
+
+
+def test_any_exception_while_checking_blocks():
+    peek = engine.check(registered(), _Timeout([EverydaySource(World(TASK))]))
+    assert peek["verdict"] == "BLOCK" and "확인할 수 없음" in peek["findings"][0]["text"]
+    changed = engine.check(registered(), _Broken([EverydaySource(World.for_case(TASK, 4))]))
+    assert changed["verdict"] == "BLOCK" and any("boom" in f["text"] for f in changed["findings"])
+
+
+def test_unreadable_candidate_collection_is_asked_again_then_blocks():
+    wrong = json.loads(json.dumps(SPEC))
+    wrong["choices"][0]["collection"] = collection_uri("nope")
+    monday = World(TASK)
+    inp = PlanInput(request=TASK["request"], plan=PLAN, observed=observed(monday))
+    fixed = FakeLLM(wrong, SPEC)
+    assert preprocess(inp, registry(monday), fixed).ok
+    assert "<problems>" in fixed.prompts[1]
+    out = preprocess(inp, registry(monday), FakeLLM(wrong, wrong))
+    assert not out.ok and out.errors
+    assert engine.check(out.registration, registry(monday))["verdict"] == "BLOCK"
 
 
 def test_absent_contract_path_no_record_has_is_flagged():

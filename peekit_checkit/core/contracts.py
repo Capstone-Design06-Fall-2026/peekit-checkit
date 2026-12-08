@@ -123,7 +123,7 @@ def check(registry: SourceRegistry, contracts: Sequence[ToolContract],
                 why = "계약을 확인할 근거가 사라졌습니다."
             elif not (base and base["held"] and peek.status == "ok" and peek.version == base["version"]):
                 why = _violation(contract, sources.read(contract.uri), base["value"] if base else None)
-        except (OSError, ValueError, RecursionError) as exc:
+        except Exception as exc:  # A contract that cannot be checked blocks (fail-safe).
             why = str(exc)
         if why:
             change = {"verdict": "BLOCK", "path": contract.uri, "contract": contract.type, "reason": why}

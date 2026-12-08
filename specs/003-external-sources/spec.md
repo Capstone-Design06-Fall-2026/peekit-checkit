@@ -109,7 +109,7 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 - HTTP(S)나 WebDAV 응답이 10 MiB를 넘음: 오류. GitHub 응답에는 크기 상한이 없다.
 - WebDAV는 Peek에서 PROPFIND의 `getetag`를, Read에서 GET의 `ETag`(없으면 본문 지문)를 버전으로 쓴다. 둘이 다른 서버에서는 매번 다시 읽는다.
 - HEAD와 GET의 버전 헤더가 다름(예: HEAD가 ETag를 빼먹음): 등록 버전은 GET의 첫 버전(ETag 우선)이다. HEAD 버전과 다르면 매번 바뀐 것으로 보고 다시 읽는다. 판정은 맞고 비용만 는다.
-- gh CLI가 없거나 실패: 오류. gh가 HTTP 상태와 함께 실패하면 그 응답을 해석한다.
+- gh CLI가 없거나 실패하거나 30초 안에 끝나지 않음: 오류(`ValueError`). gh가 HTTP 상태와 함께 실패하면 그 응답을 해석한다.
 - GitHub 경로에 `..`이나 허용하지 않는 문자: 오류.
 - 모르는 스킴: "지원하지 않는 소스 스킴" 오류.
 - Observe: 부분 읽기나 내용이 다르면 버전을 기록하지 않는다(`None`). 비교 방식은 제공자마다 다르다. HTTP는 CRLF와 끝 줄바꿈 차이를, GitHub과 WebDAV는 앞뒤 공백 차이를 무시한다. WebDAV는 JSON으로 바꾸기 전의 원본 `.ics`와 비교한다.
@@ -149,7 +149,6 @@ WebDAV의 `.ics`는 VEVENT를 `{"events": [{"uid", "dtstart", ...}]}` JSON으로
 ## 알려진 불일치
 
 - **외부는 수정 대상이 아님**: `gh`나 MCP 도구로 외부에 직접 쓰는 행동을 수정 대상(target)으로 받지 않는다. 의도된 범위이며 결함이 아니다. 에이전트가 그 행동에 도구 계약을 저장했으면 실행 직전에 계약만 검사한다(002 US7).
-- **gh 시간 초과가 코어에서 BLOCK이 되지 않음 (#36)**: `gh`가 30초를 넘기면 `subprocess.TimeoutExpired`가 나는데, 코어 엔진이 이 예외를 잡지 않는다(001 알려진 불일치; 훅 어댑터는 이 예외를 거부로 바꾼다, 004 FR-004).
-- **GitHub 응답 크기 상한 없음 (#36)**: gh의 표준 출력을 전부 받아 그대로 스냅숏에 넣는다(HTTP/WebDAV는 10 MiB 제한).
-- **쓰이지 않는 버전 목록 (#36)**: `HttpSource.read()`가 `metadata["versions"]`에 모든 버전 헤더를 남기지만, 엔진은 이것으로 HEAD 버전과 대조하지 않는다. HEAD와 GET의 헤더가 다른 서버에서는 Peek의 이점이 사라진다.
-- **Observe의 쓰임 (#36)**: 외부 소스의 `observe`는 제공자마다 비교 규칙이 다르게 구현되어 있지만, 런타임은 외부 소스를 `peekit_read_source`의 결과 버전으로만 기록한다(004의 훅). 일반 Read 도구로 읽은 외부 내용은 근거로 받지 않는다.
+- **GitHub 응답 크기 상한 없음**: gh의 표준 출력을 전부 받아 그대로 스냅숏에 넣는다(HTTP/WebDAV는 10 MiB 제한).
+- **쓰이지 않는 버전 목록**: `HttpSource.read()`가 `metadata["versions"]`에 모든 버전 헤더를 남기지만, 엔진은 이것으로 HEAD 버전과 대조하지 않는다. HEAD와 GET의 헤더가 다른 서버에서는 Peek의 이점이 사라진다.
+- **Observe의 쓰임**: 외부 소스의 `observe`는 제공자마다 비교 규칙이 다르게 구현되어 있지만, 런타임은 외부 소스를 `peekit_read_source`의 결과 버전으로만 기록한다(004의 훅). 일반 Read 도구로 읽은 외부 내용은 근거로 받지 않는다.

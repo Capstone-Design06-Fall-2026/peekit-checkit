@@ -1,6 +1,7 @@
 """Tool contracts (equals / unchanged / absent) checked against registered sources and runtime PreToolUse hooks."""
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,6 +87,17 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             contracts.check(self.registry, rules, [None])
 
+    def test_any_exception_while_checking_blocks(self):
+        rule = ToolContract("equals", "posting.json", "/status", "모집 중")
+        baseline = contracts.capture(self.registry, [rule])
+
+        def timeout(uri):
+            raise subprocess.TimeoutExpired(["gh"], 30)
+
+        self.registry.peek = timeout
+        result = contracts.check(self.registry, [rule], baseline)
+        self.assertEqual(result["verdict"], "BLOCK")
+
 
 class RuntimeContractTests(unittest.TestCase):
     """The PreToolUse hook on Bash and external MCP calls: the internal model picks the saved targets a call
@@ -107,6 +119,50 @@ class RuntimeContractTests(unittest.TestCase):
         data = dict(hook_event_name="PreToolUse", cwd=str(self.root), session_id="s", tool_use_id="call",
                     tool_name=tool, tool_input=args or {"command": "git -C repo push origin main"})
         return host.handle(self.work, data, llm).get("hookSpecificOutput", {})
+
+    def done(self, event="PostToolUse", tool="Bash", response=None):
+        data = dict(hook_event_name=event, cwd=str(self.root), session_id="s", tool_use_id="call",
+                    tool_name=tool, tool_input={"command": "git -C repo push origin main"},
+                    tool_response=response or {"stdout": "", "stderr": "", "interrupted": False})
+        self.assertEqual(host.handle(self.work, data, None), {})
+
+    def pending(self):
+        return [(p["target"], p["revision"]) for p in self.work.resume()]
+
+    def test_a_checked_call_that_succeeds_releases_its_contract(self):
+        llm = FakeLLM({"targets": ["git push"]})
+        for failed in ({"event": "PostToolUseFailure"}, {"response": {"interrupted": True}}):
+            self.assertEqual(self.hook(llm), {})
+            self.done(**failed)
+            self.assertEqual(self.pending(), [("git push", 1)])
+        self.assertEqual(self.hook(llm), {})
+        self.done()
+        self.assertEqual(self.pending(), [])
+        # The push happened; its contract no longer guards later calls.
+        self.status("마감")
+        self.assertEqual(self.hook(llm), {})
+        self.assertEqual(len(llm.prompts), 3)
+
+    def test_an_unpicked_call_or_a_contract_saved_again_stays_pending(self):
+        self.assertEqual(self.hook(FakeLLM(LLMError("API 오류"))), {})
+        self.done()
+        self.assertEqual(self.hook(FakeLLM({"targets": []}), args={"command": "git status"}), {})
+        self.done()
+        self.assertEqual(self.pending(), [("git push", 1)])
+        self.assertEqual(self.hook(FakeLLM({"targets": ["git push"]})), {})
+        self.work.save_contracts("git push", [OPEN], action="다시 저장한 조건", revision=1)
+        self.done()
+        self.assertEqual(self.pending(), [("git push", 2)])
+
+    def test_powershell_and_external_mcp_calls_are_checked_and_released(self):
+        llm = FakeLLM({"targets": ["git push"]})
+        self.status("마감")
+        out = self.hook(llm, "PowerShell", {"command": "git push origin main"})
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.status("모집 중")
+        self.assertEqual(self.hook(llm, "mcp__github__create_pull_request", {"title": "지원서"}), {})
+        self.done(tool="mcp__github__create_pull_request", response={"content": []})
+        self.assertEqual(self.pending(), [])
 
     def test_a_call_the_model_picks_is_blocked_when_its_contract_breaks(self):
         llm = FakeLLM({"targets": ["git push"]})

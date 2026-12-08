@@ -16,13 +16,17 @@ from .sources import PeekResult, SourceSnapshot
 PREFIX = "github://"
 PATH_RE = re.compile(r"[A-Za-z0-9._~/%=&?,+-]+")
 Runner = Callable[[list[str]], tuple[int, bytes]]
+TIMEOUT = 30  # seconds
 
 
 def run_gh(args: list[str]) -> tuple[int, bytes]:
     gh = shutil.which("gh")
     if gh is None:
         raise ValueError("GitHub 근거를 확인하려면 gh CLI가 필요합니다.")
-    done = subprocess.run([gh, *args], capture_output=True, timeout=30)
+    try:
+        done = subprocess.run([gh, *args], capture_output=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"gh CLI가 {TIMEOUT}초 안에 끝나지 않았습니다.") from exc
     if done.returncode != 0 and not done.stdout.lstrip().startswith(b"HTTP/"):
         detail = (done.stderr or done.stdout).decode("utf-8", "replace").strip()
         raise ValueError(f"gh CLI 실행에 실패했습니다: {detail}" if detail

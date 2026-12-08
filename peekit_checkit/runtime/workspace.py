@@ -25,6 +25,7 @@ from .state import MARK_REFRESH, ProjectState, SessionMarks
 SCHEMA = 6
 SESSION_TTL = 24 * 60 * 60   # per-session reads and request histories expire after a day of inactivity
 SWEEP_INTERVAL = 60 * 60     # periodic in-process session cleanup runs at most this often
+CALL_MEMORY = 64             # checked calls remembered until they finish; older ones are forgotten (never released)
 
 
 class SchemaVersionError(ValueError):
@@ -106,6 +107,8 @@ class Workspace:
         self.shown: dict | None = None
         self._seq = 0
         self.prompts: dict[str, str] = {}
+        # (session, call id) -> {contract target: revision} the pre-call check picked, until the call finishes.
+        self.calls: dict[tuple[str, str], dict[str, int]] = {}
         self.marks = marks
         self.current_session = ""  # the session id this process served last
         self.seen: set[str] = set()  # session ids this process has served
@@ -544,10 +547,11 @@ class Workspace:
         return {"kind": "contract", "target": row["target"], "revision": row["revision"],
                 "action": row["label"], "verdict": result["verdict"], "changes": result["changes"]}
 
-    def check_contracts(self, llm, call: dict) -> dict | None:
-        """Right before a Bash or external MCP call. The internal model picks which saved contract targets this
+    def check_contracts(self, llm, call: dict, *, session: str = "", call_id: str = "") -> dict | None:
+        """Right before a shell or external MCP call. The internal model picks which saved contract targets this
         call is, and only their contracts are checked. Without an answer every saved contract is checked: a
-        contract that still holds lets the call through anyway. Returns the first BLOCK, or None."""
+        contract that still holds lets the call through anyway. Returns the first BLOCK, or None.
+        A call that passes with picked targets is remembered under (session, call_id) for finish_action."""
         if not self.db_file.exists():
             return None
         with self._db() as db:
@@ -557,12 +561,14 @@ class Workspace:
             return None
         targets = [row["target"] for row in rows]
         picked = set(targets)
+        answered = False
         if llm is not None:
             prompt = json.dumps({"call": call, "targets": targets}, ensure_ascii=False)
             try:
                 answer, _ = llm.structured(MATCH_SYSTEM, prompt, MATCH_SCHEMA)
                 if isinstance(answer.get("targets"), list):
                     picked = set(answer["targets"])
+                    answered = True
             except LLMError:
                 pass
         for row in rows:
@@ -570,7 +576,26 @@ class Workspace:
                 checked = self._check_contract_row(row)
                 if checked["verdict"] != "KEEP":
                     return checked
+        # Only a call the model tied to targets can finish them. Without an answer nothing is released.
+        chosen = {row["target"]: row["revision"] for row in rows if row["target"] in picked}
+        if answered and chosen and session and call_id:
+            self.calls.pop((session, call_id), None)
+            self.calls[(session, call_id)] = chosen
+            while len(self.calls) > CALL_MEMORY:
+                del self.calls[next(iter(self.calls))]
         return None
+
+    def finish_action(self, session: str, call_id: str, success: bool):
+        """A checked shell or MCP call ended. On success, the contracts it was checked against are done. A
+        contract saved again since the check (a new revision) stays pending."""
+        chosen = self.calls.pop((session, call_id), None)
+        if not success or not chosen:
+            return
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for target, revision in chosen.items():
+                db.execute("UPDATE contracts SET pending=0 WHERE target=? AND revision=? AND pending=1",
+                           (target, revision))
 
     def resume(self) -> list[dict]:
         """Check pending file plans, evidence gaps, unbound tasks, and tool contracts."""
@@ -622,7 +647,9 @@ class Workspace:
 
     def finish_write(self, session: str, call_id: str, success: bool, *, complete: bool = True,
                      content: str | None = None):
-        """SDK callers may confirm the action. Native hooks wait for the matching task completion."""
+        """SDK callers may confirm the action. Native hooks record what they wrote: a plan tied to a task waits
+        for that task's completion (one task may edit the file in several steps); a plan with no task has
+        nothing else to finish it, so its successful edit does."""
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             claim = db.execute("SELECT target,revision FROM claims WHERE session=? AND call_id=?",
@@ -636,6 +663,8 @@ class Workspace:
                         if version is not None:
                             db.execute("UPDATE plans SET baseline=? WHERE target=? AND revision=?", (version, *claim))
                             db.execute("INSERT OR REPLACE INTO writes VALUES (?,?,?,?)", (*claim, session, version))
+                        if not db.execute("SELECT 1 FROM tasks WHERE target=? AND revision=?", tuple(claim)).fetchone():
+                            db.execute("UPDATE plans SET pending=0 WHERE target=? AND revision=?", tuple(claim))
                     db.execute("DELETE FROM reads WHERE session=? AND path=?", (session, claim["target"]))
                     if self.shown and self.shown["result"].get("target") == claim["target"]:
                         self.settle()

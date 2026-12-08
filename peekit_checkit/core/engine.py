@@ -395,7 +395,11 @@ def register(spec: dict, plan: dict, registry: SourceRegistry, observed: Sequenc
         ok, fails = satisfies(item, c["conditions"], today)
         if not ok:
             errors.append(f"choices[{slot}]: 계획이 고른 항목이 조건을 만족하지 않음: {'; '.join(fails)}")
-        coll = get(sources.doc(c["collection"]["source"]), c["collection"]["path"])
+        try:
+            coll = get(sources.doc(c["collection"]["source"]), c["collection"]["path"])
+        except (OSError, ValueError) as exc:
+            errors.append(f"choices[{slot}].collection 소스를 읽을 수 없음: {c['collection']['source']} ({exc})")
+            continue
         if not elements(coll):
             errors.append(f"choices[{slot}].collection이 항목 목록이 아님: {c['collection']['source']}{c['collection']['path']}")
         if c["rank"]["order"] != "none" and not is_num(get(item, c["rank"]["path"])) \
@@ -611,7 +615,7 @@ def check(registration: dict, registry: SourceRegistry, *, today: str | None = N
     for uri, version in versions.items():
         try:
             peek = sources.peek(uri)
-        except (OSError, ValueError) as exc:
+        except Exception as exc:  # Whatever a provider raises, an unreadable source blocks (fail-safe).
             changed.add(uri)
             note("BLOCK", f"{uri}: 확인할 수 없음 ({exc})", uri)
             continue
@@ -627,7 +631,7 @@ def check(registration: dict, registry: SourceRegistry, *, today: str | None = N
 
     try:
         return _check(spec, base, steps, view, changed, missing, today, findings, note, action, versions)
-    except (OSError, ValueError, RecursionError) as exc:
+    except Exception as exc:  # A check that cannot finish never lets the action through.
         note("BLOCK", f"확인 중 오류: {exc}")
         return _result(findings, len(versions), sorted(changed), [])
 

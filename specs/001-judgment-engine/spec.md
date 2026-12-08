@@ -123,7 +123,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 **Acceptance Scenarios**:
 
 1. **Given** 첫 답이 소스와 맞지 않음, **When** `preprocess()`, **Then** 문제 목록을 붙여 다시 묻고(기본 2회), 맞는 답이면 등록한다.
-2. **Given** 두 번 다 실패하거나 LLM 호출이 실패함(키 없음 포함), **When** `preprocess()`, **Then** 예외 없이 `invalid` 등록을 돌려주고, 그 등록의 `check()`는 "전처리 실패" BLOCK이다.
+2. **Given** 두 번 다 실패하거나 LLM 호출이 실패함(키 없음 포함), **When** `preprocess()`, **Then** 예외 없이 `invalid` 등록을 돌려주고, 그 등록의 `check()`는 "전처리 실패" BLOCK이다. 등록 중 소스를 읽다 난 예외(예: 답이 가리킨 후보 목록 `collection` 파일이 없거나 해석할 수 없음)도 등록 오류로 보고 다시 묻는다.
 3. **Given** 경고만 있는 답, **When** 경고를 붙여 다시 묻고 그 답도 오류가 없으면, **Then** 경고 수와 상관없이 오류 없는 마지막 답을 경고와 함께 등록한다.
 4. **Given** 서로를 무력화하는 규칙(choice 조건을 계약으로 반복, 바인딩한 필드를 watch, == 조건, 계약으로 고정, choice의 후보 목록을 watch), **When** 등록하면, **Then** 오류로 거부해 다시 받는다.
 
@@ -134,7 +134,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - 소스를 읽을 수 없음(Peek 예외): 그 소스는 바뀐 것으로 보고 BLOCK.
 - 소스가 사라짐(`missing`): 그 소스에 기댄 조건, watch, 계약, 바인딩은 BLOCK. 고른 항목의 소스가 사라지면 후보를 찾는다.
 - 버전이 없는 소스(`versionless`): 매번 바뀐 것으로 보고 다시 읽는다.
-- 검사 중 예외(`OSError`, `ValueError`, `RecursionError`): BLOCK.
+- 검사 중 예외(Peek, 다시 읽기, 규칙 계산에서 난 모든 `Exception`): BLOCK. 도구 계약의 검사(`contracts.check`)도 같다.
 - 등록 시점에 이미 조건이 깨졌거나, 계획에 없는 단계나 인자를 가리키거나, 한 인자에 바인딩이 둘 이상: 등록 오류.
 - 소스 내용의 기본 fallback은 텍스트 줄 범위 diff(`linediff.py`)이며, 그 앞단에서 JSON 등 구조화 형식 파서가 먼저 처리된다. UTF-8이 아니면 내용의 digest로 다룬다.
 - LLM에 보이는 소스는 목록 20개, 글 20000자에서 자른다.
@@ -183,11 +183,9 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 ## 알려진 불일치
 
-- **잡히지 않는 예외 (FR-007 위반, #36)**: `check()`는 `OSError`, `ValueError`, `RecursionError`만 BLOCK으로 바꾼다. GitHub 제공자의 `gh` 호출이 30초를 넘기면 나는 `subprocess.TimeoutExpired`는 여기에 해당하지 않아 BLOCK 결과 대신 예외가 호출자에게 그대로 올라간다.
-- **전처리의 잡히지 않는 예외 (FR-010 위반, #36)**: `register()`는 `choices[].collection` 소스를 미리 읽는 목록(`_sources_of`)에 넣지 않고, 항목 확인 중에 예외 처리 없이 읽는다. 내부 LLM이 형식은 맞지만 없는 파일이나 해석할 수 없는 문서를 collection으로 내면 `OSError`/`ValueError`가 `preprocess()` 밖으로 올라간다. 다시 묻지도, `invalid` 등록을 돌려주지도 않는다(002의 계획 저장도 실패한다).
 - **예산 초과의 후보 찾기**: 예산을 넘으면 소스가 바뀐 예산 항목의 슬롯에서만 후보를 찾는다. 고정 항목이 올라 넘었거나, 바뀌지 않은 다른 슬롯에만 예산 안의 후보가 있으면 후보가 있어도 BLOCK이다. 또 예산 항목의 필드가 사라지거나 숫자가 아니게 되면 총액을 계산하지 못해 예산 검사를 건너뛴다(다른 규칙이 그 필드를 보지 않으면 KEEP).
 - **`reread`의 뜻**: `reread`는 실제로 읽은 목록이 아니라 바뀐 것으로 본 등록 소스 목록이다. Peek이 실패하거나 사라져 읽지 않은 소스도 들어가고, 후보를 찾느라 읽은 등록 외 컬렉션은 빠진다.
-- **fail-safe 2, 3번 미구현 (#36)**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드가 코어와 런타임 어디에도 없다. 지금은 매 검사가 독립이다.
+- **fail-safe 2, 3번**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드는 없다. 매 검사가 독립이다. 2번은 등록 검증이 대신 맡는다. 다시 저장한 계획이 고른 항목이 조건을 어기거나 조건이 저장 시점에 이미 깨져 있으면 등록 오류라 BLOCK이다. 저장 뒤 근거가 또 바뀌어 나는 REPLAN은 새 변화로 보고 따로 막지 않는다. 3번은 막는 것이 없다.
 - **compare-and-execute**: 정의에서는 KEEP일 때 검증한 버전을 함께 보내 실행한다. 지금 엔진은 판정만 내고, 실행 쪽 버전 대조는 런타임의 파일 기준선 확인(002)에만 있다.
 - **계약 구현이 둘이다**: `contracts.py`의 `ToolContract`/`capture`/`check`는 런타임의 `peekit_save_contract`와 Bash, 외부 MCP 실행 직전 검사(002 US7)만 쓰고 벤치는 쓰지 않는다. 계획(`peekit_save_plan`)의 판정은 전처리가 만든 `spec.contracts`로 한다.
 - **없는 문서 참조**: `contracts.py` docstring이 가리키는 "world.py"는 레포에 없다(예전 손으로 쓴 규칙 코드). 벤치 docstring의 "SPEC.md"는 006에 적었다.

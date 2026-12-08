@@ -197,14 +197,15 @@ export async function connect($: any, quiet = false, again = false): Promise<boo
   return true
 }
 
-export async function toggleUse($: any): Promise<void> {
+/** 사용하기를 바꾼다. want를 주면 그 상태로 맞추고, 없으면 지금과 반대로 바꾼다 */
+export async function toggleUse($: any, want?: boolean): Promise<void> {
   let core = await getCore($)
   if (core.link !== 'on') {
     if (!(await connect($))) return
     core = await getCore($)
   }
   try {
-    await apply($, await callTool($, TOOLS.setMode, { on: !isActive(core) }))
+    await apply($, await callTool($, TOOLS.setMode, { on: want ?? !isActive(core) }))
   } catch (err) {
     $.ui.toast(errText(err))
   }
