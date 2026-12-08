@@ -60,7 +60,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | `PostToolUse` | `Read`, `TaskCreate`, `TaskUpdate`, `Edit`, `Write`, `peekit_read_source` | 세션별 읽은 파일과 근거 버전, 작업 제목, 수정 결과 기록 |
 | `PreToolUse` | `Edit`, `Write` | 대상 파일 계획 판정, `KEEP` 외 판정 시 수정 거부 |
 | `PreToolUse` | `Bash`, 피킷 외 MCP 도구 | 해당 호출의 도구 계약 검사, 위반 시 실행 거부 |
-| `PreToolUse` | `peekit_save_plan`, `peekit_save_draft`, `peekit_save_contract` | 도구 입력에 세션 ID 주입 (계약 저장 제외 두 도구에는 사용자 요청도 주입) |
+| `PreToolUse` | `peekit_save_plan`, `peekit_save_contract` | 도구 입력에 세션 ID 주입 (`peekit_save_plan`에는 사용자 요청도 주입) |
 | `PostToolUseFailure` | `Edit`, `Write` | 실패한 수정의 예약 해제 |
 
 - 계획 없이 수정하더라도 현재 세션에서 읽은 뒤 파일이 변경되었다면 다시 읽도록 안내하며 거부한다.
@@ -78,10 +78,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | `peekit_status` | UI 상태 반환 (`include_pending=true`면 대기 수정과 변경 위치 포함) |
 | `peekit_set_mode` | 이 Claude Code 세션에서 피킷 켜기 또는 끄기 (세션 ID마다 표시를 남겨 서버가 다시 떠도 이어 감) |
 | `peekit_action` | UI 메뉴 동작(작업 근거 확인) 실행 |
-| `peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft` | 인턴 지원서 초안 관리 |
 | `peekit_hook` | 훅 전용 도구 (`_meta.ui.visibility`가 `["app"]`이라 모델에 비노출) |
-
-인턴 지원서 초안 도구는 작업 폴더의 공고 JSON(`id`, `fields.company`, 문항 `fields.q1`과 글자 수 제한 `fields.q1_max_len`, 본문 `detail`)과 자료 파일을 근거로 초안을 저장하고 확인한다. 초안을 저장할 뿐 지원서를 제출하지는 않는다.
 
 ## 플러그인과의 로컬 통로
 

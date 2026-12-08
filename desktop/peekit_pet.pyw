@@ -7,8 +7,8 @@
 - 끌어서 옮기면 작업 폴더별 위치(pos/<열쇠>.json)에 기억한다.
 - 오른쪽 클릭: "이번만 닫기"(이 세션만), "자동으로 띄우지 않기"(모든 세션).
 
-브리지 폴더: Windows 사용자 상태 폴더의 peekit\\desktop (브리지 2판, specs/012-session-bound-pet/contracts/bridge.md).
-상태와 전이는 specs/012-session-bound-pet/state-machine.md의 3, 4절을 따른다.
+브리지 폴더: Windows 사용자 상태 폴더의 peekit\\desktop (브리지 2판, specs/005-desktop-pet/contracts/bridge.md).
+상태와 전이는 specs/004-claude-code-plugin/state-machine.md의 7절을 따른다.
 """
 
 import ctypes
@@ -52,9 +52,8 @@ WHITE, BLACK, BURGUNDY, BURGUNDY_HI, GREY = '#ffffff', '#1f1f1f', '#800020', '#a
 BURGUNDY_DARK = '#4d0013'
 # T1 코인 팡: 금화와 아낀 달러 배지
 COIN, COIN_EDGE, BADGE_BG, BADGE_FG = '#f2c230', '#b8860b', '#3b2a20', '#ffe08a'
-# 이번 주 한도 게이지와 이름표 (확장과 같은 색)
-BAR_INK, BAR_USED, BAR_SAVED, BAR_SAVED_LIGHT, BAR_LEFT, BAR_SAVED_TEXT = '#3b2a20', '#8f7d6c', '#f2c230', '#ffe08a', '#fffaf3', '#8a6d00'
-BAR_USED_PCT, BAR_SAVED_PCT = 40, 22
+# 작업 폴더 이름표 (확장과 같은 색)
+TAG_INK, TAG_BG = '#3b2a20', '#fffaf3'
 # 창 높이: 이름표(아래 30px)를 위해 420. 예전(330, 390)에 옮겨 둔 자리는 바닥이 그대로 오게 맞춘다
 OLD_H, PET_H = 330, 420
 TAG_H = 30
@@ -576,7 +575,7 @@ class WslWatcher:
             self.handle_eof(proc)
 
     def handle_eof(self, proc: subprocess.Popen | None = None) -> None:
-        """감시 셸이 gone 없이 끝났을 때의 RECHECK 전이(state-machine.md 3.2)."""
+        """감시 셸이 gone 없이 끝났을 때의 RECHECK 전이(state-machine.md 7.2)."""
         with self._lock:
             if self._closed:
                 return
@@ -659,7 +658,7 @@ _UNSET = object()
 
 
 class LeaseMonitor:
-    """주인의 생사를 판단하는 순수 감시 객체(state-machine.md 3.1). tkinter 없이 시계를 주입해 시험한다."""
+    """주인의 생사를 판단하는 순수 감시 객체(state-machine.md 7.1). tkinter 없이 시계를 주입해 시험한다."""
 
     def __init__(
         self,
@@ -965,7 +964,6 @@ class Pet:
         self.f_text = tkfont.Font(root=self.root, family=family, size=14)
         self.f_btn = tkfont.Font(root=self.root, family=family, size=13)
         self.f_small = tkfont.Font(root=self.root, family=family, size=10)
-        self.f_small_b = tkfont.Font(root=self.root, family=family, size=10, weight='bold')
         log.info('start font=%s scale=%.2f bridge=%s', family, self.k, BRIDGE)
 
         self.sprites: dict = {}
@@ -1393,7 +1391,7 @@ class Pet:
         return ox, oy, x1, y1
 
     def draw_name_tag(self, pet_box: tuple[int, int, int, int]) -> None:
-        """작업 폴더 이름표: 피킷 그림 바로 아래 가운데, 게이지와 같은 갈색 테두리의 크림색 알약."""
+        """작업 폴더 이름표: 피킷 그림 바로 아래 가운데, 갈색 테두리의 크림색 알약."""
         name = str((self.state or {}).get('name') or '').strip()
         if not name:
             return
@@ -1412,38 +1410,8 @@ class Pet:
         cx = (pet_box[0] + pet_box[2]) // 2
         tx0 = max(round(4 * k), min(self.w - actual_w - round(4 * k), cx - actual_w // 2))
         ty0 = min(self.h - actual_h - round(2 * k), pet_box[3] + round(4 * k))
-        self.pixels(tx0, ty0, self.box_cells(wu, hu, round2=False), BAR_LEFT, BAR_INK, u, tags=('tag',))
-        self.c.create_text(tx0 + actual_w / 2, ty0 + actual_h / 2, text=label, font=self.f_small, fill=BAR_INK, tags=('tag',))
-
-    def gauge_h(self) -> int:
-        return round(58 * self.k)
-
-    def draw_gauge(self, x: int, y: int, w: int, u: int) -> None:
-        k = self.k
-        self.c.create_text(x, y, text='이번 주 한도', anchor='nw', font=self.f_small_b, fill=BAR_INK)
-        top = y + round(20 * k)
-        wu, hu = w // u, 6
-        self.pixels(x, top, self.box_cells(wu, hu, round2=False), BAR_LEFT, BAR_INK, u)
-        iw = wu - 2
-        used = round(iw * BAR_USED_PCT / 100)
-        saved = round(iw * BAR_SAVED_PCT / 100)
-        self.c.create_rectangle(x + u, top + u, x + (1 + used) * u, top + (hu - 1) * u, fill=BAR_USED, width=0)
-        for r in range(hu - 2):
-            c0 = 0
-            while c0 < saved:
-                light = ((c0 + r) // 2) % 2 == 0
-                n = 1
-                while c0 + n < saved and (((c0 + n + r) // 2) % 2 == 0) == light:
-                    n += 1
-                sx = x + (1 + used + c0) * u
-                self.c.create_rectangle(sx, top + (1 + r) * u, sx + n * u, top + (2 + r) * u,
-                                        fill=BAR_SAVED_LIGHT if light else BAR_SAVED, width=0)
-                c0 += n
-        ly = top + hu * u + round(4 * k)
-        mid = lambda a, n: x + (1 + a) * u + n * u / 2  # noqa: E731
-        self.c.create_text(mid(0, used), ly, text='사용량', anchor='n', font=self.f_small, fill=BAR_INK)
-        self.c.create_text(mid(used, saved), ly, text='절약량', anchor='n', font=self.f_small_b, fill=BAR_SAVED_TEXT)
-        self.c.create_text(mid(used + saved, iw - used - saved), ly, text='잔여량', anchor='n', font=self.f_small, fill=BAR_INK)
+        self.pixels(tx0, ty0, self.box_cells(wu, hu, round2=False), TAG_BG, TAG_INK, u, tags=('tag',))
+        self.c.create_text(tx0 + actual_w / 2, ty0 + actual_h / 2, text=label, font=self.f_small, fill=TAG_INK, tags=('tag',))
 
     def draw_bubble(self, pet_box: tuple[int, int, int, int]) -> None:
         k = self.k
@@ -1457,8 +1425,7 @@ class Pet:
         coins = self.bubble == 'said' and bool(self.coin_text)
         coin_h = round(34 * k) if coins else 0
         text_h = tb[3] - tb[1] + coin_h
-        gauge = self.bubble in ('said', 'on') and self.saved_tokens() > 0
-        body_h = text_h + (gap + self.gauge_h() if gauge else 0)
+        body_h = text_h
         btns = self.buttons()
         height = pad + body_h + (gap + bh if btns else 0) + pad
         tail_rows = 4
@@ -1484,8 +1451,6 @@ class Pet:
             tw = self.f_btn.measure(self.coin_text)
             self.c.create_rectangle(badge_x, by0 + pad, badge_x + tw + 4 * u, by0 + pad + 9 * u, fill=BADGE_BG, width=0)
             self.c.create_text(badge_x + 2 * u, by0 + pad + 4.5 * u, text=self.coin_text, anchor='w', font=self.f_btn, fill=BADGE_FG)
-        if gauge:
-            self.draw_gauge(bx0 + pad, by0 + pad + text_h + gap, inner, u)
         if not btns:
             return
         y = by0 + pad + body_h + gap
@@ -1556,7 +1521,7 @@ def cleanup_legacy() -> list[int]:
 
 
 def main() -> None:
-    """시작 순서(state-machine.md 3, 4절):
+    """시작 순서(state-machine.md 7, 7.5절):
     인자 해석 -> (--cleanup이면 이전 피킷 정리만) -> --owner 검증 -> 이전 피킷 정리
     -> 감시 스레드 시작(새 박동 + W 확인 전에는 창을 보이지 않음)
     -> (--replace면 숨긴 창 + replacing.<d>.json) -> 주인별 잠금(PeekItPet.<d>)

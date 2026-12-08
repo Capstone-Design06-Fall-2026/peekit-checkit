@@ -14,7 +14,7 @@
 장치다. 레포를 클론해서 돌리고 배포 패키지에는 들어가지 않는다.
 
 - **everyday**: 일상·개발 시나리오 23개(`_smoke.json` 제외)에서 계획(1회차)과 실행(2회차) 사이에 세상을 바꾸고, 다섯 가지 재확인 방법의
-  정확도와 토큰 비용을 잰다. PeekIt CheckIt 방법은 실제 사용과 같은 코어(001)를 쓴다(constitution VI). BAZE API 의존성(방법 6)은 벤치에서 제거한다(#34).
+  정확도와 토큰 비용을 잰다. PeekIt CheckIt 방법은 실제 사용과 같은 코어(001)를 쓴다(constitution VI).
 - **travelplanner** *(과거 보조 실험·보관)*: 초반 이론 검증을 위해 공개 벤치마크 TravelPlanner의 사람 계획에 세상 변화를 넣어, LLM 없이 무엇을 다시 확인하느냐가
   결과를 정하는지 분석했던 스크립트 묶음이다. 현행 코어(`core/`)와 연동하지 않으며 보관 용도로만 둔다.
 
@@ -118,6 +118,8 @@
 - API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다. 단 HTTP 400, 401, 403, 404는 다시 해도 안 되는 오류로 보고 벤치 실행 전체를 멈춘다(`fatal`).
 - 폭주: 에이전트 시도 한 번의 대화 턴을 `--max-turns`(기본 40)로 자른다. SDK 자체 재시도(`max_retries=8`)와 `--retries`의 새 시도는 이 상한에 들어가지 않으므로 실제 API 요청 수의 상한은 아니다.
 - tiktoken이 없으면 토큰 수를 UTF-8 바이트 수 / 3으로 어림하고 기록에 그 사실을 남긴다. 인코딩 파일은 `tokenizer/`에 함께 둔다.
+- 없는 방법이나 제공자: `--methods`에 1~5 밖의 값이 오면 실행 전에 오류로 끝나고, `--provider`는 `anthropic`, `openai`만 받는다(예전 방법 6과 BAZE 제공자는 0.7.0에서 없앰).
+- 예전 실행 기록: 방법 6이 섞인 `runs.jsonl`도 `summarize.py`가 오류 없이 읽고, 이름표가 없는 방법은 번호로 보인다.
 
 ## Requirements *(mandatory)*
 
@@ -152,7 +154,6 @@
 
 ## 알려진 불일치
 
-- **BAZE API 의존성 잔존 (#34)**: 현재 `bench/everyday/`에 BAZE 게이트웨이 및 방법 6(`review.py`) 연동 코드가 남아 있다. 벤치에서도 BAZE API 의존성을 제거한다.
 - **travelplanner는 보관용 과거 실험(코어 미연동)**: `pilot_shift.py` 등은 TravelPlanner 규칙에 맞춘 자체 확인 코드를 쓰며 constitution VI의 예외다. `bench/travelplanner/change_rules.md`와 `design_v4.md`가 레포에 없어 `llmfree.py`는 현재 실행할 수 없고, `multiprocessing`의 `fork`를 써 Windows 네이티브에서 돌지 않으며 `pandas`/`tiktoken`도 `bench` 그룹에 없다. 현재는 초반 보조 실험 보관 용도로만 둔다.
 - **옛 경로 및 없는 문서 참조**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로를 적고, `grade.py`, `make_volume.py`, `analyze_volume.py`가 레포에 없는 "SPEC.md"를 가리킨다. `analyze.py` 사용법은 예전 이름(`analyze_reps.py`)과 예전 시나리오 수(72개; 현재 23개 × 6 = 138개)를 적는다.
 - **기본 모델과 가격표**: 코드의 기본 주 에이전트는 Haiku 5.5인데, 운용은 sonnet, opus, terra, sol로 한다. 모델별 실행은 `--model`과 `--out`으로 맞춘다. `agent.PRICES`에는 `claude-haiku-5-5`와 `gpt-5.4-mini` 단가만 있어, 운용 모델로 돌리면 `summarize.py`의 비용은 `-`이고 `analyze.py`는 비용을 `$0`으로 적는다.

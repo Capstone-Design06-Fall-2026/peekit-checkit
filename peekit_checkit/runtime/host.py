@@ -10,7 +10,6 @@ from pathlib import Path
 
 from ..core.engine import STRENGTH
 from ..core.evidence import OutsideWorkspace, fingerprint
-from .drafts import DraftWorkspace
 from .workspace import SchemaVersionError, Workspace, WriteDeniedError
 
 GUIDE = (
@@ -28,7 +27,7 @@ WRITE_TOOLS = {"Edit", "Write"}
 SERVERS = ("mcp__plugin_peekit_peekit__", "mcp__peekit__")
 READ_SOURCE_TOOLS = {server + "peekit_read_source" for server in SERVERS}
 SAVE_TOOLS = {server + name for server in SERVERS
-              for name in ("peekit_save_plan", "peekit_save_draft", "peekit_save_contract")}
+              for name in ("peekit_save_plan", "peekit_save_contract")}
 LOOKUP = ("For saved targets and changed field locations, call peekit_status with include_pending=true. "
           "Read the relevant source with the normal Read tool (peekit_read_source for an external uri) before retrying.")
 
@@ -48,7 +47,7 @@ def publish(work: Workspace, result: dict):
 
 def prompt(work: Workspace, session: str, text: str | None):
     work.add_request(session, text)
-    plans = work.resume(adapters=(DraftWorkspace(work.root),))
+    plans = work.resume()
     previous = work.prompts.get(session)
     if plans:
         # Only engine-defined codes and counts cross the hook's instruction boundary.
@@ -56,11 +55,9 @@ def prompt(work: Workspace, session: str, text: str | None):
         payload = f"Pending edits ({len(plans)} total): " + ", ".join(
             f"{code} {count}" for code, count in counts.items() if count)
         payload += ". " + LOOKUP
-        if any(p.get("kind") == "application" for p in plans):
-            payload += " For application drafts check the posting and open only the questions needed."
         publish(work, max(plans, key=lambda p: STRENGTH[p["verdict"]]))
     else:
-        work.settle()  # Nothing is pending, so the verdict this session showed (a draft's too) is settled.
+        work.settle()  # Nothing is pending, so the verdict this session showed is settled.
         payload = ""
     current = fingerprint(json.dumps(plans, ensure_ascii=True).encode())
     if previous == current:
@@ -108,11 +105,9 @@ def task_note(work: Workspace, session: str, args: dict, response: dict):
 def save_input(work: Workspace, tool: str, session: str, args: dict, user_session: str):
     """The MCP server cannot see the user's words or which session read what. Hand them to the save tool.
     A subagent has no prompts of its own: the user's words are in the main session."""
-    if tool.endswith("peekit_save_contract"):
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": {**args, "session": session}}}
-    args = {**args, "request": work.request(user_session) or args.get("request") or ""}
+    args = {**args, "session": session}
     if tool.endswith("peekit_save_plan"):
-        args["session"] = session
+        args["request"] = work.request(user_session) or args.get("request") or ""
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": args}}
 
 

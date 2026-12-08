@@ -7,7 +7,7 @@
 //   request.<d>.json 바탕화면 피킷이 보낸 부탁 {id, action}
 //   pet_off.json     모든 세션이 함께 쓰는 자동 띄우기 꺼짐 설정
 //   pet.json         이전 설계(0.5.x) 세션이 옛 피킷을 다시 띄우지 못하게 쓰는 표시
-// 상태와 전이는 specs/012-session-bound-pet/state-machine.md의 1, 2절을 따른다.
+// 상태와 전이는 specs/004-claude-code-plugin/state-machine.md의 6절을 따른다. 파일 형식은 specs/005-desktop-pet/contracts/bridge.md.
 
 import type { Live } from '../types'
 import { closeAll } from './actions'

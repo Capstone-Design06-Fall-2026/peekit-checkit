@@ -105,7 +105,6 @@ class Workspace:
         self.on = False
         self.shown: dict | None = None
         self._seq = 0
-        self.settled = 0  # when the shown verdict was last cleared; the server's draft verdict before it is gone too
         self.prompts: dict[str, str] = {}
         self.marks = marks
         self.current_session = ""  # the session id this process served last
@@ -202,14 +201,13 @@ class Workspace:
         self.marked[session_id] = now or time.time()
 
     def tick(self) -> int:
-        """Strictly increasing sequence for comparing shown, settled, and draft verdict order."""
+        """Strictly increasing sequence that stamps when a verdict was shown."""
         self._seq += 1
         return self._seq
 
     def settle(self):
-        """Clear the verdict this session shows, the server's draft verdict included."""
+        """Clear the verdict this session shows."""
         self.shown = None
-        self.settled = self.tick()
 
     def show(self, result: dict):
         """The verdict this session's UI shows."""
@@ -574,8 +572,8 @@ class Workspace:
                     return checked
         return None
 
-    def resume(self, *, adapters=()) -> list[dict]:
-        """Check pending file actions plus any supplied domain adapters implementing resume()."""
+    def resume(self) -> list[dict]:
+        """Check pending file plans, evidence gaps, unbound tasks, and tool contracts."""
         rows, gaps, tasks, contract_rows = [], [], [], []
         if self.db_file.exists():
             with self._db() as db:
@@ -592,8 +590,6 @@ class Workspace:
             result.append({"kind": "unbound", "target": f"Task {task['task_id']}", "revision": 0,
                            "action": task["label"], "verdict": "BLOCK", "changes": [
                                {"verdict": "BLOCK", "path": "", "reason": "이 행동에 쓰인 근거가 아직 연결되지 않았습니다."}]})
-        for adapter in adapters:
-            result.extend(adapter.resume())
         return result
 
     def begin_write(self, session: str, call_id: str, path: str) -> dict | None:

@@ -16,13 +16,6 @@ export const COIN = '#f2c230'
 export const COIN_EDGE = '#b8860b'
 export const BADGE_BG = '#3b2a20'
 export const BADGE_FG = '#ffe08a'
-// 캔버스 Savings 보드 색: 카드 크림, 테두리 갈색, 안쪽 베이지, 쓴 만큼 회갈색, 아낀 만큼 노란 줄무늬
-export const CARD = '#fffaf3'
-export const CARD_INK = '#3b2a20'
-export const T2_USED = '#8f7d6c'
-export const T2_SAVED = '#f2c230'
-export const T2_SAVED_LIGHT = '#ffe08a'
-export const T2_SAVED_TEXT = '#8a6d00'
 
 // 글씨 색(fg)과 보조 칸 바탕(soft). soft가 'default'면 바탕을 칠하지 않는다
 export type Tone = { fg?: string; soft: string }

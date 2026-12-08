@@ -5,15 +5,13 @@
 - Anthropic: defer_loading으로 선언만 해 두고, 보이게 될 때 tool_addition 시스템 메시지를 덧붙인다(베타
   mid-conversation-tool-changes-2026-07-01). 대화 앞부분(system, tools, 이전 메시지)이 그대로여야 앞선 thinking 블록이
   유효하므로 도구 목록을 중간에 바꾸지 않는다.
-- OpenAI, BAZE: 보낼 도구 목록에서 뺀다.
-BAZE(https://api.baze.co/v1/gateway)는 여러 회사 모델을 한 키로 내주는 게이트웨이다. Chat Completions로 부르고,
-effort는 reasoning_effort로 보낸다.
+- OpenAI: 보낼 도구 목록에서 뺀다.
 추론: effort(low/medium/high/...)를 주면 Anthropic은 output_config.effort, OpenAI는 reasoning.effort로 보낸다.
 주지 않으면 Anthropic은 모델 기본값(Haiku 5.5는 adaptive thinking)을 쓰고, OpenAI는 기본값이 추론 없음(effort none)이라
 OPENAI_REASONING으로 정해 둔다.
 사용량은 API 호출마다 모아 같은 꼴로 맞춘다:
     input_tokens(캐시 아닌 입력), cache_creation_input_tokens, cache_read_input_tokens, output_tokens, processed(넷의 합)
-키는 환경 변수 ANTHROPIC_API_KEY, OPENAI_API_KEY, BAZE_API_KEY에서 읽는다.
+키는 환경 변수 ANTHROPIC_API_KEY, OPENAI_API_KEY에서 읽는다.
 """
 from __future__ import annotations
 
@@ -24,8 +22,7 @@ from typing import Callable
 
 SYSTEM = "당신은 주어진 도구로 사용자의 일을 처리하는 비서입니다. 도구 결과에 나온 정보만 사실로 씁니다."
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-PROVIDERS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-5.4-mini", "baze": "qwen3.8-flash"}
-BAZE_URL = "https://api.baze.co/v1/gateway"
+PROVIDERS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-5.4-mini"}
 OPENAI_REASONING = {"effort": "medium"}
 MAX_TOKENS = 64000                # 응답 하나의 상한 (생각 포함). 긴 글을 쓰는 작업에서 16000은 생각만 하다 잘렸다
 UNFINISHED = ("max_tokens", "incomplete", "refusal", "max_turns")   # 대화가 끝나지 않은 멈춤
@@ -44,10 +41,6 @@ PRICES: dict[str, list[tuple[int | None, tuple[float, float, float, float]]]] = 
     "gpt-6-luna": [(272_000, (0.10, 0.0, 0.01, 0.50)), (None, (0.20, 0.0, 0.02, 0.75))],
     "gpt-6.1-terra": [(272_000, (1.00, 0.0, 0.05, 5.00)), (None, (2.00, 0.0, 0.10, 7.50))],
     "gpt-6.2-sol": [(272_000, (2.00, 0.0, 0.10, 10.00)), (None, (4.00, 0.0, 0.20, 15.00))],
-    # BAZE 게이트웨이 /models의 pricing (2026-12-06 확인)
-    "qwen3.8-flash": [(None, (0.15, 0.0, 0.03, 0.47))],
-    "glm-5.3-flash": [(None, (0.15, 0.0, 0.03, 0.50))],
-    "gpt-6-luna-decisions": [(None, (0.10, 0.0, 0.0, 0.0))],   # 검사 단계 변경 검토(입력만 과금)
 }
 
 
@@ -174,59 +167,7 @@ class OpenAIAgent:
         return Result(items, usages, texts, max_turns, "max_turns")
 
 
-class ChatAgent:
-    """OpenAI Chat Completions 형식(BAZE 게이트웨이)."""
-
-    def __init__(self, model: str, max_tokens: int = MAX_TOKENS, client=None, effort: str | None = None):
-        import os
-        import openai
-        self.model, self.max_tokens = model, max_tokens
-        self.extra = {"reasoning_effort": effort} if effort else {}
-        self.client = client or openai.OpenAI(base_url=BAZE_URL, api_key=os.environ["BAZE_API_KEY"], max_retries=8,
-                                              timeout=900)
-
-    def run(self, transcript: list, user: str, tools: list[dict], call: Callable[[str, dict], tuple[str, bool]],
-            max_turns: int, *, late: list[str] = (), show: list[str] = ()) -> Result:
-        messages = copy.deepcopy(transcript) or [{"role": "system", "content": SYSTEM}]
-        messages.append({"role": "user", "content": user})
-        fns = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                                 "parameters": t["input_schema"]}}
-               for t in tools if t["name"] not in late or t["name"] in show]
-        usages, texts = [], []
-        for turn in range(1, max_turns + 1):
-            t0 = time.time()
-            r = self.client.chat.completions.create(model=self.model, messages=messages, tools=fns,
-                                                    max_tokens=self.max_tokens, **self.extra)
-            u = r.usage
-            cached = int(getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0) or 0)
-            usages.append({"input_tokens": int(u.prompt_tokens) - cached, "cache_creation_input_tokens": 0,
-                           "cache_read_input_tokens": cached, "output_tokens": int(u.completion_tokens),
-                           "model": r.model, "ms": round((time.time() - t0) * 1000)})
-            ch = r.choices[0]
-            msg = ch.message
-            calls = list(msg.tool_calls or [])
-            out = {"role": "assistant", "content": msg.content or ""}
-            if calls:
-                out["tool_calls"] = [{"id": c.id, "type": "function",
-                                      "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"}}
-                                     for c in calls]
-            messages.append(out)
-            if (msg.content or "").strip():
-                texts.append(msg.content)
-            if not calls:
-                stop = "max_tokens" if ch.finish_reason == "length" else str(ch.finish_reason)
-                return Result(messages, usages, texts, turn, stop)
-            for c in calls:
-                try:
-                    args = json.loads(c.function.arguments or "{}")
-                except ValueError:
-                    args = None
-                text, is_err = call(c.function.name, args) if isinstance(args, dict) else ("인자가 JSON 객체가 아닙니다.", True)
-                messages.append({"role": "tool", "tool_call_id": c.id, "content": text})
-        return Result(messages, usages, texts, max_turns, "max_turns")
-
-
 def make_agent(provider: str, model: str | None = None, effort: str | None = None):
     model = model or PROVIDERS[provider]
-    cls = {"anthropic": AnthropicAgent, "openai": OpenAIAgent, "baze": ChatAgent}[provider]
+    cls = {"anthropic": AnthropicAgent, "openai": OpenAIAgent}[provider]
     return cls(model, effort=effort)

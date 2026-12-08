@@ -19,7 +19,6 @@ from peekit_checkit import Workspace
 from peekit_checkit.core.evidence import OutsideWorkspace
 from peekit_checkit.core.llm import LLMError
 from peekit_checkit.runtime import host
-from peekit_checkit.runtime.drafts import DraftWorkspace
 from peekit_checkit.runtime.server import create_server
 from peekit_checkit.runtime.state import MARK_REFRESH, MARK_TTL, SessionMarks
 from peekit_checkit.runtime.workspace import SCHEMA, SESSION_TTL, SchemaVersionError, WriteDeniedError
@@ -205,23 +204,19 @@ class WorkspaceTests(unittest.TestCase):
         self.work.show({"target": "README.md", "verdict": "BLOCK"})
         self.work.join("A")  # the same conversation (or a compaction) keeps it
         self.assertIsNotNone(self.work.shown)
-        before = self.work.settled
         self.work.join("B")  # /clear or /resume
         self.assertIsNone(self.work.shown)
-        self.assertGreater(self.work.settled, before)
         self.work.set_enabled(True)
         self.work.show({"target": "README.md", "verdict": "BLOCK"})
         self.work.set_enabled(False)
         self.assertIsNone(self.work.shown)
-        # Successful edit also advances settled so an earlier draft verdict cannot resurface.
+        # A successful edit clears it too.
         self.work.set_enabled(True)
         self.bind()
         self.assertIsNone(self.work.begin_write("first", "c-ok", "README.md"))
         self.work.show({"target": "README.md", "verdict": "BLOCK"})
-        before_ok = self.work.settled
         self.work.finish_write("first", "c-ok", True)
         self.assertIsNone(self.work.shown)
-        self.assertGreater(self.work.settled, before_ok)
 
     def save(self, session, target="README.md", action="기본 제한 시간 수정", values=None, revision=0, **kw):
         values = {"timeout": json.loads(self.config.read_text(encoding="utf-8"))["timeout_seconds"]} if values is None else values
@@ -423,6 +418,10 @@ class WorkspaceTests(unittest.TestCase):
                 listed = {t.name: t for t in (await client.list_tools()).tools}
                 self.assertEqual(listed[hooks["PreToolUse"][0]["hooks"][0]["tool"]].meta, {"ui": {"visibility": ["app"]}})
                 self.assertTrue(all("ui" not in (t.meta or {}) for name, t in listed.items() if name != "peekit_hook"))
+                # The model sees only the general verification tools (002 FR-001).
+                self.assertEqual(sorted(listed), sorted([
+                    "peekit_hook", "peekit_save_plan", "peekit_read_source", "peekit_status", "peekit_set_mode",
+                    "peekit_action", "peekit_save_contract"]))
 
                 legacy = self.root / ".peekit"
                 legacy.mkdir()
@@ -443,8 +442,8 @@ class WorkspaceTests(unittest.TestCase):
                 injected = (await invoke("PreToolUse", "mcp__plugin_peekit_peekit__peekit_save_plan", save))["updatedInput"]
                 self.assertEqual(injected["request"], REQUEST + "\n\nREADME도 같이 고쳐 줘.")
                 self.assertEqual((injected["session"], injected["values"]), ("one", {"timeout": 30}))
-                draft = (await invoke("PreToolUse", "mcp__peekit__peekit_save_draft", {"posting": "공고.json"}))["updatedInput"]
-                self.assertEqual((draft["request"], "session" in draft), (injected["request"], False))
+                # The old draft tool is gone: its name gets no injection.
+                self.assertEqual(await invoke("PreToolUse", "mcp__peekit__peekit_save_draft", {"posting": "공고.json"}), {})
 
                 def server_save():
                     return self.work.save_plan(self.llm, session=injected["session"], target=injected["target"],
@@ -552,7 +551,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(self.work.enabled())
 
     def test_peekit_hook_denies_pre_tool_use_on_entry_error(self):
-        server = create_server(DraftWorkspace(self.root))
+        server = create_server(self.root)
         with patch.object(Workspace, "join", side_effect=RuntimeError("join boom")):
             blocks = asyncio.run(server.call_tool("peekit_hook", {
                 "hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),
@@ -725,7 +724,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_prompt_omits_prior_reads_notice_when_nothing_is_pending(self):
         self.work.set_enabled(True)
-        # Previous session read files without leaving any pending plan/task/contract/draft.
+        # Previous session read files without leaving any pending plan/task/contract.
         self.read("prev", self.target)
         self.read("prev", self.config)
 
@@ -756,7 +755,7 @@ class WorkspaceTests(unittest.TestCase):
         with closing(sqlite3.connect(self.work.db_file)) as db:
             with db:
                 db.execute(f"PRAGMA user_version={SCHEMA + 1}")
-        server = create_server(DraftWorkspace(self.root), session="cur")
+        server = create_server(self.root, session="cur")
         self.assertIsNotNone(server)
         self.work.db_file.unlink()
 
@@ -765,7 +764,7 @@ class WorkspaceTests(unittest.TestCase):
         self.work.observe("expired-s", "README.md", self.target.read_text(encoding="utf-8"), now=t_old)
         self.work.observe("other-s", "settings.json", self.config.read_text(encoding="utf-8"))
         self.work.observe("cur", "README.md", self.target.read_text(encoding="utf-8"))
-        server = create_server(DraftWorkspace(self.root), session="cur")
+        server = create_server(self.root, session="cur")
         asyncio.run(server.call_tool("peekit_set_mode", {"on": True}))
         blocks = asyncio.run(server.call_tool("peekit_status", {"include_pending": True}))
         payload = json.loads(blocks[0].text if isinstance(blocks, list) else blocks.content[0].text)

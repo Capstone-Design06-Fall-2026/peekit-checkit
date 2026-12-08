@@ -18,7 +18,7 @@ import sys
 from collections import OrderedDict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-METHOD_NAMES = {1: "그대로 이어 하기", 2: "전부 다시 읽기", 3: "확인 지시", 4: "바뀐 것 목록 주기", 5: "PeekIt CheckIt", 6: "PeekIt + 변경 검토"}
+METHOD_NAMES = {1: "그대로 이어 하기", 2: "전부 다시 읽기", 3: "확인 지시", 4: "바뀐 것 목록 주기", 5: "PeekIt CheckIt"}
 CASE_NAMES = {1: "1 그대로(KEEP)", 2: "2 안 쓴 정보만(KEEP)", 3: "3 쓴 정보, 조건 그대로(KEEP)", 4: "4 인자만(REFRESH)",
               5: "5 하나 다시(REPLAN)", 6: "6 멈춤(BLOCK)"}
 

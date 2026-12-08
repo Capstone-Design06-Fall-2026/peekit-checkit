@@ -92,7 +92,7 @@ def run_worker(bridge: Path, owner: str, mode: str, control: Path) -> None:
             return
         elif cmd == "end-race":
             # 박동 쓰기와 끝 표시가 겹치는 상황을 흉내 낸다:
-            # 늦게 끝난 박동 쓰기 직후 ENDED를 보고 끝 표시를 다시 쓴다(state-machine 1절).
+            # 늦게 끝난 박동 쓰기 직후 ENDED를 보고 끝 표시를 다시 쓴다(state-machine 6.1절).
             ended = True
             t_end = threading.Thread(target=lambda: atomic_write(lease, {"seq": seq + 1, "end": True}))
             t_beat = threading.Thread(target=lambda: (time.sleep(0.02), atomic_write(lease, {"seq": seq + 2})))
