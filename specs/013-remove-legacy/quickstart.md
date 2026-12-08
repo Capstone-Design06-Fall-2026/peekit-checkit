@@ -23,10 +23,10 @@ uv run pytest
 ## 3. 남은 참조 검색 (SC-002)
 
 ```sh
-git grep -n -i -E "internship|지원서|peekit_(list|open|save)_draft|DraftWorkspace|BAZE|baze|luna-decisions" -- peekit_checkit hooks desktop types bench/everyday tests docs
+git grep -n -i -E "internship|지원서|peekit_(list|open|save)_draft|DraftWorkspace|BAZE|baze|luna-decisions" -- peekit_checkit hooks desktop types docs bench/everyday/*.py
 ```
 
-기대: 결과 없음. 시험 데이터 속 일반 단어(예: 파일 이름 `draft.md`, 작업 제목)는 이 검색에 걸리지 않게 했다.
+기대: 결과 없음. 벤치 시나리오 데이터(`bench/everyday/tasks/*.json`의 인턴 지원 시나리오)와 시험 데이터 속 작업 제목은 제품 코드가 아니므로 검색 범위에서 뺀다. `tests/test_workspace.py`는 예전 도구 이름이 더 주입되지 않는지 확인하려고 그 이름을 일부러 쓴다.
 
 ## 4. 벤치 선택지 (US2)
 

@@ -50,14 +50,14 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 **Why this priority**: 세션 읽기 확인(002 US3)과 전처리의 사용자 요청이 이 정보에 기댄다.
 
-**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_unobserved_partial_changed_or_retargeted_files`, `test_plain_tasks_and_host_edits_without_field_metadata`, `tests/test_drafts.py::DraftTests::test_hook_omits_posting_and_task_text`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_unobserved_partial_changed_or_retargeted_files`, `test_plain_tasks_and_host_edits_without_field_metadata`
 
 **Acceptance Scenarios**:
 
-1. **Given** UserPromptSubmit, **When** 프롬프트가 오면, **Then** 세션 요청 기록에 더하고, 처음이면 사용 안내(GUIDE)를, 대기 수정(계획, 재등록 필요 대상, 근거 미연결 작업, 도구 계약, 초안)이 있으면 판정별 개수와 상태 조회 안내만 맥락으로 넣는다. 대기 수정이 없으면 다른 세션의 읽기 기록이 있더라도 "이전 읽기" 안내를 포함하지 않고 대기 수정이 없음을 알린다(011). 지난번과 같으면 아무것도 넣지 않는다.
+1. **Given** UserPromptSubmit, **When** 프롬프트가 오면, **Then** 세션 요청 기록에 더하고, 처음이면 사용 안내(GUIDE)를, 대기 수정(계획, 재등록 필요 대상, 근거 미연결 작업, 도구 계약)이 있으면 판정별 개수와 상태 조회 안내만 맥락으로 넣는다. 대기 수정이 없으면 다른 세션의 읽기 기록이 있더라도 "이전 읽기" 안내를 포함하지 않고 대기 수정이 없음을 알린다(011). 지난번과 같으면 아무것도 넣지 않는다.
 2. **Given** Read의 PostToolUse, **When** 파일 전체를 잘림 없이 읽었으면, **Then** 그 내용의 버전을 세션 읽기로 기록한다. 부분 읽기는 버전 없이 기록한다.
 3. **Given** `peekit_read_source`의 PostToolUse, **When** 결과가 오면, **Then** 돌려준 uri와 버전을 세션 읽기로 기록한다.
-4. **Given** `peekit_save_plan`/`peekit_save_draft`의 PreToolUse, **When** 호출하면, **Then** 입력의 `request`를 주 세션의 사용자 요청으로 채운다(`updatedInput`, 주 세션 요청이 없으면 입력값 유지). `peekit_save_plan`에는 `session`도 이 세션으로 채운다(`peekit_save_draft`에는 session 인자가 없다). 서브에이전트는 주 세션의 요청을 쓴다. `peekit_save_contract`에는 `session`만 채우고 `request`는 넣지 않는다.
+4. **Given** `peekit_save_plan`의 PreToolUse, **When** 호출하면, **Then** 입력의 `request`를 주 세션의 사용자 요청으로 채우고(`updatedInput`, 주 세션 요청이 없으면 입력값 유지) `session`을 이 세션으로 채운다. 서브에이전트는 주 세션의 요청을 쓴다. `peekit_save_contract`에는 `session`만 채우고 `request`는 넣지 않는다.
 5. **Given** TaskCreate/TaskUpdate의 PostToolUse, **When** 작업이 생기거나 completed/deleted가 되면, **Then** 서버의 작업 기록을 갱신한다(002 US4).
 6. **Given** 훅이 넣는 맥락, **When** 만들면, **Then** 파일 값이나 공고 글은 넣지 않고 엔진이 정한 판정 코드와 개수만 넣는다.
 
@@ -142,6 +142,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 - **FR-008**: 플러그인 파일(`.claude-plugin/`, `hooks/`, `types/`, `desktop/`)은 배포 패키지(`peekit-checkit` wheel)에 들어가지 않아야 한다.
 - **FR-009**: 플러그인은 같은 세션의 피킷 프로세스가 연 로컬 통로로 모델 설정 화면의 요청을 보내고, 내부 모델이 Claude Code 세션 모델일 때는 그 통로로 받은 요청을 세션의 모델(`$.model.complete`)로 실행해 답을 돌려준다. 통로 정보는 자기 세션 ID의 파일에서만 읽는다(007). 일감 요청은 하나씩 보내되 받은 일감은 동시에 4개까지 따로 처리하고, 답하는 동안에도 다음 일감을 받아 간다. 답은 그 일감을 받은 통로로 보내고, 이미 받은 일감은 다시 불러온 뒤에도 끝까지 답한다(009).
 - **FR-010**: 바탕화면 피킷 연동은 사람이 보는 화면(터미널, VS Code 창, 데스크톱 앱)이 붙은 세션만 하며, **그 세션과 1:1 수명**으로 피킷을 띄우고 종료한다(005, 012). 화면이 없거나 휴대폰만 붙은 세션은 바탕화면 피킷을 띄우지 않고 브리지에 쓰지도 않는다. 같은 프로세스 안의 `/clear`, `/resume`, 플러그인 재로드에서는 피킷을 유지한다.
+- **FR-011**: 절약 현황(터미널, 원격 화면)은 서버 상태(`savings`)가 준 값만 그려야 한다. 절약 토큰이 없거나 `null`이면 빈 상태 문구를 보이고, 상태 계약에 없는 "이번 주 한도" 게이지나 고정 비율 수치는 그리지 않는다. 연습 화면은 실제 서버에 연결된 동안 "실제 검증 서버에 연결되어 있어 연습을 열 수 없어요"로 거절한다.
 
 ### Key Entities
 
@@ -165,7 +166,6 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 ## 알려진 불일치
 
-- **인턴 지원서 문구·가짜 절약량 게이지 잔존 (#34)**: `hooks/link.ts`에 `"현재 검증 서버는 실제 지원서 자료를 사용해요"` 문구가 남아 있고, `runtime/host.py`에 `peekit_save_draft` 연동이 남아 있다. 또한 실제 서버는 `savings.tokens`를 `null`로 주는데, 원격 화면(VS Code, 데스크톱)의 SVG 절약 패널(`hooks/remote.tsx`)은 시안용 예시 비율(사용량 40%, 절약량 22%)을 하드코딩하고 있다.
 - **훅 감시 누락·실행 완료 해제·명령어 토글 버그 (FR-003, US1, US4, #35)**: 현재 `hooks/hooks.json`과 `runtime/host.py`는 `PowerShell`과 `NotebookEdit`을 감시하지 않으며, 수정·명령 실행 완료 시 계획·계약을 해제하지 않는다. 또한 `/peekit 켜기`/`끄기`/`on`/`off`가 모두 반전 토글로 동작한다.
 - **없는 문서 참조**: `hooks/contract.ts`, `register.tsx`, `types/index.d.ts`, `fake_core.py`가 "CONTRACT.md"를 약속 원문으로 가리키지만 레포에 없다. 이 spec의 CoreStatus가 지금의 약속이다.
 - **연습 도구**: UI의 `TOOLS.practice`(`peekit_practice`)는 가짜 서버에만 있고 실제 서버(002)에는 없다. 실제 서버의 상태는 `practice: false`다.

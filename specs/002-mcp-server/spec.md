@@ -6,7 +6,7 @@
 
 **Status**: Baseline (2026-12-06 구현 기준)
 
-**Input**: 현재 구현 및 의도 정렬 기준 spec(2026-12-09 점검 반영). 대상 코드는 `peekit_checkit/runtime/`(`server.py`, `workspace.py`, `state.py`; 과거 시연용 `drafts.py`는 제거 대상 #34)
+**Input**: 현재 구현 및 의도 정렬 기준 spec(2026-12-09 점검 반영). 대상 코드는 `peekit_checkit/runtime/`(`server.py`, `workspace.py`, `state.py`. 과거 시연용 `drafts.py`는 013에서 없앰)
 
 ## 개요
 
@@ -117,9 +117,9 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 
 ---
 
-### User Story 6 - 지원서 초안 도구 (제거 대상, #34)
+### User Story 6 - (없앰) 지원서 초안 도구
 
-인턴 지원서 초안 도구(`peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`와 `drafts.sqlite3`)는 과거 특정 도메인 시연을 위해 추가된 코드로, 범용 검증 계층의 의도와 무관하다. 본체 MCP 도구 목록과 서버 안내문에서 제거한다(#34).
+과거 특정 도메인 시연용이던 인턴 지원서 초안 도구(`peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`)는 013에서 없앴다. 서버는 작업 폴더의 예전 초안 저장 파일(`drafts.sqlite3`)을 만들거나 읽거나 고치지 않고, 이미 있으면 그대로 둔다. 다른 spec이 US7을 가리키므로 번호는 비워 둔다.
 
 ---
 
@@ -152,7 +152,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 
 ### Edge Cases
 
-- 같은 내용으로 다시 저장: 초안은 입력 해시가 같으면 전처리 없이 같은 revision을 돌려준다. 파일 계획은 전처리를 다시 돌린 뒤 등록 전체가 같을 때만 revision을 올리지 않는데, 실제 LLM의 등록에는 호출 사용량(소요 시간 포함)이 들어가 사실상 매번 revision이 오른다.
+- 같은 내용으로 다시 저장: 파일 계획은 전처리를 다시 돌린 뒤 등록 전체가 같을 때만 revision을 올리지 않는데, 실제 LLM의 등록에는 호출 사용량(소요 시간 포함)이 들어가 사실상 매번 revision이 오른다.
 - 다른 수정이 진행 중(유효한 claim): 계획 저장도 거부한다.
 - 상태 폴더가 작업 폴더 안에 있거나 심볼릭 링크임: 거부한다. 상태 DB에 trigger나 view가 있으면 거부한다.
 - 상태 DB가 더 새 스키마: `SchemaVersionError`(`ValueError` 하위 클래스)로 "작업 기록이 더 새 버전의 피킷에서 저장됐습니다. 이 Claude Code 세션을 재시작해 주세요." 오류를 낸다(010).
@@ -162,7 +162,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 
 ### Functional Requirements
 
-- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 범용 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_save_contract`다. 과거 시연용 지원서 초안 도구 4개(`peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`)는 제거 대상이다(#34).
+- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 범용 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_save_contract`이고, 서버 안내문(`instructions`)은 계획 저장과 계약 저장만 안내한다. 훅 전용 도구 `peekit_hook`은 모델에게 보이지 않는다(004).
 - **FR-002**: `peekit_save_plan`은 근거를 읽어 전처리하고, 실패해도 계획을 저장해 그 대상의 수정을 BLOCK해야 한다.
 - **FR-003**: 수정 대상은 작업 폴더 안의 파일만 받고, 외부 주소는 거부해야 한다.
 - **FR-004**: 수정 직전 검사는 대상 파일의 기준선과 엔진 판정을 함께 보고, 가장 센 판정을 내야 한다.
@@ -177,7 +177,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 - **FR-017**: 세션별 읽기 기록(`reads`)과 사용자 요청 기록(`settings`의 `request:<세션>`)은 서브에이전트를 포함해 마지막 활동 시각(`session_activity`)을 기록하고, 24시간(`SESSION_TTL`) 동안 활동이 없으면 자동으로 정리해야 한다(서버 시작 시와 세션 기록 시 1시간 간격). 정리는 대기 계획, 도구 계약, 근거 미연결 작업, 재등록 필요 대상, 초안을 삭제하지 않으며, 상태 DB가 없는 작업 폴더에 빈 DB를 새로 생성하지 않아야 한다. 기존 스키마 6 DB의 `prompt:*` 잔재는 즉시 삭제하고 미추적 기존 세션 기록에는 정리 시점 기준의 보관 기한을 부여한다(011).
 - **FR-013**: `peekit_save_contract`는 행동 대상마다 계약 목록과 기준선을 저장하고, 대기 중인 계약은 대상마다 하나다.
 - **FR-014**: Bash나 외부 MCP 도구의 실행 직전 검사는 그 호출에 해당하는 대기 계약만 검사하고, 해당 여부를 정하지 못하면 모든 대기 계약을 검사해야 한다. 위반이 있으면 BLOCK이다.
-- **FR-015**: 화면에 보일 판정(`peekit_status`의 `verdict`)은 이 세션의 훅 거부, 메시지 때의 재판정, `peekit_action("check")`에서 나온 것만이다. 그 대상의 수정이 성공하거나, 메시지 때 대기 항목이 없거나, `check`에 대기 항목도 열린 초안도 없거나, 훅의 세션 ID가 바뀌면(`/clear`, `/resume`) 지운다. 지울 때는 초안 판정도 함께 지운다. 저장하지 않으므로 세션을 넘어 남지 않는다(009).
+- **FR-015**: 화면에 보일 판정(`peekit_status`의 `verdict`)은 이 세션의 훅 거부, 메시지 때의 재판정, `peekit_action("check")`에서 나온 것만이다. 그 대상의 수정이 성공하거나, 메시지 때 대기 항목이 없거나, `check`에 대기 항목이 없거나, 훅의 세션 ID가 바뀌면(`/clear`, `/resume`) 지운다. 저장하지 않으므로 세션을 넘어 남지 않는다(009).
 - **FR-016**: 서버 정보의 버전은 설치된 패키지 버전이어야 한다(009).
 
 ### Key Entities
@@ -185,7 +185,6 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 - **Workspace**: 작업 폴더 하나의 상태. 테이블 `plans`(대상별 대기 계획, revision, 기준선, 등록), `reads`(세션별 읽은 버전), `claims`(수정 예약), `tasks`(일반 작업과 계획 연결), `writes`(쓴 버전), `contracts`(행동 대상별 도구 계약과 기준선, revision, 대기 여부), `gaps`(다시 등록해야 하는 대상), `settings`(요청 기록), `session_activity`(세션별 마지막 활동 시각, 011). 세션 값: 사용하기 `on`(세션 표시 파일로 이어짐), 받은 세션 ID, 표시 판정 `shown`, 세션별 마지막 안내 글(셋은 저장하지 않음).
 - **Plan**: 대상 파일, revision, 제목, 대상 기준선 버전, 엔진 등록(001), 대기 여부.
 - **Contract 기록**: 행동 대상(명령이나 도구 이름), revision, 제목, 계약 목록(001의 ToolContract), 저장 시점 기준선, 대기 여부.
-- **DraftWorkspace**: 공고별 초안. revision, 공고와 자료의 스냅숏, 답, 등록.
 - **ProjectState**: 작업 폴더 경로 해시로 정한 사용자 상태 폴더.
 
 ## Success Criteria *(mandatory)*
@@ -195,16 +194,16 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 - **SC-001**: 계획이 기대는 값이 바뀌어 엔진 판정이 KEEP이 아니게 된 수정은 예약 없이 거부된다. 바뀐 소스에서 계획과 상관없는 필드만 달라졌고 대상 파일이 기준선 그대로면(FR-004) KEEP으로 통과한다.
 - **SC-002**: 사용하기가 켜진 동안, 전처리가 실패한 계획의 대상은 다시 저장하거나 계획이 닫히기(FR-011) 전까지 한 번도 수정되지 않는다.
 - **SC-003**: 새 세션은 작업 폴더를 복사하거나 받았어도, 다른 세션이 켜 두었어도 사용하기가 꺼진 상태로 시작한다.
-- **SC-004**: `tests/test_workspace.py`, `tests/test_drafts.py`, `tests/test_external_runtime.py`, `tests/test_contracts.py`가 모두 통과한다.
+- **SC-004**: `tests/test_workspace.py`, `tests/test_channel.py`, `tests/test_external_runtime.py`, `tests/test_contracts.py`가 모두 통과한다.
 
 ## Assumptions
 
-- 내부 LLM의 제공자, 모델, 키는 007이 정한다. 기본 제공자는 없어서, 사용자가 고르기 전에는 내부 모델 호출이 실패하고 계획은 BLOCK된다. 계획 전처리, 도구 계약 대상 판정, 초안 전처리가 모두 같은 설정을 따른다.
+- 내부 LLM의 제공자, 모델, 키는 007이 정한다. 기본 제공자는 없어서, 사용자가 고르기 전에는 내부 모델 호출이 실패하고 계획은 BLOCK된다. 계획 전처리와 도구 계약 대상 판정이 같은 설정을 따른다.
 - 세션 ID와 읽기 기록은 호스트 어댑터(현재 Claude Code 훅, 004)가 넘긴다.
 
 ## 알려진 불일치
 
-- **인턴 지원서 초안 레거시 잔존 (FR-001, US6, #34)**: `runtime/drafts.py`, `drafts.sqlite3`, MCP 도구 4개(`peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft`), 서버 `instructions`의 `"Draft tools are for internship applications"` 문구가 아직 코드에 남아 있다. 또한 `peekit_status`의 `history`가 메모리에만 있고 초안 도구에서만 쌓인다.
+- **지난 판정 목록이 늘 비어 있음 (FR-010)**: 상태의 `history`는 UI 계약의 칸이라 남아 있지만, 이것을 채우던 초안 도구가 013에서 사라져 늘 `[]`이다. 파일 계획과 계약의 판정으로 채우는 일은 아직 없다.
 - **실행 완료된 계획·계약이 대기에서 풀리지 않음 (FR-011, US2, US7, #35)**: 현재 Claude Code 훅 경로는 `finish_write(complete=False)`로 동작해 파일을 성공 수정해도 `TaskUpdate(completed)`가 없으면 계획이 대기로 남는다. 도구 계약도 `task_id` 없이 저장하거나 실행이 끝나도 해제 경로가 없어 계속 남아 무관한 호출까지 막을 수 있다.
 - **에이전트 비종속(constitution II)의 빈틈 (#36)**: 수정 직전 검사(`begin_write`/`finish_write`), 계약 실행 직전 검사(`check_contracts`), 세션 읽기 기록, 사용자 요청 채우기는 지금 Claude Code 훅(004)으로만 불린다. Codex, Antigravity 같은 다른 에이전트가 수정·실행 직전에 부를 수 있는 MCP 도구가 아직 없고, `CLAUDE_PROJECT_DIR` 환경변수에 기댄다.
 - **전처리 예외로 계획이 저장되지 않음 (FR-002 위반, #36)**: 001의 "전처리의 잡히지 않는 예외"가 나면 `save_plan`이 `checkpoint()` 전에 오류로 끝나 BLOCK 계획이 남지 않는다. 그 대상에 이미 대기 계획이 없으면 수정은 일반 수정 경로로 간다.

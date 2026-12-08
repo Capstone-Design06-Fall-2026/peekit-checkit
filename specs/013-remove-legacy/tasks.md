@@ -97,15 +97,15 @@ description: "Task list for 013-remove-legacy"
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T025 [P] `specs/001-judgment-engine/spec.md`: 알려진 불일치의 BAZE 항목을 지우고, FR-013의 "(#34)" 꼬리표를 정리한다. reviewer를 적은 곳이 있으면 정리한다.
-- [ ] T026 [P] `specs/002-mcp-server/spec.md`: Input의 drafts 언급, US6(초안 도구), 엣지 케이스의 초안 재저장 문장, Key Entities의 `DraftWorkspace`, SC-004의 `tests/test_drafts.py`, Assumptions의 "초안 전처리", 알려진 불일치의 #34 항목을 정리한다. `history`가 늘 비어 있다는 사실은 알려진 불일치에 남긴다(spec Assumptions).
-- [ ] T027 [P] `specs/004-claude-code-plugin/spec.md`: US2 Independent Test의 `tests/test_drafts.py` 참조, US의 `peekit_save_draft` 요청 채우기, 알려진 불일치의 #34 항목을 정리한다.
-- [ ] T028 [P] `specs/005-desktop-pet/spec.md`: 알려진 불일치의 가짜 게이지 항목을 지우고, 게이지를 말하는 본문(이름표 색 설명 등)을 이름표 기준으로 고친다.
-- [ ] T029 [P] `specs/006-bench/spec.md`: 개요의 "BAZE API 의존성(방법 6)은 벤치에서 제거한다(#34)"와 알려진 불일치의 BAZE 항목을 정리한다.
-- [ ] T030 [P] `docs/architecture.md`(훅 표의 `peekit_save_draft`, 도구 표의 초안 도구, 초안 도구 설명 문단)와 `docs/development.md`(runtime 설명의 초안, `--provider`의 baze, 방법 6 설명, `BAZE_API_KEY`)를 고친다.
-- [ ] T031 `pyproject.toml`과 `.claude-plugin/plugin.json`의 `version`을 0.7.0으로 올리고 `uv lock`으로 `uv.lock`을 맞춘다(research R9).
-- [ ] T032 `CHANGELOG.md`에 `## 0.7.0 - 2026-12-09` 아래 세 가지 제거를 적는다.
-- [ ] T033 quickstart의 3번, 5번 검색과 `uv run pytest` 전체를 돌려 SC-001~SC-005를 확인한다.
+- [X] T025 [P] `specs/001-judgment-engine/spec.md`: 알려진 불일치의 BAZE 항목을 지우고, FR-013의 "(#34)" 꼬리표를 정리한다. reviewer를 적은 곳이 있으면 정리한다.
+- [X] T026 [P] `specs/002-mcp-server/spec.md`: Input의 drafts 언급, US6(초안 도구), 엣지 케이스의 초안 재저장 문장, Key Entities의 `DraftWorkspace`, SC-004의 `tests/test_drafts.py`, Assumptions의 "초안 전처리", 알려진 불일치의 #34 항목을 정리한다. `history`가 늘 비어 있다는 사실은 알려진 불일치에 남긴다(spec Assumptions).
+- [X] T027 [P] `specs/004-claude-code-plugin/spec.md`: US2 Independent Test의 `tests/test_drafts.py` 참조, US의 `peekit_save_draft` 요청 채우기, 알려진 불일치의 #34 항목을 정리한다.
+- [X] T028 [P] `specs/005-desktop-pet/spec.md`: 알려진 불일치의 가짜 게이지 항목을 지우고, 게이지를 말하는 본문(이름표 색 설명 등)을 이름표 기준으로 고친다.
+- [X] T029 [P] `specs/006-bench/spec.md`: 개요의 "BAZE API 의존성(방법 6)은 벤치에서 제거한다(#34)"와 알려진 불일치의 BAZE 항목을 정리한다.
+- [X] T030 [P] `docs/architecture.md`(훅 표의 `peekit_save_draft`, 도구 표의 초안 도구, 초안 도구 설명 문단)와 `docs/development.md`(runtime 설명의 초안, `--provider`의 baze, 방법 6 설명, `BAZE_API_KEY`)를 고친다.
+- [X] T031 `pyproject.toml`과 `.claude-plugin/plugin.json`의 `version`을 0.7.0으로 올리고 `uv lock`으로 `uv.lock`을 맞춘다(research R9).
+- [X] T032 `CHANGELOG.md`에 `## 0.7.0 - 2026-12-09` 아래 세 가지 제거를 적는다.
+- [X] T033 quickstart의 3번, 5번 검색과 `uv run pytest` 전체를 돌려 SC-001~SC-005를 확인한다.
 
 ---
 
