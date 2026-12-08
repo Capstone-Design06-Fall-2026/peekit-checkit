@@ -36,7 +36,7 @@ Claude가 Edit이나 Write를 부르면 PreToolUse 훅이 서버의 `begin_write
 **Acceptance Scenarios**:
 
 1. **Given** 사용하기가 켜지고 대기 계획의 수정 직전 검사(002 US2)가 KEEP이 아님, **When** Edit의 PreToolUse, **Then** `permissionDecision: deny`와 "PeekIt <판정>. ..." 이유를 돌려준다. 근거 소스가 바뀌었어도 다시 평가해 KEEP이면 통과시킨다.
-2. **Given** 훅 처리 중 예외(DB, 형식 오류 등), **When** PreToolUse, **Then** 수정을 거부한다("PeekIt 확인 필요"). 다른 이벤트에서는 맥락으로만 알린다.
+2. **Given** 훅 처리 중 예외(`OutsideWorkspace` 제외) 또는 상태 DB 스키마 버전 불일치(`SchemaVersionError`), **When** PreToolUse, **Then** 수정을 거부한다(일반 예외는 "PeekIt 확인 필요", 스키마 불일치는 "PeekIt BLOCK. ... 세션을 재시작해 주세요."). 다른 이벤트에서는 같은 안내를 맥락으로만 알린다(010).
 3. **Given** 사용하기가 켜지고 Bash나 외부 MCP 도구(PeekIt 도구가 아닌 `mcp__*`)의 PreToolUse, **When** 서버의 계약 실행 직전 검사(002 US7)가 BLOCK이면, **Then** `permissionDecision: deny`와 "PeekIt BLOCK. ..." 이유를 돌려준다. 대기 중인 계약이 없거나 모두 성립하면 빈 출력이다.
 4. **Given** 작업 폴더 밖 파일(절대 경로), **When** Edit, **Then** 관여하지 않는다(Claude Code의 원래 권한을 따른다). 작업 폴더 안의 심볼릭 링크가 밖을 가리키거나 경로가 `..`로 밖으로 나가면 2번처럼 거부한다(003 US1).
 5. **Given** 사용하기가 꺼짐, **When** 어떤 이벤트든, **Then** 빈 출력이다.
@@ -135,7 +135,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 - **FR-001**: 훅은 `mcp_tool` 훅으로 서버 `plugin:peekit:peekit`의 `peekit_hook`을 불러야 한다(Claude Code 2.1.118 이상). 이벤트마다 인터프리터를 띄우지 않는다.
 - **FR-002**: `peekit_hook`은 UI visibility가 `["app"]`이라 모델에게 보이지 않아야 한다.
 - **FR-003**: 훅 대상은 UserPromptSubmit, PostToolUse(`Read|TaskCreate|TaskUpdate|Edit|Write|...peekit_read_source`), PreToolUse(`Edit|Write|Bash|mcp__.*`), PostToolUseFailure(`Edit|Write`)다.
-- **FR-004**: PreToolUse의 처리 실패는 수정이나 실행을 거부해야 한다(fail-safe).
+- **FR-004**: PreToolUse의 처리 실패는 수정이나 실행을 거부해야 한다(fail-safe). `host.answer()`와 `peekit_hook` 진입부는 `OutsideWorkspace` 외 모든 `Exception`을 거부로 변환하고, `hooks/hooks.json`의 `PreToolUse`에는 `"onFailure": "block"`을 두어 MCP 서버 미기동·종료·시간 초과 때도 Claude Code가 실행을 차단하게 한다(010). 비차단 이벤트에는 `"onFailure": "block"`을 두지 않는다.
 - **FR-005**: 훅이 모델에게 넣는 맥락은 판정 코드, 개수, 안내 글만 담고 파일이나 외부 소스의 값을 담지 않아야 한다.
 - **FR-006**: UI는 MCP 서버의 `peekit_status`, `peekit_set_mode`, `peekit_action`(연습은 `peekit_practice`)만 부르고, 판정 규칙을 갖지 않아야 한다.
 - **FR-007**: 연결할 때 서버의 UI 계약 번호가 `CONTRACT`(1)와 다르거나 `modeScope`가 `"session"`이 아니면, 상태를 그리지 않고(연결됨을 보이지 않고) 연결 오류로 표시하며 다시 시도하지 않아야 한다. 연결된 뒤 상태 읽기에서 그런 상태가 오면 상태 읽기를 멈추고 같게 한다(009).
@@ -155,7 +155,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 ### Measurable Outcomes
 
 - **SC-001**: 설치한 매니페스트 그대로 띄운 서버에 훅 이벤트가 도달한다(`test_hooks_from_installed_manifest_reach_the_plugin_server`).
-- **SC-002**: 훅 처리 오류가 난 Edit/Write는 한 번도 통과하지 않는다(현재 `subprocess.TimeoutExpired`는 예외, 알려진 불일치 참고).
+- **SC-002**: 훅 처리 오류가 난 Edit/Write/Bash/외부 MCP 호출은 한 번도 통과하지 않는다(010).
 - **SC-003**: `tests/peekit.test.tsx`와 `tests/test_ui_core.py`가 통과한다.
 
 ## Assumptions
@@ -167,7 +167,6 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 - **없는 문서 참조**: `hooks/contract.ts`, `register.tsx`, `types/index.d.ts`, `fake_core.py`가 "CONTRACT.md"를 약속 원문으로 가리키지만 레포에 없다. 이 spec의 CoreStatus가 지금의 약속이다.
 - **연습 도구**: UI의 `TOOLS.practice`(`peekit_practice`)는 가짜 서버에만 있고 실제 서버(002)에는 없다. 실제 서버의 상태는 `practice: false`다.
-- **훅 처리가 잡지 않는 예외**: `host.answer()`는 `OSError`, `sqlite3.Error`, `ValueError`, `TypeError`, `KeyError`, `RecursionError`만 거부로 바꾼다. GitHub 근거의 `gh` 시간 초과(`subprocess.TimeoutExpired`)는 `peekit_hook` 도구 오류로 빠져나가며, 이때 Claude Code가 Edit을 막는지는 보장되지 않는다(FR-004 위반 가능).
 - **절약량 표시**: 실제 서버는 `savings.tokens`를 `null`로 주므로 절약 화면은 실제 수치를 보이지 않는다. 원격 화면(VS Code, 데스크톱)의 SVG 절약 패널은 한도 게이지를 측정값이 아니라 시안의 예시 비율(사용량 40%, 절약량 22%)로 그린다. 터미널의 게이지는 `savings.peek`와 `savings.tokens`로 계산한다.
 - **모든 Bash와 MCP 호출에 훅이 실행됨**: PreToolUse 대상이 `Bash|mcp__.*`라서, 사용하기가 꺼져 있거나 계약이 없어도 Bash와 MCP 호출마다 `peekit_hook`이 한 번 불린다. 이때 내부 LLM은 부르지 않는다.
 - **훅 어댑터의 위치**: `runtime/host.py`는 Claude Code 전용인데 배포 패키지(`peekit_checkit/runtime/`) 안에 있다. 다른 에이전트용 어댑터를 더할 때 위치를 정해야 한다(constitution II).

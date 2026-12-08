@@ -120,8 +120,13 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
                     tool_name: str = "", tool_input: dict | None = None, tool_response: Any = None,
                     tool_use_id: str = "") -> str:
         """Answer one Claude Code hook event with its hook output (JSON)."""
-        work.join(session_id)  # After /clear the session id changes; the mode and its marks follow.
-        announce(session_id)  # Its plugin looks under the new id.
+        try:
+            work.join(session_id)  # After /clear the session id changes; the mode and its marks follow.
+            announce(session_id)  # Its plugin looks under the new id.
+        except Exception:
+            reason = "PeekIt 확인 필요. " + host.LOOKUP
+            out = host.deny(reason) if hook_event_name == "PreToolUse" else host.context(hook_event_name, reason)
+            return text(out)
         return text(host.answer(work, {
             "hook_event_name": hook_event_name, "session_id": session_id, "cwd": cwd, "agent_id": agent_id,
             "prompt": prompt, "tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,

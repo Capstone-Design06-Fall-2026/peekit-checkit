@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 - 2026-12-08
+
+### 고침
+
+- `PreToolUse` 훅에 `"onFailure": "block"`을 추가해 MCP 서버 미기동·종료·시간 초과 등 호스트 수준 실패 때도 `Edit`, `Write`, `Bash`, 외부 MCP 호출이 검증 없이 통과하지 않도록 했다.
+- 훅 처리(`host.answer()` 및 `peekit_hook` 진입부)가 `OutsideWorkspace`를 제외한 모든 `Exception`(`subprocess.TimeoutExpired`, `LLMError` 등 포함)을 포착해 `PreToolUse`에서는 거부하고 그 외 이벤트에서는 맥락으로 알리도록 고쳤다.
+- 작업 상태 DB(`workspace.sqlite3`)의 하위 호환 변경에서는 `SCHEMA`를 유지하고 비호환 변경에서만 올리도록 규칙을 정했다. 더 새 버전의 피킷이 스키마를 올려 충돌할 때는 `SchemaVersionError`로 Claude Code 세션 재시작 안내를 분명히 돌려준다.
+
 ## 0.5.0 - 2026-12-08
 
 ### 바뀐 점 (호환되지 않음)
