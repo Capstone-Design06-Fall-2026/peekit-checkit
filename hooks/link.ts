@@ -12,6 +12,7 @@ import {
   RETRY_FAST_MS,
   RETRY_SLOW_MS,
   SERVER,
+  current,
   getCore,
   getSettings,
   rt,
@@ -66,13 +67,13 @@ export async function refresh($: any): Promise<void> {
 
 /** 한 번 연결한 적이 있으면 다시 시도한다. 처음 1분은 2초, 그 뒤로는 15초 간격 */
 async function scheduleRetry($: any): Promise<void> {
-  if (rt.retry || !(await getSettings($)).onboarded) return
+  if (rt.retry || !(await current($)) || !(await getSettings($)).onboarded) return
   const now = await $.clock.now()
   if (!rt.retrySince) rt.retrySince = now
   const wait = now - rt.retrySince < RETRY_FAST_FOR_MS ? RETRY_FAST_MS : RETRY_SLOW_MS
-  rt.retry = $.clock.after(wait, () => {
+  rt.retry = $.clock.after(wait, async () => {
     rt.retry = undefined
-    void connect($, true, true)
+    if (await current($)) void connect($, true, true)
   })
 }
 
@@ -149,7 +150,8 @@ export async function connect($: any, quiet = false, again = false): Promise<boo
     return false
   }
   cancelRetry()
-  startPolling($)
+  // 연결하는 동안 세션이 끝났거나 다시 불러왔으면 상태 읽기를 시작하지 않는다
+  if (await current($)) startPolling($)
   await changeSettings($, s => ({ ...s, onboarded: true }))
   return ok
 }

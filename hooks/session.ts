@@ -9,9 +9,11 @@ import { pickSettings } from './format'
 import { cancelRetry, connect, openPractice, refresh, resetAll, toggleUse } from './link'
 import { openModel } from './model'
 import { startRelay, stopRelay } from './relay'
-import { AUTO_PANE_MS, BLINK_MS, MAX_CARDS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
+import { AUTO_PANE_MS, BLINK_MS, MAX_CARDS, claimLive, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
 
 export async function startSession($: any): Promise<void> {
+  rt.stopped = false
+  const live = await claimLive($)
   await $.command.register({ name: 'peekit', description: T.cmd.desc })
   const saved = await $.store.get('settings')
   if (saved) await setSettings($, s => pickSettings(saved, s))
@@ -26,12 +28,13 @@ export async function startSession($: any): Promise<void> {
   rt.autoOpen = $.clock.after(AUTO_PANE_MS, () => {
     void autoPane($)
   })
-  startDesk($)
+  startDesk($, live)
   startRelay($)
 }
 
 /** 세션이 끝날 때(/clear 제외): 타이머를 모두 멈추고 바탕화면 피킷의 짝을 내려놓는다 */
 export async function endSession($: any): Promise<void> {
+  rt.stopped = true
   rt.tick?.cancel()
   rt.tick = undefined
   rt.poll?.cancel()

@@ -368,6 +368,17 @@ test('연결 재시도: 약속 번호가 다르면 다시 시도하지 않음', 
   expect(d.seen.tries).toBe(1)
 })
 
+test('연결 재시도: 세션이 끝나면 다시 시도하지 않음', async ($, on) => {
+  const d = fakeLateServer(on, 100)
+  on('session.end', (_: unknown, e: any) => ({ sessionId: e.sessionId }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(2000)
+  expect(d.seen.tries).toBe(2)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-late', resume: { id: 'sess-late' } } as any)
+  await d.clock.advance(120000)
+  expect(d.seen.tries).toBe(2)
+})
+
 // 바탕화면 피킷: 브리지 폴더(<LOCALAPPDATA>/peekit/desktop)의 파일과 띄우기 명령을 테스트가 대신 받는다.
 // runs에는 띄우기에 쓰는 명령만 남긴다 (브리지 폴더 찾기는 빼고)
 function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: string[]; platform?: string; psExit?: number } = {}) {
@@ -487,6 +498,60 @@ test('바탕화면 피킷: 세션이 끝나면 짝을 내려놓고, /clear는 �
   // 타이머도 멈춰서 다시 쓰지 않는다
   await d.clock.advance(3000)
   expect(JSON.parse(files['state.json'] ?? '{}').at).toBe(0)
+})
+
+test('바탕화면 피킷: 다시 불러와도 짝 ID가 같아 이어서 짝이고 내려놓을 수 있음', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const first = JSON.parse(files['state.json'] ?? '{}').owner
+  // 다시 불러오기: session.start가 다시 오고 세션 상태는 남는다
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  const left = JSON.parse(files['state.json'] ?? '{}')
+  expect([left.owner, left.at]).toEqual([first, 0])
+})
+
+test('바탕화면 피킷: 비정상으로 끝나면 1분 간격으로 세 번까지 다시 띄움', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(1)
+  // 피킷이 뜨지 않았다(또는 죽었다): 1분 안에는 다시 띄우지 않는다
+  await d.clock.advance(30000)
+  expect(d.launches().length).toBe(1)
+  await d.clock.advance(30000)
+  expect(d.launches().length).toBe(2)
+  await d.clock.advance(300000)
+  expect(d.launches().length).toBe(3)
+})
+
+test('바탕화면 피킷: 떠 있는 동안에는 띄우지 않고, 이번만 닫기 뒤에는 이 세션에서 다시 띄우지 않음', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const beat = async () => {
+    files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 7 })
+  }
+  await beat()
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(0)
+  await beat()
+  files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 7, closed: true })
+  await d.clock.advance(180000)
+  expect(d.launches().length).toBe(0)
+})
+
+test('바탕화면 피킷: 이 세션이 시작되기 전에 이번만 닫았으면 띄움', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await d.clock.advance(10000)
+  files['pet.json'] = JSON.stringify({ at: 1, pid: 7, closed: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(1)
 })
 
 test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄움, 꾸미기에서 다시 켜면 띄움', async ($, on) => {

@@ -5,7 +5,7 @@
 
 import { atom, read, update } from 'claude-code'
 
-import type { Card, CoreView, ModelState, Settings, UiState } from '../types'
+import type { Card, CoreView, Live, ModelState, Settings, UiState } from '../types'
 import { clean } from './format'
 
 export const SERVER = 'peekit'
@@ -28,6 +28,7 @@ const setAtom = atom(
   { v: 2, skin: 'bubble', tint: 'cream', layout: 'bubble', onboarded: false } as Settings,
 )
 const cardAtom = atom({ plugin: 'peekit', key: 'cards' } as const, {} as Record<string, Card>)
+const liveAtom = atom({ plugin: 'peekit', key: 'live' } as const, { desk: '', load: '', since: 0 } as Live)
 const limitAtom = atom({ plugin: 'peekit', key: 'limits' } as const, '' as string)
 const modelAtom = atom(
   { plugin: 'peekit', key: 'model' } as const,
@@ -84,6 +85,32 @@ export async function setModel($: any, fn: (m: ModelState) => ModelState): Promi
   await update($, modelAtom, m => clean(fn(m)))
 }
 
+// 이 모듈을 불러온 한 번의 ID
+const loadId = Math.random().toString(36).slice(2, 10)
+
+/** 세션을 시작(또는 다시 불러오기)할 때: 이 모듈을 지금 모듈로 적고, 짝 ID와 세션 시작 시각은 처음 한 번만 정한다 */
+export async function claimLive($: any): Promise<Live> {
+  const now = await $.clock.now()
+  await update($, liveAtom, l => ({
+    desk: l?.desk || Math.random().toString(36).slice(2, 10),
+    load: loadId,
+    since: l?.since || now,
+  }))
+  return read($, liveAtom)
+}
+
+/** 이 모듈이 아직 일해도 되는지: 세션이 끝나지 않았고, 다시 불러와 새 모듈로 바뀌지 않았다.
+ *  상태를 읽지 못하면(끝난 모듈) 멈춘다. 상태가 비어 있으면(/clear 뒤) 지금 모듈로 본다 */
+export async function current($: any): Promise<boolean> {
+  if (rt.stopped) return false
+  try {
+    const l = await read($, liveAtom)
+    return !l?.load || l.load === loadId
+  } catch {
+    return false
+  }
+}
+
 type Timer = { cancel(): void }
 
 export const rt: {
@@ -109,6 +136,8 @@ export const rt: {
   touched: boolean
   // 바탕화면 피킷이 떠 있는지 (pet.json 소식이 6초 안). 메뉴의 띄우기 버튼을 보일지 정한다
   deskAlive: boolean
+  // 세션이 끝났는지 (session.end, /clear와 /resume 제외). 끝난 뒤에는 타이머를 새로 걸지 않는다
+  stopped: boolean
 } = {
   server: undefined,
   poll: undefined,
@@ -123,6 +152,7 @@ export const rt: {
   awaitPress: false,
   touched: false,
   deskAlive: false,
+  stopped: false,
 }
 
 export function setAwaitPress(on: boolean): void {

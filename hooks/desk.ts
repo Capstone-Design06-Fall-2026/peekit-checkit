@@ -7,6 +7,7 @@
 //   pet_off.json 사람이 자동 띄우기를 꺼 두었는지 (피킷 창의 자동으로 띄우지 않기, 꾸미기의 자동 띄우기 끄기)
 // 사람이 보는 화면(터미널, VS Code 창, 데스크톱 앱)이 붙은 창만 짝이 될 수 있고, 그 가운데 가장 최근에 쓴 창 하나가 짝이다.
 // 화면이 모두 떨어지거나 세션이 끝나면 짝을 내려놓는다(at: 0). 파일은 임시 파일에 쓴 뒤 이름을 바꿔 한 번에 바꾼다.
+// 상태와 전이는 specs/009-plugin-lifecycle/state-machine.md의 6절을 따른다.
 
 import { closeAll } from './actions'
 import { TOOLS, isActive, moodOf } from './contract'
@@ -14,7 +15,8 @@ import { T } from './copy'
 import { errText, lineOf } from './format'
 import { apply, callTool, connect } from './link'
 import { MOODS, runsOf } from './sprite'
-import { DESK_MS, getCore, getLimits, getSettings, getUi, rt, setLimits, setUi } from './state'
+import type { Live } from '../types'
+import { DESK_MS, current, getCore, getLimits, getSettings, getUi, rt, setLimits, setUi } from './state'
 
 let desk: { cancel(): void } | undefined
 // 브리지 폴더. 처음 화면이 붙었을 때 한 번 찾는다. 찾지 못하면 빈 값이고 바탕화면 연동만 멈춘다
@@ -28,28 +30,42 @@ let deskBeat = 0
 let deskTint = ''
 let deskHandled = ''
 let deskActive = 0
-// 이 창이 짝으로 state.json을 쓴 적이 있는지. 내려놓을 때만 본다
-let deskOwned = false
-// 이 창이 바탕화면 피킷을 저절로 띄워 봤는지 (로드된 뒤 한 번)
-let deskAuto = false
 let limitTick = 0
-const deskId = Math.random().toString(36).slice(2, 10)
+// 짝 ID. 세션 상태($.state)에 두어 다시 불러와도 같다. 그래서 다시 불러온 직후 끝나도 내려놓을 수 있다
+let deskId = Math.random().toString(36).slice(2, 10)
+// 이 세션이 시작된 시각. 피킷의 이번만 닫기가 이보다 나중이면 저절로 다시 띄우지 않는다
+let deskSince = 0
+// 저절로 띄우기: 이 모듈에서 띄운 횟수와 마지막 시각, 띄워도 소용없는 환경인지(uv 없음, 지원하지 않는 OS)
+let deskLaunches = 0
+let deskLaunchAt = 0
+let deskBlocked = false
+// 지금 도는 틱. 틱끼리 겹치지 않게 하고, 끝낼 때 기다렸다가 내려놓는다
+let deskBusy: Promise<void> | undefined
 
-/** 세션을 시작할 때 짝 맞추기를 처음부터 다시 하고 1초마다 상태 파일을 쓴다 */
-export function startDesk($: any): void {
+export const DESK_ALIVE_MS = 6000
+export const DESK_TAKEOVER_MS = 5000
+export const DESK_LAUNCH_MAX = 3
+export const DESK_LAUNCH_GAP_MS = 60000
+
+/** 세션을 시작할 때(다시 불러올 때도) 짝 맞추기를 처음부터 다시 하고 1초마다 상태 파일을 쓴다 */
+export function startDesk($: any, live: Live): void {
+  deskId = live.desk || deskId
+  deskSince = live.since
   deskLast = ''
   deskTint = ''
   desk?.cancel()
   desk = $.clock.every(DESK_MS, () => {
-    void deskTick($)
+    if (!deskBusy) deskBusy = deskTick($).finally(() => (deskBusy = undefined))
   })
 }
 
-/** 세션이 끝날 때: 타이머를 멈추고, 짝이었으면 바로 내려놓아 다른 창이 넘겨받게 한다 */
+/** 세션이 끝날 때: 타이머를 멈추고, 도는 틱을 기다린 뒤 짝이면 바로 내려놓아 다른 창이 넘겨받게 한다 */
 export async function stopDesk($: any): Promise<void> {
   desk?.cancel()
   desk = undefined
-  await releaseDesk($)
+  await deskBusy
+  // 화면 없는 세션(claude -p)은 끝날 때도 브리지를 찾지 않는다
+  await releaseDesk($, await hasScreen($))
 }
 
 /** 사람이 보는 화면이 붙어 있는지. 화면이 없는 실행(claude -p, SDK)과 휴대폰만 붙은 세션은 아니다 */
@@ -103,13 +119,14 @@ async function writeAtomic($: any, path: string, text: string): Promise<void> {
   await $.fs.rename(tmp, path)
 }
 
-/** 짝이면 내려놓는다: at과 active를 0으로 써서 바탕화면 피킷과 다른 창이 바로 알게 한다 */
-async function releaseDesk($: any): Promise<void> {
-  if (!deskOwned || !deskDir) return
+/** 짝이면 내려놓는다: at과 active를 0으로 써서 바탕화면 피킷과 다른 창이 바로 알게 한다.
+ *  짝인지는 state.json의 owner로만 본다 (다시 불러와 모듈 변수가 비어도 같은 답이다).
+ *  look이 아니면 이미 찾은 브리지만 본다(화면 없는 세션은 브리지를 찾지도 않는다) */
+async function releaseDesk($: any, look = false): Promise<void> {
   try {
+    if (!(look ? await findBridge($) : deskFound && (await deskFound))) return
     const old = await readJson($, `${deskDir}/state.json`)
-    if (old?.owner === deskId) await writeAtomic($, `${deskDir}/state.json`, JSON.stringify({ ...old, at: 0, active: 0 }))
-    deskOwned = false
+    if (old?.owner === deskId && old.at !== 0) await writeAtomic($, `${deskDir}/state.json`, JSON.stringify({ ...old, at: 0, active: 0 }))
     deskLast = ''
   } catch {
     // 못 쓰면 6초 뒤 바탕화면 피킷이 꺼진 상태로 본다
@@ -132,6 +149,7 @@ async function readJson($: any, file: string): Promise<any> {
 
 async function deskTick($: any): Promise<void> {
   try {
+    if (!(await current($))) return
     if (!(await hasScreen($))) {
       await releaseDesk($)
       return
@@ -139,7 +157,7 @@ async function deskTick($: any): Promise<void> {
     if (!(await findBridge($))) return
     const now = await $.clock.now()
     const pet = await readJson($, `${deskDir}/pet.json`)
-    rt.deskAlive = !!pet && typeof pet.at === 'number' && now - pet.at < 6000
+    rt.deskAlive = petAlive(pet, now)
     // 꾸미기 화면이 자동 띄우기 켬/끔을 그릴 수 있게 꺼 둔 표시를 화면 상태에 옮긴다
     const off = (await readJson($, `${deskDir}/pet_off.json`))?.off === true
     if (off !== ((await getUi($)).deskOff ?? false)) await setUi($, u => ({ ...u, deskOff: off }))
@@ -150,11 +168,12 @@ async function deskTick($: any): Promise<void> {
     // 짝 정하기: 상태를 쓰는 창이 없거나(5초 넘게 조용하거나 내려놓음), 나보다 먼저 쓴 창이면 내가 맡는다
     const old = await readJson($, `${deskDir}/state.json`)
     const mine =
-      !old || old.owner === deskId || typeof old.at !== 'number' || now - old.at > 5000 || deskActive > (old.active ?? 0)
-    if (!mine) {
-      deskOwned = false
-      return
-    }
+      !old ||
+      old.owner === deskId ||
+      typeof old.at !== 'number' ||
+      now - old.at > DESK_TAKEOVER_MS ||
+      deskActive > (old.active ?? 0)
+    if (!mine) return
     // 이미 들어준 부탁은 상태 파일에 남아 있다 (다시 불러오거나 다른 창이 맡아도 또 들어주지 않도록)
     if (!deskHandled && typeof old?.handled === 'string') deskHandled = old.handled
     // 바탕화면 피킷이 VS Code 창을 여는 동안 기다릴 수 있게 2분까지 받는다. 그보다 오래된 부탁은 버린다
@@ -165,10 +184,13 @@ async function deskTick($: any): Promise<void> {
     }
     // 실제 구독 한도(5시간, 7일 창)를 5초마다 읽는다. 구독이 아니면 비어 있다
     if (limitTick++ % 5 === 0) void readLimits($)
-    // 화면이 붙으면 바탕화면 피킷을 저절로 띄운다
-    if (!deskAuto) {
-      deskAuto = true
-      void autoDesk($)
+    // 피킷이 떠 있지 않으면 저절로 띄운다 (6.1절의 조건)
+    if (shouldLaunch(pet, off, now)) {
+      deskLaunches++
+      deskLaunchAt = now
+      void launchDesk($).then(msg => {
+        if (msg === T.cmd.deskNoUv || msg === T.cmd.deskUnsupported) deskBlocked = true
+      })
     }
     const s = await getSettings($)
     if (s.tint !== deskTint) {
@@ -190,8 +212,9 @@ async function deskTick($: any): Promise<void> {
       plugin: { version: deskVersion, script: deskScript },
     })
     if (body !== deskLast || now - deskBeat > 2000) {
+      // 그사이 세션이 끝났으면 쓰지 않는다 (끝낼 때 내려놓은 것을 덮지 않게)
+      if (!(await current($))) return
       await writeAtomic($, `${deskDir}/state.json`, JSON.stringify({ ...JSON.parse(body), at: now }))
-      deskOwned = true
       deskLast = body
       deskBeat = now
     }
@@ -232,15 +255,19 @@ async function deskRequest($: any, action: string): Promise<void> {
   }
 }
 
-/** 저절로 띄우기: 사람이 바탕화면 피킷을 꺼 두었거나(pet_off.json) 이미 떠 있으면(pet.json이 6초 안) 그냥 둔다 */
-async function autoDesk($: any): Promise<void> {
-  if (!(await findBridge($))) return
-  const off = await readJson($, `${deskDir}/pet_off.json`)
-  if (off?.off === true) return
-  const pet = await readJson($, `${deskDir}/pet.json`)
-  const now = await $.clock.now()
-  if (pet && typeof pet.at === 'number' && now - pet.at < 6000) return
-  await launchDesk($)
+/** 피킷이 살아 있는지: pet.json 소식이 6초 안이고 닫힌 표시가 없다 */
+function petAlive(pet: any, now: number): boolean {
+  return !!pet && typeof pet.at === 'number' && now - pet.at < DESK_ALIVE_MS && pet.closed !== true
+}
+
+/** 저절로 띄울지: 꺼 두지 않았고, 떠 있지 않고, 이 세션이 시작된 뒤 이번만 닫기를 하지 않았고,
+ *  이 모듈에서 띄우기가 막히지 않았고, 세 번보다 적게 띄웠고, 마지막으로 띄운 지 1분이 지났다.
+ *  피킷이 비정상으로 끝나도(교체 실패, 강제 종료) 짝인 창이 다시 띄운다 */
+function shouldLaunch(pet: any, off: boolean, now: number): boolean {
+  if (off || petAlive(pet, now) || deskBlocked) return false
+  if (pet?.closed === true && typeof pet.at === 'number' && pet.at >= deskSince) return false
+  if (deskLaunches >= DESK_LAUNCH_MAX) return false
+  return deskLaunches === 0 || now - deskLaunchAt >= DESK_LAUNCH_GAP_MS
 }
 
 /** 브리지를 못 찾았을 때 알릴 말: Windows와 WSL이 아니면 지원하지 않음, 그 밖에는 띄우지 못함 */

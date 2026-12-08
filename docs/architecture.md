@@ -76,7 +76,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | `peekit_save_contract` | 되돌리기 어려운 행동의 도구 계약 저장 |
 | `peekit_read_source` | 외부 근거 읽기 및 세션별 버전 기록 |
 | `peekit_status` | UI 상태 반환 (`include_pending=true`면 대기 수정과 변경 위치 포함) |
-| `peekit_set_mode` | 이 세션(MCP 서버 프로세스)에서 피킷 켜기 또는 끄기 |
+| `peekit_set_mode` | 이 Claude Code 세션에서 피킷 켜기 또는 끄기 (세션 ID마다 표시를 남겨 서버가 다시 떠도 이어 감) |
 | `peekit_action` | UI 메뉴 동작(작업 근거 확인) 실행 |
 | `peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft` | 인턴 지원서 초안 관리 |
 | `peekit_hook` | 훅 전용 도구 (`_meta.ui.visibility`가 `["app"]`이라 모델에 비노출) |

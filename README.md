@@ -53,7 +53,7 @@ claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-ch
 
 처음에는 `/peekit 모델`로 피킷이 계획을 읽을 때 쓸 내부 모델을 고른다. 기본값이 없어서, 고르기 전에는 피킷이 계획을 확인하지 못하고 작업을 멈춘다(`BLOCK`).
 
-Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 Claude Code 세션마다 꺼진 상태로 시작하며, 꺼져 있는 동안에는 개입하지 않는다. 한 세션에서 켜도 같은 폴더의 다른 세션에는 영향이 없다. 사용을 멈추려면 `/peekit 끄기`를 입력한다.
+Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 Claude Code 세션마다 꺼진 상태로 시작하며, 꺼져 있는 동안에는 개입하지 않는다. 한 세션에서 켜도 같은 폴더의 다른 세션에는 영향이 없다. `/clear` 뒤에도 켜진 채이고, 같은 세션을 하루 안에 `--resume`으로 이어 가면 켜진 채로 이어진다. 사용을 멈추려면 `/peekit 끄기`를 입력한다.
 
 ### 작업 흐름
 

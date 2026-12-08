@@ -141,14 +141,73 @@ class CloseTest(unittest.TestCase):
         self.fake.write = lambda name, data: pet.Pet.write(self.fake, name, data)
 
     def test_close_once_keeps_auto_launch(self):
+        self.fake.version = "0.5.0"
         pet.Pet.close_once(self.fake)
         self.assertEqual(self.closed, [True])
         self.assertFalse((self.bridge / "pet_off.json").exists())
+        # The closed mark tells sessions already open not to launch it again.
+        self.assertTrue(json.loads((self.bridge / "pet.json").read_text(encoding="utf-8"))["closed"])
 
     def test_do_not_launch_automatically_writes_the_off_setting(self):
         pet.Pet.quit(self.fake)
         self.assertEqual(self.closed, [True])
         self.assertTrue(json.loads((self.bridge / "pet_off.json").read_text(encoding="utf-8"))["off"])
+
+
+class ReplaceTest(unittest.TestCase):
+    """A newer plugin's pet takes over only after it answers; without an answer the old pet stays."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.bridge = Path(temp.name)
+        patcher = patch.object(pet, "BRIDGE", self.bridge)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.script = self.bridge / "new_pet.pyw"
+        self.script.write_text("", encoding="utf-8")
+        self.closed = []
+        self.spawned = []
+        spawn = patch.object(pet, "spawn_detached", lambda args: self.spawned.append(args))
+        spawn.start()
+        self.addCleanup(spawn.stop)
+        self.fake = type("FakePet", (), {})()
+        self.fake.root = type("Root", (), {"destroy": lambda _: self.closed.append(True)})()
+        self.fake.version = "0.5.0"
+        self.fake.replacing = ""
+        self.fake.replace_until = 0.0
+        self.fake.online = lambda: True
+        self.fake.state = {"plugin": {"version": "0.6.0", "script": str(self.script)}}
+
+    def test_replace_waits_for_the_new_pets_answer(self):
+        pet.Pet.maybe_replace(self.fake)
+        self.assertEqual(self.spawned[0][-2:], ["--replace", str(os.getpid())])
+        self.assertEqual(self.closed, [])
+        pet.Pet.check_replace(self.fake)
+        self.assertEqual(self.closed, [])
+        pet.write_file(self.bridge / "replacing.json",
+                       json.dumps({"pid": 99, "for": os.getpid(), "at": pet.now_ms()}))
+        pet.Pet.check_replace(self.fake)
+        self.assertEqual(self.closed, [True])
+
+    def test_no_answer_leaves_the_old_pet_and_that_version_is_not_tried_again(self):
+        pet.Pet.maybe_replace(self.fake)
+        pet.write_file(self.bridge / "replacing.json", json.dumps({"pid": 99, "for": 1, "at": pet.now_ms()}))
+        self.fake.replace_until = time.time() - 1
+        pet.Pet.check_replace(self.fake)
+        self.assertEqual((self.closed, self.fake.replace_until), ([], 0.0))
+        pet.Pet.maybe_replace(self.fake)
+        self.assertEqual(len(self.spawned), 1)
+
+    def test_answer_helpers(self):
+        self.assertEqual(pet.replace_arg(["--replace", "42"]), 42)
+        self.assertEqual(pet.replace_arg(["--replace"]), 0)
+        self.assertEqual(pet.replace_arg([]), 0)
+        now = pet.now_ms()
+        self.assertTrue(pet.replace_acked({"for": 7, "at": now}, 7, now))
+        self.assertFalse(pet.replace_acked({"for": 7, "at": now - 11000}, 7, now))
+        self.assertFalse(pet.replace_acked({"for": 8, "at": now}, 7, now))
+        self.assertFalse(pet.replace_acked(None, 7, now))
 
 
 if __name__ == "__main__":

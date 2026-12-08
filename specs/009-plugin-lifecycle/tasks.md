@@ -131,6 +131,22 @@ description: "Task list for 009-plugin-lifecycle"
 
 ---
 
+## Phase 12: 상태 머신 적용
+
+상태 머신([state-machine.md](state-machine.md))을 먼저 정하고, 표와 코드가 어긋난 곳을 고친다.
+
+- [X] T034 구성 요소마다 상태, 사건, 전이, 불변식을 코드 없이 정한다. 위치: `specs/009-plugin-lifecycle/state-machine.md`
+- [X] T035 [US2] 세션 표시 파일(`SessionMarks`)과 `Workspace.join`을 더하고, 서버가 시작 세션 ID와 훅마다 받은 세션 ID로 부른다(state-machine.md 2, FR-013, data-model.md 세션 상태 `Workspace.sessions`, `SessionMarks`). 서버를 다시 띄워도 켜짐이 이어지는 시험 포함. 위치: `peekit_checkit/runtime/state.py`, `peekit_checkit/runtime/workspace.py`, `peekit_checkit/runtime/server.py`, `tests/test_workspace.py`
+- [X] T036 [US8] 플러그인 수명 값(`live`)과 `current()`를 두고, 재시도, 상태 읽기 시작, 중계, 짝 틱이 일하기 전에 확인한다. 세션이 끝나면 `rt.stopped`(state-machine.md 1.1, FR-029, data-model.md 플러그인 세션 상태 `live`). 세션이 끝난 뒤 재시도하지 않는 시험 포함. 위치: `types/index.d.ts`, `hooks/state.ts`, `hooks/link.ts`, `hooks/relay.ts`, `hooks/session.ts`, `tests/peekit.test.tsx`
+- [X] T037 [US3] 짝 ID를 `live.desk`로 옮기고, 내려놓기를 `state.json`의 `owner`로만 판단한다. 틱이 겹치지 않게 하고, 끝낼 때 도는 틱을 기다린 뒤 내려놓는다(state-machine.md 6, FR-009). 다시 불러온 뒤 내려놓는 시험 포함. 위치: `hooks/desk.ts`, `tests/peekit.test.tsx`
+- [X] T038 [US4] 자동 띄우기를 6.1절 조건으로 바꾸고, 피킷의 "이번만 닫기"가 `pet.json`에 `closed`를 쓴다(FR-028). 다시 띄우기, 이번만 닫기, 세션 전 닫기 시험 포함. 위치: `hooks/desk.ts`, `desktop/peekit_pet.pyw`, `tests/peekit.test.tsx`, `tests/test_desktop_pet.py`
+- [X] T039 [US1] 피킷 교체를 `replacing.json` 답을 받은 뒤에만 끝내도록 바꾼다(state-machine.md 7, FR-006). 답이 없으면 남는 시험 포함. 위치: `desktop/peekit_pet.pyw`, `tests/test_desktop_pet.py`
+- [X] T040 [US8] CLI 실행 중 목록과 `kill_all()`, Windows 작업 개체를 더하고 서버가 끝날 때 부른다(state-machine.md 8, FR-026, data-model.md CLI 자식 프로세스). 서버가 강제로 끝나도 손자까지 끝나는 시험(Windows) 포함. 위치: `peekit_checkit/providers/cli.py`, `peekit_checkit/runtime/server.py`, `tests/test_providers.py`
+- [X] T041 기준 spec(002, 004, 005, 007), 문서, `CHANGELOG.md`의 0.5.0을 이 단계에 맞춘다
+- [X] T042 `uv run pytest -q`, `claude plugin test .`, `claude plugin validate .`
+
+---
+
 ## Dependencies & Execution Order
 
 - Phase 2(T002 위치, T004 원자적 쓰기)는 US1, US3, US5의 플러그인 쪽 작업보다 먼저 한다. T003은 피킷 쪽 작업(T006 이후)보다 먼저 한다.

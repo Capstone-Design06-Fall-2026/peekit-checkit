@@ -103,6 +103,16 @@ export type ModelState = {
   rev: number
 }
 
+// 다시 불러오기(모듈을 새로 읽음) 사이에 이어지는 값
+export type Live = {
+  // 바탕화면 짝 ID. 다시 불러와도 같아서, 다시 불러온 직후에도 짝을 내려놓을 수 있다
+  desk: string
+  // 지금 적재된 모듈의 ID. 이전 모듈의 남은 일은 이 값이 자기 것이 아니면 멈춘다
+  load: string
+  // 이 세션이 시작된 시각 (첫 적재 때 한 번 정한다). 바탕화면 피킷의 이번만 닫기와 견준다
+  since: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     peekit: {
@@ -113,6 +123,8 @@ declare module 'claude-code' {
       // 실제 구독 한도 한 줄 (예: 이번 주 한도 23.5% 사용 중). 한도 정보가 없으면 빈 글
       limits: string
       model: ModelState
+      // 이 Claude Code 프로세스의 수명 정보. 다시 불러와도 남는다
+      live: Live
     }
   }
 }

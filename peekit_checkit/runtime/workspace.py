@@ -18,7 +18,7 @@ from ..core.evidence import file_name, file_version, observed_version
 from ..core.llm import LLMError
 from ..core.preprocess import PlanInput, preprocess
 from ..core.sources import SCHEME_RE, LocalFileSource, SourceRegistry, SourceSnapshot
-from .state import ProjectState
+from .state import MARK_REFRESH, ProjectState, SessionMarks
 
 SCHEMA = 6
 TABLES = (
@@ -64,18 +64,21 @@ def _target_name(root: Path, target: str) -> str:
 
 
 class Workspace:
-    def __init__(self, root: str | Path, *, registry: SourceRegistry | None = None):
+    def __init__(self, root: str | Path, *, registry: SourceRegistry | None = None, marks: SessionMarks | None = None):
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("작업 폴더가 필요합니다.")
         self.state = ProjectState(self.root)
         self.db_file = self.state.folder / "workspace.sqlite3"
         self.registry = registry if registry is not None else SourceRegistry(default=LocalFileSource(self.root))
-        # Session state: one Workspace lives in one MCP server process, which is one agent session.
-        # Nothing here is stored, so another session on the same folder never sees it.
+        # Session state: one Workspace lives in one MCP server process, which serves one Claude Code process.
+        # Nothing here is stored, so another session on the same folder never sees it. Only the mode is also
+        # marked per session id (marks), so a server started again in the same session continues it.
         self.on = False
         self.shown: dict | None = None
         self.prompts: dict[str, str] = {}
+        self.marks = marks
+        self.sessions: dict[str, float] = {}  # session ids this process served -> when their mark was written
 
     @contextmanager
     def _db(self):
@@ -127,6 +130,34 @@ class Workspace:
         if not enabled:
             self.shown = None
         self.on = enabled
+        if self.marks:
+            for session_id in self.sessions:
+                self._mark(session_id)
+
+    def join(self, session_id: str, now: float | None = None):
+        """A session id this process serves: at start, and from every hook (/clear and /resume change it).
+        A new id whose mark is on turns the mode on; while on, each id's mark is written and kept fresh."""
+        if not self.marks or not session_id:
+            return
+        now = now or time.time()
+        if session_id not in self.sessions:
+            self.sessions[session_id] = 0.0
+            if not self.on and self.marks.is_on(session_id, now):
+                try:
+                    self.set_enabled(True)
+                except ValueError:
+                    pass  # The state folder moved into the workspace; it stays off.
+                return
+        if self.on and now - self.sessions[session_id] >= MARK_REFRESH:
+            self._mark(session_id, now)
+
+    def _mark(self, session_id: str, now: float | None = None):
+        if self.on:
+            self.marks.write(session_id)
+            self.sessions[session_id] = now or time.time()
+        else:
+            self.marks.remove(session_id)
+            self.sessions[session_id] = 0.0
 
     def show(self, result: dict):
         """The verdict this session's UI shows."""

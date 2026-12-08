@@ -9,13 +9,16 @@
 플러그인 버전마다 설치 폴더가 달라도 브리지는 하나다.
   state.json   확장이 1초마다 쓰는 지금 상태      sprites.json 확장이 쓰는 피킷 그림
   request.json 이 프로그램이 쓰는 부탁 (use, stop)
-  pet.json     이 프로그램이 2초마다 쓰는 떠 있다는 표시 (시각, 프로세스 번호, 버전)
+  pet.json     이 프로그램이 2초마다 쓰는 떠 있다는 표시 (시각, 프로세스 번호, 버전). 이번만 닫으면 closed가 붙는다
+  replacing.json 새 버전 피킷이 옛 피킷에게 보내는 답 (나 떴으니 끝나도 된다)
 윈도우 파이썬(tkinter)으로 돈다. 확장의 /peekit 바탕화면 명령이 이 파일을 켠다.
 
 버전이 바뀔 때:
 - 이 기능 전 버전은 설치 폴더 안 .peekit-desktop을 썼다. 처음 뜰 때 그 폴더의 위치와 꺼짐 설정을 한 번 옮겨 오고,
   그 폴더로 떠 있는 옛 피킷을 끝낸다.
-- state.json의 plugin.version이 이 피킷보다 높으면 그 버전의 스크립트(plugin.script)로 바꿔 띄우고 끝난다.
+- state.json의 plugin.version이 이 피킷보다 높으면 그 버전의 스크립트(plugin.script)를 --replace로 띄운다.
+  새 피킷이 replacing.json으로 답하면 끝나고, 10초 안에 답이 없으면 그대로 남는다(그 버전은 다시 시도하지 않음).
+상태와 전이는 specs/009-plugin-lifecycle/state-machine.md의 7절을 따른다.
 """
 
 import ctypes
@@ -195,6 +198,21 @@ def end_pet(pid: int) -> bool:
         k32.CloseHandle(ctypes.c_void_p(handle))
 
 
+def replace_arg(argv: list[str]) -> int:
+    """--replace <옛 피킷 pid>의 pid. 없거나 숫자가 아니면 0"""
+    try:
+        i = argv.index('--replace')
+        return int(argv[i + 1])
+    except (ValueError, IndexError):
+        return 0
+
+
+def replace_acked(data, pid: int, now: float) -> bool:
+    """replacing.json이 이 피킷(pid)에게 보낸 10초 안의 답인지"""
+    return (isinstance(data, dict) and data.get('for') == pid and isinstance(data.get('at'), (int, float))
+            and now - data['at'] < REPLACE_WAIT_S * 1000)
+
+
 def next_announce(last: str, key: str, online: bool, quiet: bool) -> tuple[bool, str]:
     """판정을 알릴지와 새로 기억할 판정. 연결이 끊긴 동안 읽은 것은 판정이 아니므로 기억을 바꾸지 않는다.
     quiet는 켜자마자이거나 다른 말풍선을 보이는 중이라 알리지 않을 때다."""
@@ -317,7 +335,8 @@ class Pet:
         self.menu.add_command(label='이번만 닫기', command=self.close_once)
         self.menu.add_command(label='자동으로 띄우지 않기', command=self.quit)
         self.version = pet_version()
-        self.replacing = ''
+        self.replacing = ''  # 바꿔 띄워 본 버전. 실패해도 같은 버전으로 다시 시도하지 않는다
+        self.replace_until = 0.0  # 새 피킷의 답을 기다리는 마감 (0이면 기다리지 않음)
 
         self.poll()
         self.frame()
@@ -337,7 +356,9 @@ class Pet:
         self.root.after(2000, self.beat)
 
     def close_once(self) -> None:
-        """이번만 닫는다. 꺼짐 설정은 그대로라 다음에 화면이 붙은 세션이 로드되면 다시 뜬다"""
+        """이번만 닫는다. 꺼짐 설정은 그대로다. 닫힌 표시(closed)를 남겨 지금 열린 세션들은 다시 띄우지 않고,
+        이 뒤에 시작한 세션이 다시 띄운다"""
+        self.write('pet.json', {'at': now_ms(), 'pid': os.getpid(), 'v': self.version, 'closed': True})
         self.root.destroy()
 
     def quit(self) -> None:
@@ -353,7 +374,7 @@ class Pet:
         version, script = str(plugin.get('version') or ''), str(plugin.get('script') or '')
         if not script or version == self.replacing or not is_newer(version, self.version):
             return
-        self.replacing = version  # 실패해도 같은 버전으로 다시 시도하지 않는다
+        self.replacing = version
         try:
             if not Path(script).is_file():
                 raise OSError(f'no script {script}')
@@ -361,8 +382,19 @@ class Pet:
         except OSError as err:
             log.warning('replace %s: %s', version, err)
             return
-        log.info('replace %s -> %s', self.version, version)
-        self.root.destroy()
+        log.info('replace %s -> %s: waiting for the new pet', self.version, version)
+        self.replace_until = time.time() + REPLACE_WAIT_S
+
+    def check_replace(self) -> None:
+        """새 피킷이 떴다고 답하면 끝난다. 마감까지 답이 없으면 이 피킷이 그대로 남는다"""
+        if not self.replace_until:
+            return
+        if replace_acked(read_json(BRIDGE / 'replacing.json'), os.getpid(), now_ms()):
+            log.info('replaced by the new pet')
+            self.root.destroy()
+        elif time.time() > self.replace_until:
+            log.warning('replace %s: no answer, staying', self.replacing)
+            self.replace_until = 0.0
 
     def online(self) -> bool:
         s = self.state
@@ -381,10 +413,15 @@ class Pet:
                     self.sprites = data['moods']
                     self.sprites_mtime = sp.stat().st_mtime
             self.after_poll()
-            self.maybe_replace()
+            self.check_replace()
+            if not self.replace_until:
+                self.maybe_replace()
         except Exception as err:  # noqa: BLE001
             log.warning('poll: %s', err)
-        self.root.after(400, self.poll)
+        try:
+            self.root.after(400, self.poll)
+        except tk.TclError:
+            pass  # The window closed during this poll (replaced).
 
     def after_poll(self) -> None:
         t = time.time()
@@ -712,7 +749,14 @@ class Pet:
 
 def main() -> None:
     setup_log()
-    replace = '--replace' in sys.argv[1:]
+    replace = replace_arg(sys.argv[1:])
+    if replace:
+        # 옛 피킷에게 떴다고 답한다. 옛 피킷이 끝나면 아래에서 단일 실행 잠금을 얻는다
+        try:
+            BRIDGE.mkdir(parents=True, exist_ok=True)
+            write_file(BRIDGE / 'replacing.json', json.dumps({'pid': os.getpid(), 'for': replace, 'at': now_ms()}))
+        except OSError as err:
+            log.warning('replace answer: %s', err)
     legacy = legacy_bridges()
     try:
         migrate(BRIDGE, legacy)

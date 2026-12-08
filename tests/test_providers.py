@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ from peekit_checkit import providers
 from peekit_checkit.core.llm import LLMError
 from peekit_checkit.providers import config
 from peekit_checkit.providers.api import AnthropicLLM, OpenAICompatibleLLM
-from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CliLLM, CodexCliLLM
+from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CliLLM, CodexCliLLM, kill_all
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"],
           "additionalProperties": False}
@@ -267,6 +268,13 @@ time.sleep(60)
 """
 
 
+SERVER_CALL = """
+import sys
+from peekit_checkit.providers.cli import run_tree
+run_tree([sys.executable, "-c", GRANDCHILD, sys.argv[1]], input="", cwd=".", env=None, timeout=60)
+""".replace("GRANDCHILD", repr(GRANDCHILD))
+
+
 class TreeCli(CliLLM):
     binary = sys.executable
     label = "Test CLI"
@@ -285,6 +293,48 @@ class CliTreeTest(unittest.TestCase):
             while alive(pid) and time.monotonic() < deadline:
                 time.sleep(0.1)
             self.assertFalse(alive(pid))
+
+    def test_kill_all_ends_running_trees(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "pid"
+            errors = []
+
+            def call():
+                try:
+                    TreeCli(timeout=60).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+                except LLMError as exc:
+                    errors.append(exc)
+
+            worker = threading.Thread(target=call)
+            worker.start()
+            deadline = time.monotonic() + 20
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            pid = int(pid_file.read_text())
+            kill_all()
+            worker.join(10)
+            self.assertFalse(worker.is_alive())
+            deadline = time.monotonic() + 5
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(alive(pid))
+
+    @unittest.skipUnless(os.name == "nt", "Windows job object")
+    def test_trees_end_with_a_killed_server_on_windows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "pid"
+            server = subprocess.Popen([sys.executable, "-c", SERVER_CALL, str(pid_file)])
+            deadline = time.monotonic() + 20
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            pid = int(pid_file.read_text())
+            server.kill()  # TerminateProcess: no cleanup code runs in the server
+            server.wait(10)
+            deadline = time.monotonic() + 5
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(alive(pid))
+
 
 
 def alive(pid: int) -> bool:

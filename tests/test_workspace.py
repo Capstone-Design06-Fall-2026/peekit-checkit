@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,6 +16,7 @@ from fake_llm import FakeLLM, condition, spec, value, watch
 from peekit_checkit import Workspace
 from peekit_checkit.core.evidence import OutsideWorkspace
 from peekit_checkit.runtime import host
+from peekit_checkit.runtime.state import MARK_REFRESH, MARK_TTL, SessionMarks
 from plugin import hooks as plugin_hooks
 from plugin import manifest, server_params
 
@@ -126,6 +128,49 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.work.resume(), [])
         host.prompt(self.work, "first", "다음 일")
         self.assertIsNone(self.work.shown)
+
+    def test_session_mode_survives_a_server_restart_in_the_same_session(self):
+        marks = SessionMarks()
+        first = Workspace(self.root, marks=marks)
+        first.join("s1")
+        self.assertFalse(first.enabled())
+        first.set_enabled(True)
+        first.join("s2")  # /clear: the same process serves a new session id
+        # Claude Code starts the server again under either id: it continues on.
+        for session in ("s1", "s2"):
+            again = Workspace(self.root, marks=marks)
+            again.join(session)
+            self.assertTrue(again.enabled(), session)
+        # Another session on the same folder stays off.
+        other = Workspace(self.root, marks=marks)
+        other.join("s3")
+        self.assertFalse(other.enabled())
+        # A later hook with a session id that is on turns a fresh process on too.
+        other.join("s1")
+        self.assertTrue(other.enabled())
+        # Turning off clears every id this process served, so no restart turns it back on.
+        first.set_enabled(False)
+        for session in ("s1", "s2"):
+            again = Workspace(self.root, marks=marks)
+            again.join(session)
+            self.assertFalse(again.enabled(), session)
+        # A mark older than a day no longer counts and is swept.
+        first.set_enabled(True)
+        old = time.time() - MARK_TTL - 10
+        os.utime(marks.folder / "s1", (old, old))
+        late = Workspace(self.root, marks=marks)
+        late.join("s1")
+        self.assertFalse(late.enabled())
+        marks.sweep()
+        self.assertFalse((marks.folder / "s1").exists())
+        self.assertTrue((marks.folder / "s2").exists())
+        # An "on" session keeps its mark fresh from its hooks.
+        before = (marks.folder / "s2").stat().st_mtime
+        first.join("s2", now=time.time() + MARK_REFRESH + 1)
+        self.assertGreaterEqual((marks.folder / "s2").stat().st_mtime, before)
+        self.assertFalse(marks.folder.is_relative_to(self.root))
+        marks.write("../escape")
+        self.assertFalse((marks.folder.parent / "escape").exists())
 
     def save(self, session, target="README.md", action="기본 제한 시간 수정", values=None, revision=0, **kw):
         values = {"timeout": json.loads(self.config.read_text(encoding="utf-8"))["timeout_seconds"]} if values is None else values

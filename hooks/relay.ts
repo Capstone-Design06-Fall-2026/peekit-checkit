@@ -4,6 +4,8 @@
 //  - 여기서는 자기 세션 ID의 파일만 읽고, 일감을 기다렸다가 $.model.complete로 답해 돌려준다
 //  - 키를 따로 두지 않는다. 이 세션이 쓰는 계정(구독, API 키, 사내 프록시)이 그대로 답한다
 
+import { current } from './state'
+
 type Timer = { cancel(): void }
 
 const TICK_MS = 1000
@@ -81,9 +83,14 @@ export async function channelFetch($: any, path: string, body?: unknown, timeout
 }
 
 // 일감 요청은 한 번에 하나만 보낸다. 받은 일감은 따로 답하고, 바로 다음 일감을 받으러 간다
+// 세션이 끝났거나 다시 불러와 새 모듈로 바뀌었으면 더 받지 않는다 (이어서 부르는 일이 타이머 밖에서 돌기 때문)
 async function relayTick($: any): Promise<void> {
   if (asking || working >= MAX_JOBS) return
   asking = true
+  if (!(await current($))) {
+    asking = false
+    return
+  }
   let job: any
   try {
     const r = await channelFetch($, '/llm/job', undefined, WAIT_MS)

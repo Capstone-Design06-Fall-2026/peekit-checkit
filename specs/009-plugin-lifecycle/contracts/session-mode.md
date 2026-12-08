@@ -2,10 +2,18 @@
 
 도구 이름과 입력은 바뀌지 않는다. 뜻만 바뀐다.
 
-- `peekit_set_mode(on)`: 이 MCP 서버 프로세스(Claude Code 세션 하나)의 사용하기를 켜거나 끈다. 다른 세션과 DB의 기록은 바꾸지 않는다. 설명은 "Enable or disable PeekIt for this session."이다.
+- `peekit_set_mode(on)`: 이 Claude Code 세션의 사용하기를 켜거나 끈다. 다른 세션과 DB의 기록은 바꾸지 않는다. 설명은 "Enable or disable PeekIt for this session."이다.
 - `peekit_status()`: `mode`는 이 세션의 사용하기다. `verdict`는 이 세션의 표시 판정이거나 초안 판정이다. 다른 세션의 판정은 보이지 않는다.
 - 꺼진 세션: 훅은 빈 출력, `peekit_status`와 `peekit_set_mode` 외의 도구는 "피킷의 사용하기를 먼저 켜 주세요." 오류다(002와 같다).
 - 서버 정보의 `version`은 설치된 패키지 버전이다.
+
+## 세션 표시 파일
+
+- 위치: `<사용자 상태 폴더>/sessions/<세션 ID>`. 세션 ID는 `[A-Za-z0-9_-]{1,128}`만 받는다. 빈 파일이다.
+- 서버는 시작할 때 `CLAUDE_CODE_SESSION_ID`로, 훅마다 `session_id`로 세션 ID를 받는다(state-machine.md 2).
+- 켜진 동안 서버는 받은 모든 세션 ID의 표시를 쓰고, 훅이 올 때 1시간이 지났으면 다시 쓴다. 끄면 받은 모든 세션 ID의 표시를 지운다.
+- 꺼진 서버가 처음 받은 세션 ID의 표시가 하루 안이면 켜진 상태가 된다.
+- 서버는 시작할 때 하루 넘은 표시를 모두 지운다. 서버가 끝나도 표시는 남긴다.
 
 ## 로컬 통로의 생존 판단
 

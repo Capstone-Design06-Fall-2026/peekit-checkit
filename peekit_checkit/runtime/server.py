@@ -1,7 +1,9 @@
 """UI transport for the local workspace package and its application-draft adapter."""
 
+import atexit
 import json
 import os
+import signal
 import sqlite3
 import time
 from datetime import datetime
@@ -16,12 +18,14 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..core.engine import STRENGTH
 from ..core.llm import LLMError
 from .. import providers
+from ..providers import cli as cli_model
 from ..providers import config as llm_config
 from ..providers import session as session_model
 from . import host
 from .channel import LocalChannel, sweep
 from .drafts import DraftWorkspace
 from .source_config import configured_registry
+from .state import SessionMarks
 from .workspace import Workspace
 
 
@@ -40,13 +44,15 @@ TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 �
           "REPLAN": "다시 볼 부분이 있어요", "BLOCK": "작업을 잠시 멈췄어요"}
 
 
-def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None) -> MCPServer:
+def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None, *,
+                  marks: SessionMarks | None = None, session: str = "") -> MCPServer:
     server = MCPServer(name="peekit", title="피킷 작업 검증", version=package_version(), log_level="WARNING",
                        instructions="PeekIt checks a saved plan before its workspace edit runs (save with "
                                     "peekit_save_plan) and tool contracts before irreversible Bash or external MCP "
                                     "actions run (save with peekit_save_contract). Draft tools are for internship "
                                     "applications.")
-    work = Workspace(workspace.root, registry=configured_registry(workspace.root))
+    work = Workspace(workspace.root, registry=configured_registry(workspace.root), marks=marks)
+    work.join(session)
     active = None
     verdict = None
     history = []
@@ -105,8 +111,9 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
                     tool_name: str = "", tool_input: dict | None = None, tool_response: Any = None,
                     tool_use_id: str = "") -> str:
         """Answer one Claude Code hook event with its hook output (JSON)."""
+        work.join(session_id)  # After /clear the session id changes; the mode and its marks follow.
         if channel:
-            channel.announce(session_id)  # After /clear the session id changes; its plugin looks under the new one.
+            channel.announce(session_id)  # Its plugin looks under the new id.
         return text(host.answer(work, {
             "hook_event_name": hook_event_name, "session_id": session_id, "cwd": cwd, "agent_id": agent_id,
             "prompt": prompt, "tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,
@@ -264,16 +271,29 @@ def add_panel_routes(channel: LocalChannel):
         channel.route(name, fn)
 
 
+def _stop(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def main():
     root = Path(os.environ.get("PEEKIT_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     sweep()
+    marks = SessionMarks()
+    marks.sweep()
+    # CLI processes end with this server: on a normal end, on a termination signal, and at interpreter exit.
+    atexit.register(cli_model.kill_all)
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _stop)
     channel = LocalChannel()
     channel.start()
     session_model.attach(channel)
     try:
-        channel.announce(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
-        create_server(DraftWorkspace(root), channel).run("stdio")
+        channel.announce(session)
+        create_server(DraftWorkspace(root), channel, marks=marks, session=session).run("stdio")
     finally:
+        cli_model.kill_all()
         channel.close()
 
 
