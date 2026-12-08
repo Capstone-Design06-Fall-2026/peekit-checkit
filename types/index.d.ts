@@ -107,14 +107,22 @@ export type ModelState = {
 
 // 다시 불러오기(모듈을 새로 읽음) 사이에 이어지는 값
 export type Live = {
-  // 바탕화면 창 ID (창 파일 win.<desk>.json의 이름). 다시 불러와도 같다
+  // 바탕화면 창 ID (영문 소문자와 숫자 8자). 다시 불러와도 같다
   desk: string
   // 지금 적재된 모듈의 ID. 이전 모듈의 남은 일은 이 값이 자기 것이 아니면 멈춘다
   load: string
-  // 이 세션이 시작된 시각 (첫 적재 때 한 번 정한다). 바탕화면 피킷의 이번만 닫기와 견준다
-  since: number
-  // 이 창을 마지막으로 쓴 시각 (첫 적재, 메시지 보냄, 패널 버튼). 다시 불러와도 그대로라 뒤에 있던 창이 짝을 빼앗지 않는다
-  active: number
+  // 찾은 브리지 폴더(이 플랫폼의 경로). 빈 값이면 아직 못 찾음
+  bridge: string
+  // 피킷이 실행할 수 있는 Windows 경로의 피킷 스크립트
+  script: string
+  // 주인 프로세스 번호($.process.hookEnv()의 CLAUDE_PID)
+  pid: string
+  // WSL에서 /proc/<pid>/stat의 시작 값. 네이티브 Windows는 빈 글
+  pidStart: string
+  // WSL 배포판 이름(WSL_DISTRO_NAME). 네이티브 Windows는 빈 글
+  distro: string
+  // 이 프로세스에서 "이번만 닫기"를 골랐는지
+  deskClosed: boolean
   // 처음 쓴 창 파일 위치. 다시 불러온 직후 끝나도 브리지를 찾지 않고 바로 지운다
   winPath: string
   // 마지막으로 처리한 바탕화면 피킷 부탁 id. 다시 불러와도 같은 부탁을 다시 처리하지 않는다

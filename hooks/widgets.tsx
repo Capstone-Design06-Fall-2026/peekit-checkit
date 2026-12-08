@@ -9,7 +9,6 @@ import { BLACK, BURGUNDY, GREY, PAPER_TONE, RED, WHITE } from './theme'
 import type { Tone } from './theme'
 
 export function press(run: () => unknown): unknown {
-  rt.touched = true
   const job = Promise.resolve().then(run)
   return rt.awaitPress ? job : undefined
 }

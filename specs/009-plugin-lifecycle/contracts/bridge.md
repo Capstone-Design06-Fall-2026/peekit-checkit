@@ -1,8 +1,8 @@
-# Contract: 바탕화면 브리지
+# Contract: 바탕화면 브리지 (1판 — 012 브리지 2판으로 대체됨)
 
-플러그인(`hooks/desk.ts`)과 바탕화면 피킷(`desktop/peekit_pet.pyw`) 사이의 약속이다. 둘이 주고받는 것은 이 폴더의 파일뿐이다(005 FR-002).
-모든 파일은 임시 파일에 쓴 뒤 이름을 바꿔 한 번에 바꾼다. 상태와 전이는 [state-machine.md](../state-machine.md) 6, 7절이 정한다.
+> **대체 안내 (0.6.0)**: 이 문서는 0.5.x 단일 피킷 시기의 브리지 1판 기록이다. 현재 계약은 [specs/012-session-bound-pet/contracts/bridge.md](../../012-session-bound-pet/contracts/bridge.md)(브리지 2판: 주인별 `lease.<d>.json`, `win.<d>.json`, `sprites.<d>.json`, `pet.<d>.json`, `request.<d>.json`, `replacing.<d>.json`, `pos/<열쇠>.json`, 주인별 mutex `PeekItPet.<d>`)을 따른다. 상태와 전이는 [state-machine.md](../state-machine.md) 6, 7절이 정한다.
 
+플러그인(`hooks/desk.ts`)과 바탕화면 피킷(`desktop/peekit_pet.pyw`) 사이의 0.5.x 시절 약속이다.
 ## 위치
 
 `<Windows 사용자 상태 폴더>\peekit\desktop`. Windows 사용자 상태 폴더는 `LOCALAPPDATA`이고, 없으면 `<홈>\AppData\Local`이다.

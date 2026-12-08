@@ -1,9 +1,12 @@
-"""바탕화면 피킷의 브리지 위치, 옛 폴더에서 옮겨 오기, 버전 교체 판단, 판정 알림 판단, 닫기 메뉴, 짝 고르기, 부탁, 시작 순서."""
+"""바탕화면 피킷 단위 시험: 인자 해석, 감시 객체(시계 주입), Windows·WSL 감시, 이름표, 위치, 닫기, 교체, 이전 피킷 정리, 남은 파일 정리, 시작 순서."""
 
+import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,20 +29,271 @@ def load():
 pet = load()
 
 
-class BridgeTest(unittest.TestCase):
+class FakeClock:
+    def __init__(self, start: float = 100.0):
+        self.t = start
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, seconds: float) -> None:
+        self.t += seconds
+
+
+class ArgsTest(unittest.TestCase):
+    """T005: CLI 인자 해석과 --owner 검증."""
+
+    def test_parses_all_supported_flags(self):
+        a = pet.parse_args([
+            "--owner", "ab12cd34",
+            "--owner-pid", "4242",
+            "--owner-wsl", "Ubuntu-22.04:900:123456",
+            "--auto",
+            "--pos", "120,340",
+            "--replace", "777",
+        ])
+        self.assertEqual(a.owner, "ab12cd34")
+        self.assertEqual(a.owner_pid, 4242)
+        self.assertEqual(a.owner_wsl, ("Ubuntu-22.04", 900, "123456"))
+        self.assertTrue(a.auto)
+        self.assertEqual(a.pos, (120, 340))
+        self.assertEqual(a.replace, 777)
+        self.assertFalse(a.cleanup)
+
+    def test_parses_cleanup_and_handles_invalid_values(self):
+        a = pet.parse_args(["--cleanup", "--owner-pid", "nope", "--pos", "bad", "--replace", "-1", "--owner-wsl", "bad"])
+        self.assertTrue(a.cleanup)
+        self.assertEqual(a.owner_pid, 0)
+        self.assertIsNone(a.pos)
+        self.assertEqual(a.replace, 0)
+        self.assertIsNone(a.owner_wsl)
+
+    def test_valid_owner_requires_8_lowercase_alphanumeric(self):
+        self.assertTrue(pet.valid_owner("a1b2c3d4"))
+        for bad in ("", "short", "toolong12", "Ab12cd34", "ab12_d34", "../12345"):
+            self.assertFalse(pet.valid_owner(bad), bad)
+
+
+class LeaseMonitorTest(unittest.TestCase):
+    """T011, T024: 감시 객체(시계 주입)와 절전 유예, 만료 한도."""
+
+    def test_end_true_is_confirmed_exit(self):
+        clock = FakeClock()
+        state = {"v": {"seq": 1}}
+        m = pet.LeaseMonitor(lambda: state["v"], clock)
+        self.assertEqual(m.step("NONE"), "ok")  # baseline seq=1
+        state["v"] = {"seq": 2, "end": True}
+        self.assertEqual(m.step("NONE"), "confirmed")
+
+    def test_missing_twice_in_a_row_is_confirmed_once_is_ignored(self):
+        clock = FakeClock()
+        seq = iter([{"seq": 1}, "missing", {"seq": 2}, "missing", "missing"])
+        m = pet.LeaseMonitor(lambda: next(seq), clock)
+        self.assertEqual(m.step("NONE"), "ok")
+        self.assertEqual(m.step("NONE"), "ok")  # missing once -> ignore
+        self.assertEqual(m.step("NONE"), "new_beat")  # resets missing
+        self.assertEqual(m.step("NONE"), "ok")  # missing=1
+        self.assertEqual(m.step("NONE"), "confirmed")  # missing=2
+
+    def test_four_sharing_violations_do_not_exit(self):
+        clock = FakeClock()
+        responses = [{"seq": 1}, {"seq": 2}, "error", "error", "error", "error", {"seq": 3}]
+        idx = {"i": 0}
+
+        def reader():
+            v = responses[idx["i"]]
+            idx["i"] += 1
+            return v
+
+        m = pet.LeaseMonitor(reader, clock)
+        self.assertEqual(m.step("NONE"), "ok")
+        clock.advance(0.5)
+        self.assertEqual(m.step("NONE"), "new_beat")
+        for _ in range(4):
+            clock.advance(0.5)
+            self.assertEqual(m.step("NONE"), "ok")
+        clock.advance(0.5)
+        self.assertEqual(m.step("NONE"), "ok")  # seq=3 seen at 2.5s < 3.0s
+
+    def test_initial_seq_is_baseline_dead_owner_never_shows_and_expires_in_3s(self):
+        clock = FakeClock()
+        m = pet.LeaseMonitor(lambda: {"seq": 42}, clock)
+        for _ in range(11):
+            self.assertEqual(m.step("NONE"), "ok")
+            self.assertFalse(m.started_seen)
+            clock.advance(0.25)
+        clock.advance(0.25)  # total 3.0s
+        self.assertEqual(m.step("NONE"), "expired")
+        self.assertFalse(m.started_seen)
+
+    def test_no_watch_expires_after_3s_without_seq_change(self):
+        clock = FakeClock()
+        cur = {"v": {"seq": 1}}
+        m = pet.LeaseMonitor(lambda: cur["v"], clock)
+        self.assertEqual(m.step("NONE"), "ok")
+        clock.advance(0.5)
+        cur["v"] = {"seq": 2}
+        self.assertEqual(m.step("NONE"), "new_beat")
+        for _ in range(11):
+            clock.advance(0.25)
+            self.assertEqual(m.step("NONE"), "ok")
+        clock.advance(0.25)  # 3.0s since seq=2
+        self.assertEqual(m.step("NONE"), "expired")
+
+    def test_sleep_forgiveness_happens_once_per_seq(self):
+        clock = FakeClock()
+        cur = {"v": {"seq": 1}}
+        m = pet.LeaseMonitor(lambda: cur["v"], clock)
+        m.step("NONE")
+        cur["v"] = {"seq": 2}
+        clock.advance(0.5)
+        self.assertEqual(m.step("NONE"), "new_beat")
+        # First stall (>1.5s, e.g. system sleep 10s): forgiven once for seq=2
+        clock.advance(10.0)
+        self.assertEqual(m.step("NONE"), "ok")
+        # Second stall (>1.5s, e.g. 3.1s) on the SAME seq=2: NOT forgiven again -> expired
+        clock.advance(3.1)
+        self.assertEqual(m.step("NONE"), "expired")
+
+    def test_watching_survives_10s_stall_and_expires_at_60s(self):
+        clock = FakeClock()
+        cur = {"v": {"seq": 1}}
+        m = pet.LeaseMonitor(lambda: cur["v"], clock)
+        m.step("NONE")
+        cur["v"] = {"seq": 2}
+        clock.advance(0.5)
+        self.assertEqual(m.step("NONE"), "new_beat")
+        for _ in range(40):  # 10 seconds
+            clock.advance(0.25)
+            self.assertEqual(m.step("WATCHING"), "ok")
+        for _ in range(199):  # up to 59.75s
+            clock.advance(0.25)
+            self.assertEqual(m.step("WATCHING"), "ok")
+        clock.advance(0.25)  # 60.0s
+        self.assertEqual(m.step("WATCHING"), "expired")
+
+
+class WatcherTest(unittest.TestCase):
+    """T012, T024: /proc/stat 파싱, WSL 감시 셸과 RECHECK, Windows 프로세스 감시."""
+
+    def test_parse_proc_stat_start_with_spaces_and_parens_in_comm(self):
+        # fields 3..22: 19 placeholders then starttime=987654
+        rest = " ".join(["S"] + [str(i) for i in range(4, 22)] + ["987654", "0", "0"])
+        self.assertEqual(pet.parse_proc_stat_start(f"4321 (my (weird) proc) {rest}"), "987654")
+        self.assertEqual(pet.parse_proc_stat_start("bad"), "")
+
+    def test_parse_wsl_running_list_utf16_and_utf8(self):
+        utf16 = "\ufeffUbuntu\r\nDebian\r\n".encode("utf-16-le")
+        self.assertEqual(pet.parse_wsl_running_list(utf16), ["Ubuntu", "Debian"])
+        self.assertEqual(pet.parse_wsl_running_list(b"Ubuntu\n"), ["Ubuntu"])
+
+    @unittest.skipUnless(shutil.which("sh") and Path("/proc/self/stat").exists(), "requires POSIX sh and /proc")
+    def test_wsl_watch_script_prints_alive_then_gone(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(child.kill)
+        start_val = pet.parse_proc_stat_start(Path(f"/proc/{child.pid}/stat").read_text(encoding="utf-8"))
+        self.assertTrue(start_val.isdigit())
+        watcher = subprocess.Popen(
+            ["sh", "-c", pet.wsl_watch_script(child.pid, start_val)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(watcher.kill)
+        first = watcher.stdout.readline().strip()
+        self.assertEqual(first, "alive")
+        child.kill()
+        child.wait(5)
+        second = watcher.stdout.readline().strip()
+        self.assertEqual(second, "gone")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows process handle watch")
+    def test_windows_watcher_detects_exit_and_already_exited_and_reuse(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(child.kill)
+        # Started right now -> pet_start_ms too close (<=1s) -> possible reuse -> NONE
+        w_recent = pet.WindowsWatcher(child.pid, pet_start_ms=pet.now_ms())
+        w_recent.start()
+        self.assertEqual(w_recent.state, "NONE")
+        w_recent.close()
+
+        # Pretend pet started 2s after child -> WATCHING -> kill -> GONE
+        w = pet.WindowsWatcher(child.pid, pet_start_ms=pet.now_ms() + 2000)
+        w.start()
+        self.assertEqual(w.state, "WATCHING")
+        self.assertEqual(w.poll()[0], "WATCHING")
+        child.kill()
+        child.wait(5)
+        self.assertEqual(w.poll()[0], "GONE")
+        w.close()
+
+        # Already exited process (OpenProcess fails or already signaled)
+        w_dead = pet.WindowsWatcher(child.pid, pet_start_ms=pet.now_ms() + 2000)
+        w_dead.start()
+        self.assertIn(w_dead.state, ("GONE", "NONE"))
+        w_dead.close()
+
+    def test_wsl_watcher_recheck_distro_stopped_becomes_gone(self):
+        clock = FakeClock()
+        fake_proc = type("P", (), {"stdout": io.StringIO("alive\n"), "poll": lambda _: 0, "terminate": lambda _: None})()
+        w = pet.WslWatcher("Ubuntu", 10, "99", clock=clock, spawn_fn=lambda: fake_proc, running_fn=lambda d: False)
+        w.state = "WATCHING"
+        w._proc = fake_proc
+        w.handle_eof(fake_proc)
+        self.assertEqual(w.state, "GONE")
+
+    def test_wsl_watcher_recheck_restarts_up_to_3_times_then_none(self):
+        clock = FakeClock()
+        spawns = []
+
+        def make_proc():
+            p = type("P", (), {"stdout": io.StringIO(""), "poll": lambda _: None, "terminate": lambda _: None})()
+            spawns.append(p)
+            return p
+
+        w = pet.WslWatcher("Ubuntu", 10, "99", clock=clock, spawn_fn=make_proc, running_fn=lambda d: True)
+        # Prevent background reader from racing with deterministic handle_eof calls
+        with patch.object(pet.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda _: None})()):
+            for expected in (1, 2, 3):
+                w.state = "WATCHING"
+                cur = make_proc()
+                w._proc = cur
+                w.handle_eof(cur)
+                self.assertEqual(w.restarts, expected)
+                self.assertEqual(w.state, "STARTING_W")
+                _, rechecked = w.poll()
+                self.assertTrue(rechecked)
+            # 4th EOF -> exceeds max 3 -> NONE
+            w.state = "WATCHING"
+            cur = make_proc()
+            w._proc = cur
+            w.handle_eof(cur)
+            self.assertEqual(w.state, "NONE")
+
+    def test_wsl_watcher_recheck_unknown_list_becomes_none(self):
+        clock = FakeClock()
+        fake_proc = type("P", (), {"stdout": io.StringIO(""), "poll": lambda _: 0, "terminate": lambda _: None})()
+        w = pet.WslWatcher("Ubuntu", 10, "99", clock=clock, spawn_fn=lambda: fake_proc, running_fn=lambda d: None)
+        w.state = "WATCHING"
+        w._proc = fake_proc
+        w.handle_eof(fake_proc)
+        self.assertEqual(w.state, "NONE")
+
+
+class BridgeAndLegacyTest(unittest.TestCase):
+    """브리지 위치, 마이그레이션, 이전 피킷 판별(T044), 원자적 쓰기, 남은 파일 정리(T048)."""
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name)
 
-    def test_bridge_is_in_the_windows_user_state_folder_whatever_the_version(self):
+    def test_bridge_is_in_windows_user_state_folder(self):
         with patch.dict(os.environ, {"LOCALAPPDATA": str(self.tmp)}):
             self.assertEqual(load().BRIDGE, self.tmp / "peekit" / "desktop")
         with patch.dict(os.environ, {"LOCALAPPDATA": "relative"}):
             self.assertEqual(load().windows_state_home(), Path.home() / "AppData" / "Local")
 
     def install(self, version, files=None, age=0.0):
-        """A plugin version's install folder, with its legacy bridge if files are given."""
         root = self.tmp / "cache" / "peekit" / version
         (root / "desktop").mkdir(parents=True)
         (root / ".claude-plugin").mkdir()
@@ -53,52 +307,44 @@ class BridgeTest(unittest.TestCase):
                 os.utime(legacy / name, (stamp, stamp))
         return root
 
-    def test_migrates_newest_position_and_off_once_and_never_over_new_values(self):
+    def test_migrates_newest_position_and_off_once(self):
         self.install("0.3.1", {"pet_pos.json": {"x": 1, "y": 1}, "pet_off.json": {"off": True}}, age=100)
         self.install("0.4.0", {"pet_pos.json": {"x": 2, "y": 2}})
-        new = self.install("0.5.0")
+        new = self.install("0.6.0")
         legacy = pet.legacy_bridges(new / "desktop")
-        self.assertEqual(len(legacy), 2)
         bridge = self.tmp / "state" / "peekit" / "desktop"
         pet.migrate(bridge, legacy)
         self.assertEqual(json.loads((bridge / "pet_pos.json").read_text(encoding="utf-8")), {"x": 2, "y": 2})
         self.assertEqual(json.loads((bridge / "pet_off.json").read_text(encoding="utf-8")), {"off": True})
         self.assertTrue((bridge / "migrated.json").exists())
-        # Once migrated, later changes in the new folder are never replaced.
-        (bridge / "pet_pos.json").write_text(json.dumps({"x": 9, "y": 9}), encoding="utf-8")
-        (bridge / "pet_off.json").unlink()
-        pet.migrate(bridge, legacy)
-        self.assertEqual(json.loads((bridge / "pet_pos.json").read_text(encoding="utf-8")), {"x": 9, "y": 9})
-        self.assertFalse((bridge / "pet_off.json").exists())
 
-    def test_existing_values_in_the_new_folder_are_kept(self):
-        self.install("0.4.0", {"pet_pos.json": {"x": 2, "y": 2}})
-        new = self.install("0.5.0")
+    def test_legacy_pids_only_picks_fresh_non_closed_non_legacy(self):
+        now = pet.now_ms()
         bridge = self.tmp / "bridge"
         bridge.mkdir()
-        (bridge / "pet_pos.json").write_text(json.dumps({"x": 5, "y": 5}), encoding="utf-8")
-        pet.migrate(bridge, pet.legacy_bridges(new / "desktop"))
-        self.assertEqual(json.loads((bridge / "pet_pos.json").read_text(encoding="utf-8")), {"x": 5, "y": 5})
-
-    def test_only_fresh_legacy_pets_are_ended(self):
-        now = pet.now_ms()
-        self.install("0.3.1", {"pet.json": {"at": now - 60000, "pid": 11}})
-        self.install("0.4.0", {"pet.json": {"at": now - 1000, "pid": 22}})
-        new = self.install("0.5.0")
-        self.assertEqual(pet.legacy_pids(pet.legacy_bridges(new / "desktop"), now), [(22, now - 1000)])
+        (bridge / "pet.json").write_text(json.dumps({"at": now - 1000, "pid": 33}), encoding="utf-8")
+        closed_dir = self.tmp / "closed"
+        closed_dir.mkdir()
+        (closed_dir / "pet.json").write_text(json.dumps({"at": now - 1000, "pid": 44, "closed": True}), encoding="utf-8")
+        mark_dir = self.tmp / "mark"
+        mark_dir.mkdir()
+        (mark_dir / "pet.json").write_text(json.dumps({"at": now - 1000, "pid": 55, "legacy": True}), encoding="utf-8")
+        stale_dir = self.tmp / "stale"
+        stale_dir.mkdir()
+        (stale_dir / "pet.json").write_text(json.dumps({"at": now - 20000, "pid": 66}), encoding="utf-8")
+        self.assertEqual(pet.legacy_pids([bridge, closed_dir, mark_dir, stale_dir], now), [(33, now - 1000)])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows process times")
     def test_a_legacy_pid_reused_by_a_later_process_is_not_ended(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         self.addCleanup(child.kill)
         time.sleep(0.5)
-        # The heartbeat was written before this process started: the number now belongs to someone else.
         self.assertFalse(pet.end_pet(child.pid, pet.now_ms() - 60000))
         self.assertIsNone(child.poll())
         self.assertTrue(pet.end_pet(child.pid, pet.now_ms()))
         child.wait(10)
 
-    def test_no_lock_handle_means_no_second_pet(self):
+    def test_owner_lock_failure_returns_false(self):
         class Kernel:
             def __init__(self):
                 self.CreateMutexW = lambda *a: 0
@@ -107,26 +353,10 @@ class BridgeTest(unittest.TestCase):
         with patch.object(pet.sys, "platform", "win32"), \
                 patch.object(pet.ctypes, "WinDLL", lambda *a, **k: Kernel(), create=True), \
                 patch.object(pet.ctypes, "get_last_error", lambda: 0, create=True):
-            self.assertFalse(pet.single_instance())
+            self.assertFalse(pet.acquire_owner_lock("abcd1234"))
 
-    def test_version_of_this_script_and_replacement_only_for_a_higher_version(self):
-        new = self.install("0.5.0")
-        self.assertEqual(pet.pet_version(new), "0.5.0")
-        self.assertTrue(pet.is_newer("0.6.0", "0.5.0"))
-        self.assertTrue(pet.is_newer("0.5.10", "0.5.9"))
-        self.assertFalse(pet.is_newer("0.5.0", "0.5.0"))
-        self.assertFalse(pet.is_newer("0.4.0", "0.5.0"))
-        self.assertFalse(pet.is_newer("", "0.5.0"))
-
-    def test_atomic_write_leaves_no_temporary_file(self):
-        target = self.tmp / "pet.json"
-        self.assertTrue(pet.write_file(target, '{"a": 1}'))
-        self.assertTrue(pet.write_file(target, '{"a": 2}'))
-        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"a": 2})
-        self.assertEqual([p.name for p in self.tmp.iterdir()], ["pet.json"])
-
-    def test_a_refused_rename_is_tried_again_and_then_reported(self):
-        target = self.tmp / "pet.json"
+    def test_atomic_write_and_retry(self):
+        target = self.tmp / "pet.abcd1234.json"
         real = os.replace
         refusals = [PermissionError("in use")] * 2
 
@@ -140,97 +370,119 @@ class BridgeTest(unittest.TestCase):
             refusals[:] = [PermissionError("in use")] * 10
             self.assertFalse(pet.write_file(target, '{"a": 2}'))
         self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"a": 1})
-        self.assertEqual([p.name for p in self.tmp.iterdir()], ["pet.json"])
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["pet.abcd1234.json"])
+
+    def test_cleanup_stale_files_preserves_own_and_locked_and_shared_and_fresh(self):
+        now_s = 10_000.0
+        old_s = now_s - 4000.0
+        fresh_s = now_s - 100.0
+
+        def touch(name, mtime):
+            p = self.tmp / name
+            p.write_text("{}", encoding="utf-8")
+            os.utime(p, (mtime, mtime))
+
+        touch("lease.dead1111.json", old_s)
+        touch("win.dead1111.json", old_s)
+        touch("sprites.dead1111.json", old_s)
+        touch("pet.dead1111.json", old_s)
+        touch("request.dead1111.json", old_s)
+        touch("replacing.dead1111.json", old_s)
+        touch("win.dead1111.json.dead1111.tmp", old_s)
+        # Protected: own owner, live locked owner, fresh dead owner, shared files
+        touch("lease.mine0000.json", old_s)
+        touch("lease.live2222.json", old_s)
+        touch("win.live2222.json.live2222.tmp", old_s)
+        touch("lease.fresh333.json", fresh_s)
+        touch("pet.json", old_s)
+        touch("pet_off.json", old_s)
+        touch("pet_pos.json", old_s)
+        touch("pet.log", old_s)
+
+        removed = pet.cleanup_stale_files(
+            self.tmp,
+            my_owner="mine0000",
+            now_s=now_s,
+            has_lock_fn=lambda d: d == "live2222",
+        )
+        self.assertEqual(sorted(removed), sorted([
+            "lease.dead1111.json",
+            "win.dead1111.json",
+            "sprites.dead1111.json",
+            "pet.dead1111.json",
+            "request.dead1111.json",
+            "replacing.dead1111.json",
+            "win.dead1111.json.dead1111.tmp",
+        ]))
+        remaining = {p.name for p in self.tmp.iterdir()}
+        self.assertIn("lease.mine0000.json", remaining)
+        self.assertIn("lease.live2222.json", remaining)
+        self.assertIn("win.live2222.json.live2222.tmp", remaining)
+        self.assertIn("lease.fresh333.json", remaining)
+        self.assertIn("pet.json", remaining)
+        self.assertIn("pet_off.json", remaining)
+        self.assertIn("pet_pos.json", remaining)
+        self.assertIn("pet.log", remaining)
 
 
-class AnnounceTest(unittest.TestCase):
-    def test_same_verdict_after_a_gap_or_a_new_pair_is_not_announced_again(self):
-        by_desk = {}
-        said, last = pet.verdict_news("", by_desk, "a", "BLOCK:멈춤:x", True, False)
-        self.assertTrue(said)
-        # The plugin went quiet for a while: nothing read then is a verdict.
-        said, last = pet.verdict_news(last, by_desk, "", "", False, False)
+class LabelAndPositionTest(unittest.TestCase):
+    """T029, T034: 이름표 말줄임, 작업 폴더 위치 열쇠와 처음 자리 고르기."""
+
+    def test_truncate_label_fits_width_with_ellipsis(self):
+        measure = lambda s: len(s) * 10  # noqa: E731
+        self.assertEqual(pet.truncate_label("peekit", 100, measure), "peekit")
+        self.assertEqual(pet.truncate_label("very-long-project-name", 80, measure), "very-lo…")
+        self.assertEqual(pet.truncate_label("abc", 5, measure), "…")
+
+    def test_pos_key_normalizes_case_and_slashes(self):
+        k1 = pet.pos_key("C:\\Repos\\PeekIt")
+        k2 = pet.pos_key("c:/repos/peekit")
+        self.assertEqual(k1, k2)
+        self.assertEqual(k1, hashlib.sha1(b"c:/repos/peekit").hexdigest()[:16])
+        self.assertEqual(len(k1), 16)
+
+    def test_choose_initial_pos_precedence_and_offscreen_fallback(self):
+        w, h, sw, sh, k = 470, 420, 1920, 1080, 1.0
+        default = (sw - w - 30, sh - h - 70)
+        folder_pos = {"x": 200, "y": 300, "h": 420}
+        legacy_pos = {"x": 400, "y": 500, "h": 390}
+        # --pos wins over folder_pos and legacy_pos
+        self.assertEqual(pet.choose_initial_pos((100, 150), folder_pos, legacy_pos, w, h, sw, sh, k), (100, 150))
+        # folder_pos wins over legacy_pos
+        self.assertEqual(pet.choose_initial_pos(None, folder_pos, legacy_pos, w, h, sw, sh, k), (200, 300))
+        # legacy_pos adjusted for height difference (500 + 390 - 420 = 470)
+        self.assertEqual(pet.choose_initial_pos(None, None, legacy_pos, w, h, sw, sh, k), (400, 470))
+        # no saved pos -> default bottom-right
+        self.assertEqual(pet.choose_initial_pos(None, None, None, w, h, sw, sh, k), default)
+        # off-screen falls back to default
+        self.assertEqual(pet.choose_initial_pos((5000, 5000), folder_pos, legacy_pos, w, h, sw, sh, k), default)
+        self.assertEqual(pet.choose_initial_pos(None, {"x": 5000, "y": 100, "h": 420}, None, w, h, sw, sh, k), default)
+
+
+class AnnounceAndRequestTest(unittest.TestCase):
+    """T029: 판정 알림과 주인별 부탁 처리."""
+
+    def test_verdict_news_ignores_offline_and_dedups(self):
+        said, last = pet.verdict_news("", "BLOCK:멈춤:x", True, False)
+        self.assertEqual((said, last), (True, "BLOCK:멈춤:x"))
+        said, last = pet.verdict_news(last, "", False, False)
         self.assertEqual((said, last), (False, "BLOCK:멈춤:x"))
-        # Back, or another window took over showing the same verdict.
-        said, last = pet.verdict_news(last, by_desk, "b", "BLOCK:멈춤:x", True, False)
+        said, last = pet.verdict_news(last, "BLOCK:멈춤:x", True, False)
         self.assertFalse(said)
-        said, last = pet.verdict_news(last, by_desk, "b", "REFRESH:바뀜:y", True, False)
+        said, last = pet.verdict_news(last, "REFRESH:바뀜:y", True, False)
         self.assertTrue(said)
 
-    def test_switching_between_two_windows_does_not_repeat_their_verdicts(self):
-        by_desk = {}
-        said, last = pet.verdict_news("", by_desk, "a", "BLOCK:멈춤:x", True, False)
-        self.assertTrue(said)
-        said, last = pet.verdict_news(last, by_desk, "b", "KEEP:그대로:y", True, False)
-        self.assertTrue(said)
-        for desk, key in (("a", "BLOCK:멈춤:x"), ("b", "KEEP:그대로:y"), ("a", "BLOCK:멈춤:x")):
-            said, last = pet.verdict_news(last, by_desk, desk, key, True, False)
-            self.assertFalse(said)
-
-    def test_the_target_line_is_part_of_a_verdict(self):
-        v = {"code": "BLOCK", "title": "멈춤"}
-        self.assertNotEqual(pet.verdict_key(v, "README.md · 고침"), pet.verdict_key(v, "app.py · 고침"))
-        self.assertEqual(pet.verdict_key(None, "x"), "")
-
-    def test_a_cleared_verdict_that_comes_back_is_new(self):
-        by_desk = {"a": "BLOCK:멈춤:x"}
-        _, last = pet.verdict_news("BLOCK:멈춤:x", by_desk, "a", "", True, False)
-        said, _ = pet.verdict_news(last, by_desk, "a", "BLOCK:멈춤:x", True, False)
-        self.assertTrue(said)
-
-    def test_quiet_remembers_without_announcing(self):
-        said, last = pet.verdict_news("", {}, "a", "BLOCK:멈춤:x", True, True)
-        self.assertEqual((said, last), (False, "BLOCK:멈춤:x"))
-
-
-class PairTest(unittest.TestCase):
-    """The pet picks one window among the plugin windows; requests go to that window only."""
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.bridge = Path(temp.name)
-
-    def window(self, desk, at, active, **extra):
-        (self.bridge / f"win.{desk}.json").write_text(json.dumps({"desk": desk, "at": at, "active": active, **extra}),
-                                                      encoding="utf-8")
-
-    def test_only_fresh_windows_count_and_old_files_are_swept(self):
-        now = pet.now_ms()
-        self.window("a", now - 1000, 5)
-        self.window("b", now - 7000, 9)  # quiet for more than 6 seconds
-        self.window("c", 0, 9)  # let go
-        self.window("d", now - 1000, 1)
-        old = self.bridge / "win.d.json"
-        stamp = time.time() - 6 * 60
-        os.utime(old, (stamp, stamp))
-        self.assertEqual(sorted(pet.live_windows(self.bridge, now)), ["a", "d"])
-        self.assertEqual(sorted(pet.live_windows(self.bridge, now, sweep=True)), ["a"])
-        self.assertFalse(old.exists())
-
-    def test_owner_changes_only_for_a_more_recently_used_window(self):
-        a, b = {"active": 10}, {"active": 10}
-        self.assertEqual(pet.pick_owner({}, "a"), None)
-        self.assertEqual(pet.pick_owner({"a": a, "b": b}, None), "b")  # tie: by window id
-        self.assertEqual(pet.pick_owner({"a": a, "b": b}, "a"), "a")  # a reloaded window does not steal it
-        self.assertEqual(pet.pick_owner({"a": a, "b": {"active": 11}}, "a"), "b")
-        self.assertEqual(pet.pick_owner({"b": b}, "a"), "b")  # the owner went away
-
-    def test_request_goes_to_the_first_owner_once_and_is_dropped_when_handled_or_old(self):
-        now = pet.now_ms()
-        req = {"id": "r1", "action": "use", "owner": None, "at": now}
-        self.assertEqual(pet.request_next(req, None, {}, now), ("keep", req))
-        step, req = pet.request_next(req, "a", {"a": {}}, now)
-        self.assertEqual((step, req["owner"]), ("write", "a"))
-        # Filled in once: a later owner does not take it over.
-        self.assertEqual(pet.request_next(req, "b", {"a": {}, "b": {}}, now), ("keep", req))
-        self.assertEqual(pet.request_next(req, "a", {"a": {"handled": "r1"}}, now), ("drop", None))
-        self.assertEqual(pet.request_next(req, "a", {"a": {}}, now + 120000), ("drop", None))
-        self.assertEqual(pet.request_next(None, "a", {}, now), ("keep", None))
+    def test_request_next_drops_on_handled_or_two_minutes(self):
+        now = 50000.0
+        req = {"id": "r1", "action": "use", "at": now}
+        self.assertEqual(pet.request_next(req, {"handled": ""}, now + 1000), "keep")
+        self.assertEqual(pet.request_next(req, {"handled": "r1"}, now + 1000), "drop")
+        self.assertEqual(pet.request_next(req, {}, now + pet.REQUEST_MS), "drop")
+        self.assertEqual(pet.request_next(None, {}, now), "keep")
 
 
 class CloseTest(unittest.TestCase):
-    """The right-click menu: closing once leaves the off setting alone; turning auto-launch off writes it."""
+    """T034, T036: 오른쪽 클릭 닫기 메뉴."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -241,33 +493,42 @@ class CloseTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.closed = []
         self.fake = type("FakePet", (), {})()
-        self.fake.root = type("Root", (), {"destroy": lambda _: self.closed.append(True)})()
-        self.fake.write = lambda name, data: pet.Pet.write(self.fake, name, data)
-        self.fake.pet_info = lambda: pet.Pet.pet_info(self.fake)
+        self.fake.owner = "abcd1234"
+        self.fake.has_lock = True
+        self.fake.closing = False
+        self.fake.exit_reason = ""
+        self.fake.exit_written = False
+        self.fake.last_x = 111
+        self.fake.last_y = 222
+        self.fake.root = type("Root", (), {"destroy": lambda _: self.closed.append(True), "winfo_x": lambda _: 111, "winfo_y": lambda _: 222})()
+        self.fake.current_pos = lambda: pet.Pet.current_pos(self.fake)
+        self.fake.write_path = lambda p, d: pet.Pet.write_path(self.fake, p, d)
+        self.fake.write_owner = lambda k, d: pet.Pet.write_owner(self.fake, k, d)
         self.fake.end_candidate = lambda: pet.Pet.end_candidate(self.fake)
-        self.fake.version = "0.5.0"
-        self.fake.owner = "a"
+        self.fake.finish = lambda r: pet.Pet.finish(self.fake, r)
         self.fake.candidate = None
 
-    def test_close_once_keeps_auto_launch(self):
+    def test_close_once_writes_exit_closed_and_keeps_auto_launch(self):
         pet.Pet.close_once(self.fake)
         self.assertEqual(self.closed, [True])
         self.assertFalse((self.bridge / "pet_off.json").exists())
-        # The closed mark tells sessions already open not to launch it again.
-        self.assertTrue(json.loads((self.bridge / "pet.json").read_text(encoding="utf-8"))["closed"])
+        data = json.loads((self.bridge / "pet.abcd1234.json").read_text(encoding="utf-8"))
+        self.assertEqual(data, {"exit": "closed", "x": 111, "y": 222})
 
-    def test_do_not_launch_automatically_writes_the_off_setting(self):
+    def test_quit_writes_off_and_exit_off(self):
         pet.Pet.quit(self.fake)
         self.assertEqual(self.closed, [True])
         self.assertTrue(json.loads((self.bridge / "pet_off.json").read_text(encoding="utf-8"))["off"])
+        data = json.loads((self.bridge / "pet.abcd1234.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["exit"], "off")
 
-    def test_a_close_that_cannot_be_written_does_not_close(self):
+    def test_write_failure_does_not_close(self):
         with patch.object(pet, "write_file", lambda *a, **k: False):
             pet.Pet.close_once(self.fake)
             pet.Pet.quit(self.fake)
         self.assertEqual(self.closed, [])
 
-    def test_closing_during_a_replacement_ends_the_new_pet(self):
+    def test_closing_during_replacement_ends_candidate(self):
         ended = []
         self.fake.candidate = type("Proc", (), {"poll": lambda _: None, "terminate": lambda _: ended.append(True)})()
         pet.Pet.close_once(self.fake)
@@ -275,7 +536,7 @@ class CloseTest(unittest.TestCase):
 
 
 class ReplaceTest(unittest.TestCase):
-    """A newer plugin's pet takes over only after it answers; without an answer the old pet stays."""
+    """T041: 같은 주인 안의 버전 교체(높든 낮든), 인자, 답 확인, D6 정리."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -297,65 +558,77 @@ class ReplaceTest(unittest.TestCase):
         spawn = patch.object(pet, "spawn_detached", fake_spawn)
         spawn.start()
         self.addCleanup(spawn.stop)
+
         self.fake = type("FakePet", (), {})()
-        self.fake.root = type("Root", (), {"destroy": lambda _: self.closed.append(True)})()
-        self.fake.version = "0.5.0"
+        self.fake.owner = "abcd1234"
+        self.fake.args = pet.PetArgs(owner="abcd1234", owner_pid=5555)
+        self.fake.has_lock = True
+        self.fake.closing = False
+        self.fake.exit_reason = ""
+        self.fake.exit_written = False
+        self.fake.last_x = 123
+        self.fake.last_y = 456
+        self.fake.root = type("Root", (), {"destroy": lambda _: self.closed.append(True), "winfo_x": lambda _: 123, "winfo_y": lambda _: 456})()
+        self.fake.current_pos = lambda: pet.Pet.current_pos(self.fake)
+        self.fake.write_path = lambda p, d: pet.Pet.write_path(self.fake, p, d)
+        self.fake.write_owner = lambda k, d: pet.Pet.write_owner(self.fake, k, d)
+        self.fake.finish = lambda r: pet.Pet.finish(self.fake, r)
+        self.fake.version = "0.6.0"
         self.fake.tried_versions = set()
         self.fake.replacing = ""
         self.fake.replace_until = 0.0
         self.fake.candidate = None
         self.fake.end_candidate = lambda: pet.Pet.end_candidate(self.fake)
         self.fake.online = lambda: True
-        self.fake.state = {"plugin": {"version": "0.6.0", "script": str(self.script)}}
+        self.fake.state = {"plugin": {"version": "0.6.1", "script": str(self.script)}}
 
-    def test_replace_waits_for_the_new_pets_answer(self):
+    def test_should_replace_for_any_different_version_higher_or_lower(self):
+        self.assertEqual(pet.should_replace({"version": "0.6.1", "script": "s"}, "0.6.0", set()), ("0.6.1", "s"))
+        self.assertEqual(pet.should_replace({"version": "0.5.9", "script": "s"}, "0.6.0", set()), ("0.5.9", "s"))
+        self.assertIsNone(pet.should_replace({"version": "0.6.0", "script": "s"}, "0.6.0", set()))
+        self.assertIsNone(pet.should_replace({"version": "0.6.1", "script": "s"}, "0.6.0", {"0.6.1"}))
+        self.assertIsNone(pet.should_replace({"version": "0.6.1", "script": ""}, "0.6.0", set()))
+
+    def test_replace_spawn_args_and_ack_and_d6_cleanup(self):
+        args_win = pet.replace_spawn_args("py", "s.pyw", "abcd1234", 5555, None, 99, 10, 20)
+        self.assertEqual(args_win, ["py", "s.pyw", "--owner", "abcd1234", "--owner-pid", "5555", "--replace", "99", "--pos", "10,20"])
+        args_wsl = pet.replace_spawn_args("py", "s.pyw", "abcd1234", 0, ("Ubuntu", 88, "123"), 99, 10, 20)
+        self.assertEqual(args_wsl, ["py", "s.pyw", "--owner", "abcd1234", "--owner-wsl", "Ubuntu:88:123", "--replace", "99", "--pos", "10,20"])
+        self.assertTrue(pet.replace_acked({"pid": 1, "for": 99}, 99))
+        self.assertFalse(pet.replace_acked({"pid": 1, "for": 88}, 99))
+        # D6: remove_own_replacing deletes only when pid matches
+        rpath = self.bridge / "replacing.abcd1234.json"
+        pet.write_file(rpath, json.dumps({"pid": 777, "for": 99}))
+        pet.remove_own_replacing(self.bridge, "abcd1234", 888)
+        self.assertTrue(rpath.exists())
+        pet.remove_own_replacing(self.bridge, "abcd1234", 777)
+        self.assertFalse(rpath.exists())
+
+    def test_replace_waits_for_owner_scoped_ack(self):
         pet.Pet.maybe_replace(self.fake)
-        self.assertEqual(self.spawned[0][-2:], ["--replace", str(os.getpid())])
-        self.assertEqual(self.closed, [])
+        self.assertEqual(
+            self.spawned[0][2:],
+            ["--owner", "abcd1234", "--owner-pid", "5555", "--replace", str(os.getpid()), "--pos", "123,456"],
+        )
         pet.Pet.check_replace(self.fake)
         self.assertEqual(self.closed, [])
-        pet.write_file(self.bridge / "replacing.json",
-                       json.dumps({"pid": 99, "for": os.getpid(), "at": pet.now_ms()}))
+        pet.write_file(self.bridge / "replacing.abcd1234.json", json.dumps({"pid": 99, "for": os.getpid()}))
         pet.Pet.check_replace(self.fake)
         self.assertEqual(self.closed, [True])
+        self.assertEqual(json.loads((self.bridge / "pet.abcd1234.json").read_text(encoding="utf-8"))["exit"], "replaced")
 
-    def test_no_answer_leaves_the_old_pet_and_that_version_is_not_tried_again(self):
+    def test_no_answer_leaves_old_pet_and_does_not_retry(self):
         pet.Pet.maybe_replace(self.fake)
-        pet.write_file(self.bridge / "replacing.json", json.dumps({"pid": 99, "for": 1, "at": pet.now_ms()}))
-        self.fake.replace_until = time.time() - 1
+        self.fake.replace_until = time.monotonic() - 1
         pet.Pet.check_replace(self.fake)
         self.assertEqual((self.closed, self.fake.replace_until), ([], 0.0))
         self.assertEqual(self.terminated, [True])
         pet.Pet.maybe_replace(self.fake)
         self.assertEqual(len(self.spawned), 1)
-        self.assertIsNone(self.fake.candidate)
-
-    def test_follow_request_retries_after_write_failure(self):
-        writes = []
-        fake = type("FakePet", (), {})()
-        fake.request = {"id": "r1", "action": "use", "owner": None, "at": 1000}
-        fake.owner = "a"
-        fake.windows = {"a": {"desk": "a", "at": 1000, "active": 10}}
-        fake.write = lambda name, data: writes.append(data) or (len(writes) >= 2)
-        pet.Pet.follow_request(fake, 1500)
-        self.assertIsNone(fake.request["owner"])  # write failed, so memory stays unchanged for retry
-        pet.Pet.follow_request(fake, 2000)
-        self.assertEqual(fake.request["owner"], "a")
-        self.assertEqual(len(writes), 2)
-
-    def test_answer_helpers(self):
-        self.assertEqual(pet.replace_arg(["--replace", "42"]), 42)
-        self.assertEqual(pet.replace_arg(["--replace"]), 0)
-        self.assertEqual(pet.replace_arg([]), 0)
-        now = pet.now_ms()
-        self.assertTrue(pet.replace_acked({"for": 7, "at": now}, 7, now))
-        self.assertFalse(pet.replace_acked({"for": 7, "at": now - 11000}, 7, now))
-        self.assertFalse(pet.replace_acked({"for": 8, "at": now}, 7, now))
-        self.assertFalse(pet.replace_acked(None, 7, now))
 
 
 class StartTest(unittest.TestCase):
-    """main(): the order of ending legacy pets, the replacement answer, the single-instance lock, migration and --auto."""
+    """T029, T043, T044: main()의 --cleanup, --owner 검증, 시작 관문, --replace, 잠금 실패(D6)."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -366,11 +639,26 @@ class StartTest(unittest.TestCase):
         bridge = self.bridge
 
         class FakePet:
-            def __init__(self):
+            def __init__(self, args):
+                self.args = args
+                self.owner = args.owner
+                self.has_lock = False
+                self.closing = False
+                self.exit_reason = ""
+                self.exit_written = False
+                self.last_x = 10
+                self.last_y = 20
                 steps.append("window")
                 self.root = type("Root", (), {"destroy": lambda _: steps.append("destroy")})()
 
+            def current_pos(self):
+                return self.last_x, self.last_y
+
+            def end_candidate(self):
+                pass
+
             def start(self):
+                self.has_lock = True
                 steps.append("show")
 
             def run(self):
@@ -379,58 +667,84 @@ class StartTest(unittest.TestCase):
         real_write = pet.write_file
 
         def write_file(path, text, tries=10):
-            if path.name == "replacing.json":
+            if path.name.startswith("replacing."):
                 steps.append("answer")
             return real_write(path, text, tries)
 
-        def migrate(*_):
-            steps.append("migrate")
-            if getattr(self, "migrated_off", False):
-                real_write(bridge / "pet_off.json", json.dumps({"off": True}))
-
-        for name, value in (("BRIDGE", bridge), ("Pet", FakePet), ("write_file", write_file), ("migrate", migrate),
-                            ("setup_log", lambda: None), ("dpi_aware", lambda: None), ("load_font", lambda: None),
-                            ("legacy_bridges", lambda: []),
-                            ("single_instance", lambda wait=0: steps.append(f"lock{wait}") or True)):
+        for name, value in (
+            ("BRIDGE", bridge),
+            ("Pet", FakePet),
+            ("write_file", write_file),
+            ("setup_log", lambda owner="": None),
+            ("dpi_aware", lambda: None),
+            ("load_font", lambda: None),
+            ("cleanup_legacy", lambda: steps.append("legacy") or []),
+            ("cleanup_stale_files", lambda *a, **k: steps.append("stale") or []),
+            ("MONITOR_INTERVAL_S", 0.01),
+            ("acquire_owner_lock", lambda owner, wait=0, should_abort=None: steps.append(f"lock:{owner}:{wait}") or True),
+        ):
             patcher = patch.object(pet, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def feed_beats(self, owner: str):
+        """백그라운드에서 lease.<owner>.json의 seq를 올려 시작 관문을 통과시킨다."""
+        lease = self.bridge / f"lease.{owner}.json"
+        lease.write_text(json.dumps({"seq": 1}), encoding="utf-8")
+
+        def bump():
+            time.sleep(0.03)
+            lease.write_text(json.dumps({"seq": 2}), encoding="utf-8")
+
+        pet.threading.Thread(target=bump, daemon=True).start()
 
     def run_main(self, *argv):
         with patch.object(pet.sys, "argv", ["peekit_pet.pyw", *argv]):
             pet.main()
 
-    def test_plain_start_takes_the_lock_before_migrating(self):
+    def test_cleanup_does_not_create_window_or_touch_owner_files(self):
+        (self.bridge / "pet.abcd1234.json").write_text('{"exit":"closed"}', encoding="utf-8")
+        self.run_main("--cleanup")
+        self.assertEqual(self.steps, ["legacy"])
+        self.assertEqual((self.bridge / "pet.abcd1234.json").read_text(encoding="utf-8"), '{"exit":"closed"}')
+
+    def test_missing_or_invalid_owner_exits_without_window(self):
         self.run_main()
-        self.assertEqual(self.steps, ["lock0", "migrate", "window", "show", "run"])
-
-    def test_automatic_launch_ends_after_migrating_a_turned_off_setting(self):
-        self.migrated_off = True
-        self.run_main("--auto")
-        self.assertEqual(self.steps, ["lock0", "migrate"])
-        self.steps.clear()
-        self.run_main()  # A person launching it is not stopped by the setting.
-        self.assertEqual(self.steps, ["lock0", "migrate", "window", "show", "run"])
-
-    def test_replacement_answers_only_after_its_hidden_window_exists_and_shows_after_the_lock(self):
-        self.run_main("--replace", "42")
-        self.assertEqual(self.steps, ["window", "answer", f"lock{pet.REPLACE_WAIT_S}", "migrate", "show", "run"])
-        answer = json.loads((self.bridge / "replacing.json").read_text(encoding="utf-8"))
-        self.assertEqual((answer["for"], answer["pid"]), (42, os.getpid()))
-
-    def test_replacement_without_a_window_does_not_answer(self):
-        def broken():
-            raise RuntimeError("no display")
-
-        with patch.object(pet, "Pet", broken):
-            self.run_main("--replace", "42")
+        self.run_main("--owner", "bad")
         self.assertEqual(self.steps, [])
-        self.assertFalse((self.bridge / "replacing.json").exists())
 
-    def test_replacement_that_never_gets_the_lock_closes_its_hidden_window(self):
-        with patch.object(pet, "single_instance", lambda wait=0: False):
-            self.run_main("--replace", "42")
-        self.assertEqual(self.steps, ["window", "answer", "destroy"])
+    def test_plain_start_waits_for_new_beat_then_locks_and_shows(self):
+        self.feed_beats("abcd1234")
+        self.run_main("--owner", "abcd1234")
+        self.assertEqual(self.steps, ["legacy", "lock:abcd1234:0", "stale", "window", "show", "run", "destroy"])
+
+    def test_duplicate_pet_cannot_lock_and_leaves_owner_files_untouched(self):
+        self.feed_beats("abcd1234")
+        pet_file = self.bridge / "pet.abcd1234.json"
+        req_file = self.bridge / "request.abcd1234.json"
+        pet_file.write_text('{"exit":"closed","x":1,"y":2}', encoding="utf-8")
+        req_file.write_text('{"id":"r1","action":"use"}', encoding="utf-8")
+        with patch.object(pet, "acquire_owner_lock", lambda *a, **k: False):
+            self.run_main("--owner", "abcd1234")
+        self.assertEqual(pet_file.read_text(encoding="utf-8"), '{"exit":"closed","x":1,"y":2}')
+        self.assertEqual(req_file.read_text(encoding="utf-8"), '{"id":"r1","action":"use"}')
+
+    def test_replacement_creates_hidden_window_answers_then_waits_for_lock(self):
+        self.feed_beats("abcd1234")
+        self.run_main("--owner", "abcd1234", "--replace", "42")
+        self.assertEqual(
+            self.steps,
+            ["legacy", "window", "answer", f"lock:abcd1234:{pet.REPLACE_WAIT_S}", "stale", "show", "run", "destroy"],
+        )
+        ans = json.loads((self.bridge / "replacing.abcd1234.json").read_text(encoding="utf-8"))
+        self.assertEqual(ans, {"pid": os.getpid(), "for": 42})
+
+    def test_failed_replacement_cleans_only_its_own_replacing_file(self):
+        self.feed_beats("abcd1234")
+        with patch.object(pet, "acquire_owner_lock", lambda *a, **k: False):
+            self.run_main("--owner", "abcd1234", "--replace", "42")
+        self.assertFalse((self.bridge / "replacing.abcd1234.json").exists())
+        self.assertEqual(self.steps, ["legacy", "window", "answer", "destroy"])
 
 
 if __name__ == "__main__":
