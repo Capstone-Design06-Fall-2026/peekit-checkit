@@ -1,11 +1,14 @@
 """UI transport for the local workspace package and its application-draft adapter."""
 
+import atexit
 import json
 import os
+import signal
 import sqlite3
 import time
 from datetime import datetime
 from functools import wraps
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -15,13 +18,22 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..core.engine import STRENGTH
 from ..core.llm import LLMError
 from .. import providers
+from ..providers import cli as cli_model
 from ..providers import config as llm_config
 from ..providers import session as session_model
 from . import host
-from .channel import LocalChannel
+from .channel import LocalChannel, sweep
 from .drafts import DraftWorkspace
 from .source_config import configured_registry
+from .state import SessionMarks
 from .workspace import Workspace
+
+
+def package_version() -> str:
+    try:
+        return metadata.version("peekit-checkit")
+    except metadata.PackageNotFoundError:
+        return "0"
 
 
 def text(value: dict | list) -> str:
@@ -32,13 +44,15 @@ TITLES = {"KEEP": "저장한 근거가 그대로예요", "REFRESH": "계획에 �
           "REPLAN": "다시 볼 부분이 있어요", "BLOCK": "작업을 잠시 멈췄어요"}
 
 
-def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None) -> MCPServer:
-    server = MCPServer(name="peekit", title="피킷 작업 검증", version="0.3.1", log_level="WARNING",
+def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None, *,
+                  marks: SessionMarks | None = None, session: str = "") -> MCPServer:
+    server = MCPServer(name="peekit", title="피킷 작업 검증", version=package_version(), log_level="WARNING",
                        instructions="PeekIt checks a saved plan before its workspace edit runs (save with "
                                     "peekit_save_plan) and tool contracts before irreversible Bash or external MCP "
                                     "actions run (save with peekit_save_contract). Draft tools are for internship "
                                     "applications.")
-    work = Workspace(workspace.root, registry=configured_registry(workspace.root))
+    work = Workspace(workspace.root, registry=configured_registry(workspace.root), marks=marks)
+    work.join(session)
     active = None
     verdict = None
     history = []
@@ -59,7 +73,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
 
     def remember(result):
         nonlocal active, verdict, draft_updated
-        draft_updated = time.time_ns()
+        draft_updated = work.tick()
         active = result["posting"] if result["revision"] else None
         code = result["verdict"]
         if code is None:
@@ -73,17 +87,26 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
         history.append({"code": code, "line": verdict["line"], "at": at})
         del history[:-8]
 
+    def announce(session_id: str):
+        """Tell this session's plugin where the channel is. A file error never stops a hook or the server."""
+        if channel:
+            try:
+                channel.announce(session_id)
+            except (OSError, llm_config.SettingsError):
+                pass  # The next hook or status call writes it again.
+
     def status():
+        announce(work.current_session)  # A channel file that went missing comes back.
         enabled = work.enabled()
-        visible = verdict if enabled else None
-        recent = work.setting("last_check") if enabled else None
+        visible = verdict if enabled and draft_updated > work.settled else None
+        recent = work.shown if enabled else None
         if recent and recent["time"] > draft_updated:
             item = recent["result"]
             code = item["verdict"]
             details = [f"{c['path']}{c.get('pointer', '')} · {c['reason']}" for c in item["changes"]]
             visible = {"code": code, "title": TITLES[code], "line": f"{item['target']} · {item['action']}",
                        "details": details or ["등록한 근거와 대상을 확인했어요."]}
-        state = {"contract": 1, "name": "피킷 작업 검증", "mode": "watching" if enabled else "off",
+        state = {"contract": 1, "modeScope": "session", "name": "피킷 작업 검증", "mode": "watching" if enabled else "off",
                  "verdict": visible, "counts": {}, "history": history, "practice": False,
                  "savings": {"tokens": None}, "actions": []}
         if enabled:
@@ -97,8 +120,8 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
                     tool_name: str = "", tool_input: dict | None = None, tool_response: Any = None,
                     tool_use_id: str = "") -> str:
         """Answer one Claude Code hook event with its hook output (JSON)."""
-        if channel:
-            channel.announce(session_id)  # After /clear the session id changes; its plugin looks under the new one.
+        work.join(session_id)  # After /clear the session id changes; the mode and its marks follow.
+        announce(session_id)  # Its plugin looks under the new id.
         return text(host.answer(work, {
             "hook_event_name": hook_event_name, "session_id": session_id, "cwd": cwd, "agent_id": agent_id,
             "prompt": prompt, "tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,
@@ -159,7 +182,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
 
     @tool
     def peekit_set_mode(on: bool) -> str:
-        """Enable or disable draft validation for this session."""
+        """Enable or disable PeekIt for this session."""
         nonlocal active, verdict
         work.set_enabled(on)
         verdict = None
@@ -177,10 +200,11 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
             raise ValueError("알 수 없는 메뉴입니다.")
         plans = work.resume(adapters=(workspace,))
         if plans:
-            work.record("last_check", {"time": time.time_ns(), "result": max(plans, key=lambda p: STRENGTH[p["verdict"]])})
+            work.show(max(plans, key=lambda p: STRENGTH[p["verdict"]]))
         elif active:
             remember(workspace.review(active))
         else:
+            work.settle()  # Nothing to check: an earlier verdict is not this check's answer.
             state = json.loads(status())
             state["message"] = "이 폴더에 저장한 다음 행동이 없어요."
             return text(state)
@@ -221,7 +245,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
         require_enabled()
         result = workspace.save(posting, materials, evidence, revision, answers, request)
         active, verdict = result["posting"], None
-        draft_updated = time.time_ns()
+        draft_updated = work.tick()
         return text(result)
 
     if channel:
@@ -256,15 +280,33 @@ def add_panel_routes(channel: LocalChannel):
         channel.route(name, fn)
 
 
+def _stop(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def main():
     root = Path(os.environ.get("PEEKIT_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    sweep()
+    marks = SessionMarks()
+    marks.sweep()
+    # CLI processes end with this server: on a normal end, on a termination signal, and at interpreter exit.
+    atexit.register(cli_model.shutdown)
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _stop)
     channel = LocalChannel()
     channel.start()
     session_model.attach(channel)
     try:
-        channel.announce(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
-        create_server(DraftWorkspace(root), channel).run("stdio")
+        try:
+            channel.announce(session)
+        except (OSError, llm_config.SettingsError):
+            pass  # The first hook or status call writes it again.
+        create_server(DraftWorkspace(root), channel, marks=marks, session=session).run("stdio")
     finally:
+        channel.begin_close()  # Waiting job requests and session model calls return now.
+        cli_model.shutdown()
         channel.close()
 
 

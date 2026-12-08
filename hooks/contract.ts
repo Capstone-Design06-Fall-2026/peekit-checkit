@@ -2,9 +2,12 @@
 // 약속 원문은 CONTRACT.md.
 
 import type { CoreAction, CoreStatus, CoreView, Verdict, VerdictCode } from '../types'
+import { T } from './copy'
 import type { Mood } from './sprite'
 
 export const CONTRACT = 1
+// 사용하기가 세션 단위인 서버만 이 값을 준다 (009). 0.4.0 서버는 같은 약속 번호지만 작업 폴더 단위다
+export const MODE_SCOPE = 'session'
 
 export const TOOLS = {
   status: 'peekit_status',
@@ -86,6 +89,7 @@ export function parseStatus(raw: unknown): CoreStatus | null {
     history,
     practice: r.practice === true,
   }
+  if (r.modeScope === MODE_SCOPE) status.modeScope = MODE_SCOPE
   if (num(counts.changed) !== undefined) status.counts.changed = num(counts.changed)
   if (num(counts.used) !== undefined) status.counts.used = num(counts.used)
   if (str(savings.label)) status.savings.label = str(savings.label)
@@ -96,6 +100,20 @@ export function parseStatus(raw: unknown): CoreStatus | null {
   }
   if (str(r.message)) status.message = str(r.message)
   return status
+}
+
+/** 서버 상태 글을 믿고 그려도 되는지: 약속 번호가 같고 사용하기가 세션 단위다.
+ *  맞지 않으면 왜인지 알리는 말을, 맞으면 빈 글을 돌려준다 */
+export function mismatch(text: string): string {
+  let raw: any = null
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    raw = null
+  }
+  if (raw?.contract !== CONTRACT) return T.quest.badContract(num(raw?.contract), CONTRACT)
+  if (raw?.modeScope !== MODE_SCOPE) return T.quest.oldServer
+  return ''
 }
 
 export function isActive(core: CoreView): boolean {

@@ -18,6 +18,8 @@ export type CoreAction = {
 
 export type CoreStatus = {
   contract: number
+  // 사용하기의 범위. 세션 단위 서버만 "session"을 준다 (0.4.0 서버에는 없다)
+  modeScope?: 'session'
   name: string
   mode: 'off' | 'watching' | 'checking'
   verdict: Verdict | null
@@ -103,6 +105,22 @@ export type ModelState = {
   rev: number
 }
 
+// 다시 불러오기(모듈을 새로 읽음) 사이에 이어지는 값
+export type Live = {
+  // 바탕화면 창 ID (창 파일 win.<desk>.json의 이름). 다시 불러와도 같다
+  desk: string
+  // 지금 적재된 모듈의 ID. 이전 모듈의 남은 일은 이 값이 자기 것이 아니면 멈춘다
+  load: string
+  // 이 세션이 시작된 시각 (첫 적재 때 한 번 정한다). 바탕화면 피킷의 이번만 닫기와 견준다
+  since: number
+  // 이 창을 마지막으로 쓴 시각 (첫 적재, 메시지 보냄, 패널 버튼). 다시 불러와도 그대로라 뒤에 있던 창이 짝을 빼앗지 않는다
+  active: number
+  // 처음 쓴 창 파일 위치. 다시 불러온 직후 끝나도 브리지를 찾지 않고 바로 지운다
+  winPath: string
+  // 마지막으로 처리한 바탕화면 피킷 부탁 id. 다시 불러와도 같은 부탁을 다시 처리하지 않는다
+  handled: string
+}
+
 declare module 'claude-code' {
   interface PluginState {
     peekit: {
@@ -113,6 +131,8 @@ declare module 'claude-code' {
       // 실제 구독 한도 한 줄 (예: 이번 주 한도 23.5% 사용 중). 한도 정보가 없으면 빈 글
       limits: string
       model: ModelState
+      // 이 Claude Code 프로세스의 수명 정보. 다시 불러와도 남는다
+      live: Live
     }
   }
 }

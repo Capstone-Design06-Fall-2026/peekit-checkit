@@ -1,7 +1,10 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +14,8 @@ from peekit_checkit import providers
 from peekit_checkit.core.llm import LLMError
 from peekit_checkit.providers import config
 from peekit_checkit.providers.api import AnthropicLLM, OpenAICompatibleLLM
-from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CodexCliLLM
+from peekit_checkit.providers import cli as cli_module
+from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CliLLM, CodexCliLLM, shutdown
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"],
           "additionalProperties": False}
@@ -164,7 +168,7 @@ class ApiTest(unittest.TestCase):
 
 
 class FakeCli:
-    """Stands in for subprocess.run: records the call and answers like the CLI would."""
+    """Stands in for run_tree: records the call and answers like the CLI would."""
 
     def __init__(self, answer):
         self.answer = answer
@@ -197,7 +201,7 @@ class CliTest(unittest.TestCase):
         fake = FakeCli(lambda a, kw: json.dumps({
             "is_error": False, "structured_output": {"answer": "hi"}, "modelUsage": {"claude-haiku-5-5": {}},
             "usage": {"input_tokens": 2, "output_tokens": 9, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 0}}))
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             answer, used = ClaudeCliLLM("haiku").structured("sys", "the prompt", SCHEMA)
         self.assertEqual((answer, used["model"], used["cache_creation_input_tokens"]), ({"answer": "hi"}, "claude-haiku-5-5", 100))
         args = self.check_run(fake, "the prompt")
@@ -207,7 +211,7 @@ class CliTest(unittest.TestCase):
 
     def test_claude_cli_error(self):
         fake = FakeCli(lambda a, kw: json.dumps({"is_error": True, "result": "Not logged in", "usage": {}}))
-        with patch("subprocess.run", fake), self.assertRaisesRegex(LLMError, "Not logged in"):
+        with patch("peekit_checkit.providers.cli.run_tree", fake), self.assertRaisesRegex(LLMError, "Not logged in"):
             ClaudeCliLLM("haiku").structured("sys", "p", SCHEMA)
 
     def test_codex_cli(self):
@@ -218,7 +222,7 @@ class CliTest(unittest.TestCase):
             return "\n".join([json.dumps({"type": "turn.started"}), json.dumps({"type": "turn.completed", "usage": {
                 "input_tokens": 20000, "cached_input_tokens": 5000, "output_tokens": 15}})])
         fake = FakeCli(answer)
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             result, used = CodexCliLLM("gpt-6-luna").structured("sys", "the prompt", SCHEMA)
         self.assertEqual(result, {"answer": "hi"})
         self.assertEqual((used["input_tokens"], used["cache_read_input_tokens"], used["output_tokens"]), (15000, 5000, 15))
@@ -228,7 +232,7 @@ class CliTest(unittest.TestCase):
 
     def test_codex_model_list_keeps_listed_models(self):
         fake = FakeCli(lambda a, kw: json.dumps({"models": [{"slug": "a", "visibility": "list"}, {"slug": "b", "visibility": "hide"}]}))
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             self.assertEqual(CodexCliLLM().models(), ["a"])
 
     def test_agy_cli(self):
@@ -239,7 +243,7 @@ class CliTest(unittest.TestCase):
                 "status": "SUCCESS", "structured_output": {"answer": "hi"},
                 "usage": {"input_tokens": 13000, "output_tokens": 100, "cache_read_tokens": 9000}}})])
         fake = FakeCli(answer)
-        with patch("subprocess.run", fake):
+        with patch("peekit_checkit.providers.cli.run_tree", fake):
             result, used = AgyCliLLM("gemini-4-neon-low").structured("sys", "the prompt", SCHEMA)
         self.assertEqual((result, used["input_tokens"], used["cache_read_input_tokens"]), ({"answer": "hi"}, 4000, 9000))
         args = self.check_run(fake, "the prompt")
@@ -252,8 +256,172 @@ class CliTest(unittest.TestCase):
     def test_timeout(self):
         def slow(args, **kw):
             raise subprocess.TimeoutExpired(args, 1)
-        with patch("subprocess.run", slow), self.assertRaises(LLMError):
+        with patch("peekit_checkit.providers.cli.run_tree", slow), self.assertRaises(LLMError):
             ClaudeCliLLM().structured("sys", "p", SCHEMA)
+
+
+GRANDCHILD = """
+import subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+print(child.pid, flush=True)
+open(sys.argv[1], "w").write(str(child.pid))
+time.sleep(60)
+"""
+
+
+SERVER_CALL = """
+import sys
+from peekit_checkit.providers.cli import run_tree
+run_tree([sys.executable, "-c", GRANDCHILD, sys.argv[1]], input="", cwd=".", env=None, timeout=60)
+""".replace("GRANDCHILD", repr(GRANDCHILD))
+
+
+class TreeCli(CliLLM):
+    binary = sys.executable
+    label = "Test CLI"
+
+
+class CliTreeTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, cli_module, "_closing", False)  # shutdown() refuses calls for good
+
+    def wait_for(self, pid_file):
+        deadline = time.monotonic() + 20
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return int(pid_file.read_text())
+
+    def assert_ends(self, pid):
+        deadline = time.monotonic() + 5
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(alive(pid))
+
+    def test_timeout_ends_grandchildren_and_returns_soon(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "pid"
+            started = time.monotonic()
+            with self.assertRaisesRegex(LLMError, "2초 안에"):
+                TreeCli(timeout=2).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+            self.assertLess(time.monotonic() - started, 2 + 6)
+            pid = int(pid_file.read_text())
+            deadline = time.monotonic() + 5
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(alive(pid))
+
+    def test_timeout_without_a_job_object_still_returns_within_five_seconds(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(cli_module, "_new_job", lambda proc: None):
+            pid_file = Path(folder) / "pid"
+            started = time.monotonic()
+            with self.assertRaisesRegex(LLMError, "2초 안에"):
+                TreeCli(timeout=2).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+            self.assertLess(time.monotonic() - started, 2 + 5)
+            self.assert_ends(int(pid_file.read_text()))
+        self.assertEqual(cli_module._running, {})
+
+    @unittest.skipUnless(os.name == "nt", "Windows job object")
+    def test_each_call_has_its_own_job_whose_handle_closes_exactly_once(self):
+        made, closed = [], []
+        real_new, real_kernel = cli_module._new_job, cli_module._kernel
+
+        def new_job(proc):
+            job = real_new(proc)
+            made.append(job)
+            return job
+
+        class Kernel:
+            def __init__(self):
+                self.k = real_kernel()
+
+            def __getattr__(self, name):
+                return getattr(self.k, name)
+
+            def CloseHandle(self, handle):
+                closed.append(handle)
+                return self.k.CloseHandle(handle)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(cli_module, "_new_job", new_job),                 patch.object(cli_module, "_kernel", Kernel):
+            TreeCli(timeout=30).run(["-c", "print(1)"], "", folder)  # ends by itself
+            with self.assertRaises(LLMError):
+                TreeCli(timeout=1).run(["-c", "import time; time.sleep(30)"], "", folder)  # times out
+            # Shutdown and the call's own cleanup race for the same entry: one of them owns it.
+            pid_file = Path(folder) / "pid"
+            def call():
+                try:
+                    TreeCli(timeout=60).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+                except LLMError:
+                    pass
+
+            worker = threading.Thread(target=call)
+            worker.start()
+            pid = self.wait_for(pid_file)
+            shutdown()
+            worker.join(10)
+            self.assert_ends(pid)
+        self.assertEqual(len(made), 3)
+        self.assertTrue(all(made))
+        self.assertEqual(sorted(closed), sorted(made))  # each job's handle closed once, none twice
+        self.assertEqual(cli_module._running, {})
+
+    def test_shutdown_ends_running_trees_and_refuses_new_calls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "pid"
+            errors = []
+
+            def call():
+                try:
+                    TreeCli(timeout=60).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+                except LLMError as exc:
+                    errors.append(exc)
+
+            worker = threading.Thread(target=call)
+            worker.start()
+            deadline = time.monotonic() + 20
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            pid = int(pid_file.read_text())
+            shutdown()
+            worker.join(10)
+            self.assertFalse(worker.is_alive())
+            self.assert_ends(pid)
+            # While the server ends, no new CLI call starts.
+            with self.assertRaisesRegex(LLMError, "끝나는 중"):
+                TreeCli(timeout=60).run(["-c", "print(1)"], "", folder)
+
+    @unittest.skipUnless(os.name == "nt", "Windows job object")
+    def test_trees_end_with_a_killed_server_on_windows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "pid"
+            server = subprocess.Popen([sys.executable, "-c", SERVER_CALL, str(pid_file)])
+            deadline = time.monotonic() + 20
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            pid = int(pid_file.read_text())
+            server.kill()  # TerminateProcess: no cleanup code runs in the server
+            server.wait(10)
+            deadline = time.monotonic() + 5
+            while alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(alive(pid))
+
+
+
+def alive(pid: int) -> bool:
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # A killed child of an ended parent may linger as a zombie until reaped.
+        state = Path(f"/proc/{pid}/stat").read_text().split()[2]
+        return state != "Z"
+    except OSError:
+        return True
 
 
 if __name__ == "__main__":

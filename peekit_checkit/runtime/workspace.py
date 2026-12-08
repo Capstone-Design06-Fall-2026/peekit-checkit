@@ -18,7 +18,7 @@ from ..core.evidence import file_name, file_version, observed_version
 from ..core.llm import LLMError
 from ..core.preprocess import PlanInput, preprocess
 from ..core.sources import SCHEME_RE, LocalFileSource, SourceRegistry, SourceSnapshot
-from .state import ProjectState
+from .state import MARK_REFRESH, ProjectState, SessionMarks
 
 SCHEMA = 6
 TABLES = (
@@ -64,13 +64,25 @@ def _target_name(root: Path, target: str) -> str:
 
 
 class Workspace:
-    def __init__(self, root: str | Path, *, registry: SourceRegistry | None = None):
+    def __init__(self, root: str | Path, *, registry: SourceRegistry | None = None, marks: SessionMarks | None = None):
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError("작업 폴더가 필요합니다.")
         self.state = ProjectState(self.root)
         self.db_file = self.state.folder / "workspace.sqlite3"
         self.registry = registry if registry is not None else SourceRegistry(default=LocalFileSource(self.root))
+        # Session state: one Workspace lives in one MCP server process, which serves one Claude Code process.
+        # Nothing here is stored, so another session on the same folder never sees it. Only the mode is also
+        # marked per session id (marks), so a server started again in the same session continues it.
+        self.on = False
+        self.shown: dict | None = None
+        self._seq = 0
+        self.settled = 0  # when the shown verdict was last cleared; the server's draft verdict before it is gone too
+        self.prompts: dict[str, str] = {}
+        self.marks = marks
+        self.current_session = ""  # the session id this process served last
+        self.seen: set[str] = set()  # session ids this process has served
+        self.marked: dict[str, float] = {}  # session ids whose mark this process wrote -> when
 
     @contextmanager
     def _db(self):
@@ -112,18 +124,67 @@ class Workspace:
             db.isolation_level = level
 
     def enabled(self) -> bool:
-        return self.state.enabled()
+        return self.on
 
     def set_enabled(self, enabled: bool):
+        """Turn PeekIt on or off for this session only. Other sessions' records stay as they are.
+        On marks the current session id; off removes every mark this process wrote."""
+        if enabled and not self.on:
+            self.state.check_location()
+            self.prompts.clear()  # The next prompt hands the guide to the agent again.
+        self.on = enabled
         if not enabled:
-            self.state.set_consent(False)
+            self.settle()
+        if not self.marks:
             return
-        with self._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if not self.enabled():
-                db.execute("DELETE FROM claims")
-                db.execute("DELETE FROM settings WHERE key='last_check' OR key LIKE 'prompt:%'")
-                self.state.set_consent(True)
+        if enabled:
+            if self.current_session:
+                self._mark(self.current_session)
+            return
+        for session_id in {*self.marked, self.current_session} - {""}:
+            self.marks.remove(session_id)
+        self.marked.clear()
+
+    def join(self, session_id: str, now: float | None = None):
+        """A session id this process serves: at start, and from every hook (/clear and /resume change it).
+        Another conversation's verdict is cleared. A first-seen id whose mark is on turns the mode on and only
+        that id is marked; while on, each id is marked and its mark kept fresh."""
+        if not session_id:
+            return
+        if self.current_session and session_id != self.current_session:
+            self.settle()
+        self.current_session = session_id
+        if not self.marks:
+            return
+        now = now or time.time()
+        first = session_id not in self.seen
+        self.seen.add(session_id)
+        if first and not self.on and self.marks.is_on(session_id, now):
+            try:
+                self.set_enabled(True)
+            except ValueError:
+                pass  # The state folder moved into the workspace; it stays off.
+            return
+        if self.on and (session_id not in self.marked or now - self.marked[session_id] >= MARK_REFRESH):
+            self._mark(session_id, now)
+
+    def _mark(self, session_id: str, now: float | None = None):
+        self.marks.write(session_id)
+        self.marked[session_id] = now or time.time()
+
+    def tick(self) -> int:
+        """Strictly increasing sequence for comparing shown, settled, and draft verdict order."""
+        self._seq += 1
+        return self._seq
+
+    def settle(self):
+        """Clear the verdict this session shows, the server's draft verdict included."""
+        self.shown = None
+        self.settled = self.tick()
+
+    def show(self, result: dict):
+        """The verdict this session's UI shows."""
+        self.shown = {"time": self.tick(), "result": result}
 
     def setting(self, key: str):
         if self.db_file.exists():
@@ -494,7 +555,6 @@ class Workspace:
                             db.execute("UPDATE plans SET baseline=? WHERE target=? AND revision=?", (version, *claim))
                             db.execute("INSERT OR REPLACE INTO writes VALUES (?,?,?,?)", (*claim, session, version))
                     db.execute("DELETE FROM reads WHERE session=? AND path=?", (session, claim["target"]))
-                    shown = db.execute("SELECT value FROM settings WHERE key='last_check'").fetchone()
-                    if shown and json.loads(shown[0])["result"]["target"] == claim["target"]:
-                        db.execute("DELETE FROM settings WHERE key='last_check'")
+                    if self.shown and self.shown["result"].get("target") == claim["target"]:
+                        self.settle()
                 db.execute("DELETE FROM claims WHERE session=? AND call_id=?", (session, call_id))

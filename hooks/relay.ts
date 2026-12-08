@@ -4,16 +4,21 @@
 //  - 여기서는 자기 세션 ID의 파일만 읽고, 일감을 기다렸다가 $.model.complete로 답해 돌려준다
 //  - 키를 따로 두지 않는다. 이 세션이 쓰는 계정(구독, API 키, 사내 프록시)이 그대로 답한다
 
+import { current } from './state'
+
 type Timer = { cancel(): void }
 
 const TICK_MS = 1000
 // 서버는 일감이 없으면 5초 동안 붙잡아 두었다가 빈 답(204)을 준다
 const WAIT_MS = 15000
+// 동시에 처리하는 일감 수. 답하는 동안에도 다음 일감을 받아 간다
+const MAX_JOBS = 4
 
 type Channel = { base: string; token: string }
 
 let timer: Timer | undefined
-let busy = false
+let asking = false
+let working = 0
 let found: Channel | undefined
 
 export function startRelay($: any): void {
@@ -22,6 +27,11 @@ export function startRelay($: any): void {
   timer = $.clock.every(TICK_MS, () => {
     void relayTick($)
   })
+}
+
+export function stopRelay(): void {
+  timer?.cancel()
+  timer = undefined
 }
 
 // runtime/state.py의 user_state_home()과 같은 곳. 어느 운영체제인지 묻지 않고 후보를 차례로 본다
@@ -59,8 +69,15 @@ export async function findChannel($: any): Promise<Channel | undefined> {
   return found
 }
 
-export async function channelFetch($: any, path: string, body?: unknown, timeoutMs = 10000): Promise<{ status: number; text: string }> {
-  const c = await findChannel($)
+/** 통로로 요청한다. c를 주면 그 통로로 (받은 일감의 답은 그 일감을 준 통로로 보낸다) */
+export async function channelFetch(
+  $: any,
+  path: string,
+  body?: unknown,
+  timeoutMs = 10000,
+  pinned?: Channel,
+): Promise<{ status: number; text: string }> {
+  const c = pinned ?? (await findChannel($))
   if (!c) throw new Error('no channel')
   const headers: Record<string, string> = { Authorization: 'Bearer ' + c.token }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -72,14 +89,39 @@ export async function channelFetch($: any, path: string, body?: unknown, timeout
   })
 }
 
+// 일감 요청은 한 번에 하나만 보낸다. 받은 일감은 따로 답하고, 바로 다음 일감을 받으러 간다
+// 세션이 끝났거나 다시 불러와 새 모듈로 바뀌었으면 더 받지 않는다 (이어서 부르는 일이 타이머 밖에서 돌기 때문).
+// 이미 받은 일감은 그래도 끝까지 답한다 (부른 쪽이 시간 제한까지 기다리지 않게)
 async function relayTick($: any): Promise<void> {
-  if (busy) return
-  busy = true
+  if (asking || working >= MAX_JOBS) return
+  asking = true
+  if (!(await current($))) {
+    asking = false
+    return
+  }
+  let job: any
+  let c: Channel | undefined
   try {
-    const r = await channelFetch($, '/llm/job', undefined, WAIT_MS)
+    c = await findChannel($)
+    if (!c || !(await current($))) return
+    const r = await channelFetch($, '/llm/job', undefined, WAIT_MS, c)
     if (r.status === 403) found = undefined
     if (r.status !== 200) return
-    const job = JSON.parse(r.text)
+    job = JSON.parse(r.text)
+  } catch {
+    // 서버가 아직 없거나 끝났다. 다음 차례에 파일부터 다시 찾는다
+    found = undefined
+    return
+  } finally {
+    asking = false
+  }
+  working++
+  void answerJob($, c as Channel, job)
+  void relayTick($)
+}
+
+async function answerJob($: any, c: Channel, job: any): Promise<void> {
+  try {
     const q = job.request || {}
     let result: Record<string, unknown>
     try {
@@ -94,11 +136,10 @@ async function relayTick($: any): Promise<void> {
     } catch (err) {
       result = { isAnswered: false, error: String(err) }
     }
-    await channelFetch($, '/llm/answer', { id: job.id, result })
+    await channelFetch($, '/llm/answer', { id: job.id, result }, 10000, c)
   } catch {
-    // 서버가 아직 없거나 끝났다. 다음 차례에 파일부터 다시 찾는다
-    found = undefined
+    // 답을 못 보냈다. 서버 쪽 요청은 시간이 지나면 실패로 끝난다
   } finally {
-    busy = false
+    working--
   }
 }

@@ -1,7 +1,7 @@
 // 사용자가 오프라인 장면 미리 보기를 열었을 때 쓰는 연습 데이터.
 // 장면 글과 동작은 core/fake_core.py와 같고, 진짜 판정은 하지 않는다.
 
-import { CONTRACT, TOOLS } from './contract'
+import { CONTRACT, MODE_SCOPE, TOOLS } from './contract'
 
 type Scene = { code: string; title: string; line: string; details: string[]; changed: number; used: number }
 
@@ -107,6 +107,7 @@ function savings(): Record<string, unknown> {
 function view(): Record<string, unknown> {
   const out: Record<string, unknown> = {
     contract: CONTRACT,
+    modeScope: MODE_SCOPE,
     name: MOCK_NAME,
     mode: state.mode,
     verdict: state.verdict,

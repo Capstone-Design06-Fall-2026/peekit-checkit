@@ -76,7 +76,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | `peekit_save_contract` | 되돌리기 어려운 행동의 도구 계약 저장 |
 | `peekit_read_source` | 외부 근거 읽기 및 세션별 버전 기록 |
 | `peekit_status` | UI 상태 반환 (`include_pending=true`면 대기 수정과 변경 위치 포함) |
-| `peekit_set_mode` | 현재 작업 폴더에서 피킷 켜기 또는 끄기 |
+| `peekit_set_mode` | 이 Claude Code 세션에서 피킷 켜기 또는 끄기 (세션 ID마다 표시를 남겨 서버가 다시 떠도 이어 감) |
 | `peekit_action` | UI 메뉴 동작(작업 근거 확인) 실행 |
 | `peekit_list_drafts`, `peekit_open_draft`, `peekit_check`, `peekit_save_draft` | 인턴 지원서 초안 관리 |
 | `peekit_hook` | 훅 전용 도구 (`_meta.ui.visibility`가 `["app"]`이라 모델에 비노출) |
@@ -87,7 +87,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 
 패널(플러그인)은 MCP 도구가 아니라, 같은 세션의 피킷 프로세스가 연 로컬 통로로 피킷과 통신한다(spec 007).
 
-- 피킷 프로세스는 시작할 때 127.0.0.1의 빈 포트에 HTTP 통로를 열고, 포트와 무작위 토큰을 사용자 상태 폴더의 `channels/<세션 ID>.json`에 소유자 전용으로 적는다. 세션 ID는 MCP 서버 환경변수 `CLAUDE_CODE_SESSION_ID`와 이후 훅의 `session_id`에서 얻는다. 프로세스가 끝나면 파일을 지운다.
+- 피킷 프로세스는 시작할 때 127.0.0.1의 빈 포트에 HTTP 통로를 열고, 포트와 무작위 토큰을 사용자 상태 폴더의 `channels/<세션 ID>.json`에 소유자 전용으로 적는다. 세션 ID는 MCP 서버 환경변수 `CLAUDE_CODE_SESSION_ID`와 이후 훅의 `session_id`에서 얻는다. 프로세스가 끝나면 토큰이 자기 것인 파일만 지우고, 시작할 때 하루보다 오래되었고 포트가 답하지 않는 파일을 정리한다.
 - 토큰이 없거나 틀린 요청, `Host`가 루프백이 아닌 요청, `Origin` 헤더가 있는 요청은 거절한다.
 - 내부 모델이 Claude Code 세션 모델이면, 피킷 프로세스는 요청을 통로에 올려 두고 플러그인(`hooks/relay.ts`)이 이를 받아 `$.model.complete`로 실행한 뒤 답을 돌려준다. 플러그인이 연결되어 있지 않으면 기다리지 않고 실패해 BLOCK된다.
 

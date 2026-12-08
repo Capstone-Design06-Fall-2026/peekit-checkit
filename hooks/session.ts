@@ -4,17 +4,30 @@ import type { CoreView } from '../types'
 import { autoPane, blinkTick, openMenu, openPane, pushStatus, setPanel, showPane } from './actions'
 import { isActive } from './contract'
 import { T } from './copy'
-import { openDesk, startDesk } from './desk'
+import { openDesk, startDesk, stopDesk } from './desk'
 import { pickSettings } from './format'
-import { connect, openPractice, refresh, resetAll, toggleUse } from './link'
+import { bumpLink, cancelRetry, connect, openPractice, refresh, resetAll, toggleUse } from './link'
 import { openModel } from './model'
-import { startRelay } from './relay'
-import { AUTO_PANE_MS, BLINK_MS, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
+import { startRelay, stopRelay } from './relay'
+import {
+  AUTO_PANE_MS,
+  BLINK_MS,
+  MAX_CARDS,
+  claimLive,
+  getCore,
+  getSettings,
+  restoreLive,
+  rt,
+  setCards,
+  setCore,
+  setSettings,
+} from './state'
 
-export async function startSession($: any, surface: string | null): Promise<void> {
+export async function startSession($: any): Promise<void> {
+  rt.stopped = false
+  const live = await claimLive($)
   await $.command.register({ name: 'peekit', description: T.cmd.desc })
-  const saved = await $.store.get('settings')
-  if (saved) await setSettings($, s => pickSettings(saved, s))
+  await loadSettings($)
   rt.tick?.cancel()
   rt.tick = $.clock.every(BLINK_MS, () => {
     void blinkTick($)
@@ -26,8 +39,40 @@ export async function startSession($: any, surface: string | null): Promise<void
   rt.autoOpen = $.clock.after(AUTO_PANE_MS, () => {
     void autoPane($)
   })
-  startDesk($, surface)
+  startDesk($, live)
   startRelay($)
+}
+
+async function loadSettings($: any): Promise<void> {
+  const saved = await $.store.get('settings')
+  if (saved) await setSettings($, s => pickSettings(saved, s))
+}
+
+/** /clear, /resume: 같은 모듈이 새 세션 ID로 이어 간다. 세션 상태가 비었으면 수명 값과 설정을 다시 적고,
+ *  다음 상태 읽기가 같은 글이라도 다시 그리게 한다 */
+export async function continueSession($: any): Promise<void> {
+  rt.last = ''
+  try {
+    await restoreLive($)
+    await loadSettings($)
+  } catch {
+    // 다시 적지 못해도 다음 상태 읽기가 화면을 다시 그린다
+  }
+}
+
+/** 세션이 끝날 때(/clear 제외): 타이머를 모두 멈추고 바탕화면 창 파일을 지운다 */
+export async function endSession($: any): Promise<void> {
+  rt.stopped = true
+  bumpLink()
+  rt.tick?.cancel()
+  rt.tick = undefined
+  rt.poll?.cancel()
+  rt.poll = undefined
+  rt.autoOpen?.cancel()
+  rt.autoOpen = undefined
+  cancelRetry()
+  stopRelay()
+  await stopDesk($)
 }
 
 export async function runCommand($: any, args: string): Promise<{ text: string }> {
@@ -83,7 +128,7 @@ async function commandReply($: any, a: string): Promise<{ text: string }> {
 export async function afterCoreTool($: any, toolUseId: string): Promise<void> {
   await refresh($)
   const v = (await getCore($)).status?.verdict
-  if (v) await setCards($, m => ({ ...m, [toolUseId]: { code: v.code, title: v.title } }))
+  if (v) await setCards($, m => Object.fromEntries(Object.entries({ ...m, [toolUseId]: { code: v.code, title: v.title } }).slice(-MAX_CARDS)))
 }
 
 export async function hintTail($: any): Promise<string | undefined> {

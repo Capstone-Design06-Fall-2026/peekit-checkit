@@ -24,6 +24,7 @@ const BAND = {
 
 const STATUS = {
   contract: CONTRACT,
+  modeScope: 'session',
   name: '가짜 검증 서버 (연습용)',
   mode: 'off',
   verdict: null,
@@ -286,7 +287,10 @@ test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 �
   const files: Record<string, string> = { [home + '/peekit/channels/sess-1.json']: JSON.stringify({ port: 4321, token: 'tok' }) }
   const fetched: { url: string; init?: any }[] = []
   const asked: any[] = []
-  let jobs = [{ id: 'j1', request: { model: 'haiku', system: 's', prompt: 'p', schema: { type: 'object' }, maxTokens: 100 } }]
+  let jobs = [
+    { id: 'slow', request: { model: 'haiku', system: 's', prompt: 'slow', schema: { type: 'object' }, maxTokens: 100 } },
+    { id: 'j1', request: { model: 'haiku', system: 's', prompt: 'p', schema: { type: 'object' }, maxTokens: 100 } },
+  ]
   const clock = mock.clock(on)
   mock.env(on, { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })
   mock.store(on)
@@ -308,24 +312,147 @@ test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 �
   })
   on('model.complete', (_: unknown, e: any) => {
     asked.push(e)
+    // 오래 걸리는 일감이 있어도 다음 일감을 받아 답한다
+    if (e.prompt === 'slow') return new Promise(() => {})
     return { value: { isAnswered: true, text: '{"ok":true}', usage: { input_tokens: 3, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, model: 'claude-haiku-5-5', isSchemaApplied: true } as any }
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1000)
   const mine = fetched.filter(f => f.url.startsWith('http://127.0.0.1:4321/'))
-  expect(mine.map(f => f.url)).toEqual(['http://127.0.0.1:4321/llm/job', 'http://127.0.0.1:4321/llm/answer'])
+  expect(mine[0]?.url).toBe('http://127.0.0.1:4321/llm/job')
   expect(mine[0]?.init?.headers?.Authorization).toBe('Bearer tok')
-  expect(asked[0]).toMatchObject({ model: 'haiku', system: 's', prompt: 'p', maxTokens: 100 })
-  expect(JSON.parse(mine[1]?.init?.body)).toMatchObject({ id: 'j1', result: { isAnswered: true, text: '{"ok":true}' } })
+  expect(asked.map(a => a.prompt)).toEqual(['slow', 'p'])
+  expect(asked[1]).toMatchObject({ model: 'haiku', system: 's', prompt: 'p', maxTokens: 100 })
+  const answers = mine.filter(f => f.url.endsWith('/llm/answer'))
+  expect(answers.length).toBe(1)
+  expect(JSON.parse(answers[0]?.init?.body)).toMatchObject({ id: 'j1', result: { isAnswered: true, text: '{"ok":true}' } })
 })
 
-// 바탕화면 피킷: .peekit-desktop 폴더의 파일과 띄우기 명령을 테스트가 대신 받는다
+// 연결 재시도: 한 번 연결한 적이 있으면(onboarded) 서버가 늦게 떠도 저절로 이어진다
+function fakeLateServer(on: any, refuse: number, contract = CONTRACT, modeScope: string | null = 'session', connect?: () => unknown) {
+  const clock = mock.clock(on)
+  mock.store(on, { settings: { v: 2, skin: 'bubble', tint: 'cream', layout: 'bubble', onboarded: true } })
+  const seen = { tries: 0 }
+  on('mcp.connect', () => {
+    seen.tries++
+    if (connect) return connect()
+    return { value: seen.tries <= refuse ? { isConnected: false, reason: 'pending' } : { isConnected: true, server: 'plugin:peekit:peekit' } }
+  })
+  const calls: string[] = []
+  on('mcp.call', (_: unknown, e: any) => {
+    calls.push(e.tool)
+    const body = modeScope === null ? { ...STATUS, contract, modeScope: undefined } : { ...STATUS, contract, modeScope }
+    return { value: { content: [{ type: 'text', text: JSON.stringify(body) }], isError: false } }
+  })
+  on('ui.status', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'peekit' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('session.surfaces', () => ({ value: [] }))
+  on('session.id', () => ({ value: 'sess-late' }))
+  return { clock, seen, calls }
+}
+
+test('연결 재시도: 서버가 늦게 떠도 연결 명령 없이 저절로 연결됨', async ($, on) => {
+  const d = fakeLateServer(on, 2)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(d.seen.tries).toBe(1)
+  await d.clock.advance(2000)
+  expect(d.seen.tries).toBe(2)
+  await d.clock.advance(2000)
+  expect(d.seen.tries).toBe(3)
+  expect(await ui.find({ type: 'Button', key: 'use' })).toBeTruthy()
+  // 연결된 뒤에는 더 시도하지 않는다
+  await d.clock.advance(20000)
+  expect(d.seen.tries).toBe(3)
+  await ui.unmount()
+})
+
+test('연결 재시도: 약속 번호가 다르면 다시 시도하지 않음', async ($, on) => {
+  const d = fakeLateServer(on, 0, CONTRACT + 1)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(60000)
+  expect(d.seen.tries).toBe(1)
+})
+
+test('연결: 세션 범위(modeScope)를 말하지 않는 예전 서버는 적용하지 않고 다시 시도하지 않음', async ($, on) => {
+  const d = fakeLateServer(on, 0, CONTRACT, null)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(60000)
+  expect(d.seen.tries).toBe(1)
+  // 적용하지 않아 1.5초마다 상태를 읽지도 않는다
+  expect(d.calls.length).toBe(1)
+})
+
+test('연결: 연결된 뒤 서버가 예전 버전으로 바뀌면 상태 읽기를 멈추고 다시 시도하지 않음', async ($, on) => {
+  let scope: string | undefined = 'session'
+  const clock = mock.clock(on)
+  mock.store(on, { settings: { v: 2, skin: 'bubble', tint: 'cream', layout: 'bubble', onboarded: true } })
+  let connects = 0
+  let calls = 0
+  on('mcp.connect', () => {
+    connects++
+    return { value: { isConnected: true, server: 'plugin:peekit:peekit' } }
+  })
+  on('mcp.call', () => {
+    calls++
+    return { value: { content: [{ type: 'text', text: JSON.stringify({ ...STATUS, modeScope: scope }) }], isError: false } }
+  })
+  on('ui.status', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'peekit' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('session.surfaces', () => ({ value: [] }))
+  on('session.id', () => ({ value: 'sess-swap' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (let i = 0; i < 50 && calls < 1; i++) await settle()
+  expect(connects).toBe(1)
+  expect(calls).toBe(1)
+  scope = undefined
+  await clock.advance(1500)
+  expect(calls).toBe(2)
+  await clock.advance(60000)
+  expect(connects).toBe(1)
+  expect(calls).toBe(2)
+})
+
+test('연결: 연결하는 사이 세션이 끝나면 늦게 온 연결을 쓰지 않음', async ($, on) => {
+  let release: (v: unknown) => void = () => {}
+  const d = fakeLateServer(on, 0, CONTRACT, 'session', () => new Promise(done => (release = done)))
+  on('session.end', (_: unknown, e: any) => ({ sessionId: e.sessionId }))
+  void $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (let i = 0; i < 50 && !d.seen.tries; i++) await settle()
+  expect(d.seen.tries).toBe(1)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-late', resume: { id: 'sess-late' } } as any)
+  release({ value: { isConnected: true, server: 'plugin:peekit:peekit' } })
+  await settle()
+  await d.clock.advance(10000)
+  expect(d.calls.length).toBe(0)
+})
+
+test('연결 재시도: 세션이 끝나면 다시 시도하지 않음', async ($, on) => {
+  const d = fakeLateServer(on, 100)
+  on('session.end', (_: unknown, e: any) => ({ sessionId: e.sessionId }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(2000)
+  expect(d.seen.tries).toBe(2)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-late', resume: { id: 'sess-late' } } as any)
+  await d.clock.advance(120000)
+  expect(d.seen.tries).toBe(2)
+})
+
+// 바탕화면 피킷: 브리지 폴더(<LOCALAPPDATA>/peekit/desktop)의 파일과 띄우기 명령을 테스트가 대신 받는다.
+// runs에는 띄우기에 쓰는 명령만 남긴다 (브리지 폴더 찾기는 빼고)
 function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: string[]; platform?: string; psExit?: number } = {}) {
   const clock = mock.clock(on)
   mock.store(on)
+  mock.env(on, { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })
+  const surfaces = opts.surfaces ?? ['terminal']
   const runs: string[][] = []
   const toasts: string[] = []
-  const at = (p: string) => p.split(String.fromCharCode(92)).join('/').replace(/^.*\.peekit-desktop\//, '')
+  const writes: string[] = []
+  const removes: string[] = []
+  const hold: { rename?: Promise<void>; held?: boolean } = {}
+  const at = (p: string) => p.split(String.fromCharCode(92)).join('/').replace(/^.*\/peekit\/desktop\//, '')
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', (_: unknown, e: any) => {
     toasts.push(String(e.text ?? e))
@@ -333,22 +460,54 @@ function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: str
   })
   on('command.register', () => ({ value: { command: 'peekit' } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
-  on('session.attach', (_: unknown, e: any) => ({ clientId: e.clientId }))
-  on('session.surfaces', () => ({ value: opts.surfaces ?? [] }))
+  on('session.end', (_: unknown, e: any) => ({ sessionId: e.sessionId }))
+  on('session.surfaces', () => ({ value: [...surfaces] }))
   on('session.info', () => ({ value: { platform: opts.platform ?? 'wsl' } }))
   on('session.id', () => ({ value: 'sess-desk' }))
   on('fs.exists', (_: unknown, e: any) => ({ value: files[at(e.path)] !== undefined }))
-  on('fs.read', (_: unknown, e: any) => ({ value: files[at(e.path)] ?? '' }))
+  on('fs.read', (_: unknown, e: any) => {
+    if (e.path.endsWith('plugin.json')) return { value: JSON.stringify({ version: '9.9.9' }) }
+    return { value: files[at(e.path)] ?? '' }
+  })
   on('fs.write', (_: unknown, e: any) => {
     files[at(e.path)] = e.text
+    writes.push(at(e.path))
+    return { value: undefined }
+  })
+  on('fs.rename', async (_: unknown, e: any) => {
+    if (hold.rename && at(e.to).startsWith('win.')) {
+      hold.held = true
+      await hold.rename
+    }
+    files[at(e.to)] = files[at(e.from)] ?? ''
+    delete files[at(e.from)]
+    return { value: undefined }
+  })
+  on('fs.remove', (_: unknown, e: any) => {
+    removes.push(at(e.path))
+    delete files[at(e.path)]
     return { value: undefined }
   })
   on('process.run', (_: unknown, e: any) => {
-    runs.push([...e.argv])
-    if (e.argv[0] === 'wslpath') return { value: { exitCode: 0, stdout: '\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw\n', stderr: '' } }
+    const argv: string[] = [...e.argv]
+    if (argv[0] === 'powershell.exe' && argv.at(-1)?.includes('GetFolderPath')) return { value: { exitCode: 0, stdout: 'C:\\Users\\me\\AppData\\Local\r\n', stderr: '' } }
+    if (argv[0] === 'wslpath' && argv[1] === '-u') return { value: { exitCode: 0, stdout: '/mnt/c/Users/me/AppData/Local\n', stderr: '' } }
+    runs.push(argv)
+    if (argv[0] === 'wslpath') return { value: { exitCode: 0, stdout: '\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw\n', stderr: '' } }
     return { value: { exitCode: opts.psExit ?? 0, stdout: '', stderr: '' } }
   })
-  return { clock, runs, toasts }
+  // 이 창의 창 파일(win.<창 ID>.json)
+  const winKey = () => Object.keys(files).find(k => /^win\.[^.]+\.json$/.test(k))
+  const win = () => {
+    const k = winKey()
+    return k ? JSON.parse(files[k] ?? '{}') : undefined
+  }
+  return { clock, runs, toasts, surfaces, writes, removes, hold, winKey, win, launches: () => runs.filter(r => r[0] === 'powershell.exe') }
+}
+
+// 중간에 멈춘 엔진 호출이 다음 차례로 넘어가게 한다
+async function settle(): Promise<void> {
+  await new Promise(done => (globalThis as any).setTimeout(done, 5))
 }
 
 test('바탕화면 피킷: 터미널 세션이 로드되면 저절로 띄움', async ($, on) => {
@@ -358,14 +517,191 @@ test('바탕화면 피킷: 터미널 세션이 로드되면 저절로 띄움', a
   expect(d.runs.length).toBeGreaterThan(0)
 })
 
-test('바탕화면 피킷: 화면이 없는 실행(claude -p)은 안 띄우고, VS Code 창이 붙으면 띄움', async ($, on) => {
-  const d = fakeDesk(on, {})
+test('바탕화면 피킷: 화면이 없는 실행(claude -p)은 브리지에 쓰지도 띄우지도 않고, VS Code 창이 붙으면 띄움', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { surfaces: [] })
   await $.session.start({ cwd: '/', surface: null, isInteractive: false })
   await d.clock.advance(3000)
   expect(d.runs.length).toBe(0)
-  await $.session.attach({ surface: 'vscode', clientId: 'vscode:default' })
+  expect(d.writes.length).toBe(0)
+  d.surfaces.push('vscode')
   await d.clock.advance(1000)
-  expect(d.runs.length).toBeGreaterThan(0)
+  expect(d.launches().length).toBeGreaterThan(0)
+  expect(d.win()?.desk).toBeTruthy()
+})
+
+test('바탕화면 피킷: 휴대폰만 붙은 세션은 창 파일을 쓰지 않음', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { surfaces: ['mobile'] })
+  await $.session.start({ cwd: '/', surface: 'mobile', isInteractive: true })
+  await d.clock.advance(2000)
+  expect(d.winKey()).toBe(undefined)
+})
+
+test('바탕화면 피킷: 창 파일은 임시 파일 뒤 이름 바꾸기로 쓰고, 플러그인 버전과 피킷 스크립트를 적음', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const key = d.winKey() ?? ''
+  expect(key).toBe(`win.${d.win()?.desk}.json`)
+  expect(d.writes).not.toContain(key)
+  expect(d.writes.some(w => w.startsWith(`${key}.`) && w.endsWith('.tmp'))).toBe(true)
+  const w = d.win()
+  expect(w.at).toBeGreaterThan(0)
+  expect(w.plugin.version).toBe('9.9.9')
+  expect(w.plugin.script).toContain('desktop\\peekit_pet.pyw')
+  expect(Object.keys(files).filter(k => k.endsWith('.tmp'))).toEqual([])
+  // 다른 창의 상태 파일(state.json)은 더 쓰지 않는다
+  expect(files['state.json']).toBe(undefined)
+})
+
+test('바탕화면 피킷: 화면이 모두 떨어지면 창 파일을 한 번 지우고, 다시 붙으면 다시 씀', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const key = d.winKey()
+  expect(key).toBeTruthy()
+  d.surfaces.length = 0
+  await d.clock.advance(3000)
+  expect(d.winKey()).toBe(undefined)
+  expect(d.removes.filter(r => r === key).length).toBe(1)
+  d.surfaces.push('terminal')
+  await d.clock.advance(1000)
+  expect(d.winKey()).toBe(key)
+})
+
+test('바탕화면 피킷: 세션이 끝나면 창 파일을 지우고, /clear는 그대로', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  await $.session.end({ reason: 'clear', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  expect(d.winKey()).toBeTruthy()
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  expect(d.winKey()).toBe(undefined)
+  // 타이머도 멈춰서 다시 쓰지 않는다
+  await d.clock.advance(3000)
+  expect(d.winKey()).toBe(undefined)
+})
+
+test('바탕화면 피킷: 다시 불러온 직후 끝나도 창 ID가 같고 창 파일을 지움', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'wsl' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const key = d.winKey()
+  expect(key).toBeTruthy()
+  const runs = d.runs.length
+  // 다시 불러오기: session.start가 다시 오고 세션 상태는 남는다
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.winKey()).toBe(key)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  expect(d.winKey()).toBe(undefined)
+  // 끝낼 때 브리지를 새로 찾지 않는다 (wslpath, PowerShell을 부르지 않는다)
+  expect(d.runs.length).toBe(runs)
+})
+
+test('바탕화면 피킷: 끝낼 때 쓰는 중이던 틱은 쓴 뒤 스스로 창 파일을 지움', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  let release: () => void = () => {}
+  d.hold.rename = new Promise<void>(done => (release = done))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  void d.clock.advance(1000)
+  for (let i = 0; i < 50 && !d.hold.held; i++) await settle()
+  expect(d.hold.held).toBe(true)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  d.hold.rename = undefined
+  release()
+  await settle()
+  expect(d.winKey()).toBe(undefined)
+})
+
+test('바탕화면 피킷: 그림은 피킷이 고른 짝만 쓰고, 부탁은 짝에게 온 것만 한 번 처리하고 다시 불러와도 기억함', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const desk = d.win()?.desk
+  expect(files['sprites.json']).toBe(undefined)
+  const now = () => d.clock.now()
+  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: 'other' })
+  files['request.json'] = JSON.stringify({ id: 'r0', owner: 'other', action: 'stop', at: now() })
+  await d.clock.advance(1000)
+  expect(files['sprites.json']).toBe(undefined)
+  expect(d.win()?.handled).toBe('')
+  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: desk })
+  files['request.json'] = JSON.stringify({ id: 'r1', owner: desk, action: 'stop', at: now() })
+  await d.clock.advance(1000)
+  expect(JSON.parse(files['sprites.json'] ?? '{}').moods).toBeTruthy()
+  expect(d.win()?.handled).toBe('r1')
+  // 다시 불러와도 처리한 부탁을 기억한다
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: desk })
+  await d.clock.advance(1000)
+  expect(d.win()?.handled).toBe('r1')
+  // 2분이 지난 부탁은 처리하지 않는다
+  files['request.json'] = JSON.stringify({ id: 'r2', owner: desk, action: 'stop', at: now() - 130000 })
+  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: desk })
+  await d.clock.advance(1000)
+  expect(d.win()?.handled).toBe('r1')
+})
+
+test('바탕화면 피킷: 피킷 파일을 읽지 못한 틱에서는 띄우지 않음', async ($, on) => {
+  const files: Record<string, string> = { 'pet.json': '{' }
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(3000)
+  expect(d.launches().length).toBe(0)
+  delete files['pet.json']
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(1)
+})
+
+test('바탕화면 피킷: 비정상으로 끝나면 1분 간격으로 세 번까지 다시 띄움', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(1)
+  // 저절로 띄운 것은 --auto를 붙인다
+  expect(d.launches()[0]?.at(-1)).toContain("'--auto'")
+  // 피킷이 뜨지 않았다(또는 죽었다): 1분 안에는 다시 띄우지 않는다
+  await d.clock.advance(30000)
+  expect(d.launches().length).toBe(1)
+  await d.clock.advance(30000)
+  expect(d.launches().length).toBe(2)
+  await d.clock.advance(300000)
+  expect(d.launches().length).toBe(3)
+})
+
+test('바탕화면 피킷: 떠 있는 동안에는 띄우지 않고, 이번만 닫기 뒤에는 이 세션에서 다시 띄우지 않음', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const beat = async () => {
+    files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 7 })
+  }
+  await beat()
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(0)
+  await beat()
+  files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 7, closed: true })
+  await d.clock.advance(180000)
+  expect(d.launches().length).toBe(0)
+})
+
+test('바탕화면 피킷: 이 세션이 시작되기 전에 이번만 닫았으면 띄움', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await d.clock.advance(10000)
+  files['pet.json'] = JSON.stringify({ at: 1, pid: 7, closed: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(1)
 })
 
 test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄움, 꾸미기에서 다시 켜면 띄움', async ($, on) => {
@@ -373,13 +709,15 @@ test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄�
   const d = fakeDesk(on, files)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await d.clock.advance(2000)
-  expect(d.runs.length).toBe(0)
+  expect(d.launches().length).toBe(0)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await ui.press({ key: 'decorate' })
   expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 끔/ })).toBeTruthy()
   await ui.press({ key: 'desk-auto' })
   expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(false)
-  expect(d.runs.length).toBeGreaterThan(0)
+  expect(d.launches().length).toBeGreaterThan(0)
+  // 사람이 켜서 띄운 것은 --auto가 없다
+  expect(d.launches()[0]?.at(-1)).not.toContain('--auto')
   expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 켬/ })).toBeTruthy()
   // 다시 끄면 피킷 창의 피킷 끄기와 같은 표시를 남긴다
   await ui.press({ key: 'desk-auto' })
@@ -396,6 +734,8 @@ test('바탕화면 피킷 띄우기 명령: 윈도우 쪽 uvw(없으면 숨긴 u
   expect(cmd).toContain('Start-Process uvw -ArgumentList $a')
   expect(cmd).toContain('Start-Process uv -ArgumentList $a -WindowStyle Hidden')
   expect(cmd).toContain('exit 3')
+  expect(cmd).not.toContain('--auto')
+  expect(startCommand('C:\\p.pyw', true)).toContain(`'"C:\\p.pyw"', '--auto')`)
 })
 
 test('바탕화면 피킷: WSL은 경로를 윈도우 경로로 바꿔 윈도우 쪽 uv로 띄움', async ($, on) => {
@@ -404,6 +744,8 @@ test('바탕화면 피킷: WSL은 경로를 윈도우 경로로 바꿔 윈도우
   await d.clock.advance(1000)
   expect(d.runs[0]?.[0]).toBe('wslpath')
   expect(d.runs[1]?.[0]).toBe('powershell.exe')
+  // WSL도 Windows 쪽 사용자 상태 폴더의 같은 브리지를 쓴다
+  expect(d.writes.some(w => w.startsWith('win.'))).toBe(true)
   expect(d.runs[1]?.at(-1)).toContain('\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw')
 })
 
