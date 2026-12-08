@@ -123,7 +123,15 @@ async function commandReply($: any, a: string): Promise<{ text: string }> {
     void connect($)
     return { text: T.cmd.connect }
   }
-  if (['켜기', '끄기', '사용', 'on', 'off'].includes(a)) {
+  if (a === '켜기' || a === 'on') {
+    void toggleUse($, true)
+    return { text: T.cmd.on }
+  }
+  if (a === '끄기' || a === 'off') {
+    void toggleUse($, false)
+    return { text: T.cmd.off }
+  }
+  if (a === '사용') {
     void toggleUse($)
     return { text: T.cmd.toggle }
   }

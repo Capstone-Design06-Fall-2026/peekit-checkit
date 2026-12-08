@@ -67,6 +67,12 @@ class GitHubSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "token expired"):
                 run_gh(["api", "-i", "repos/o/r/issues/1"])
 
+        slow = subprocess.TimeoutExpired(["gh"], 30)
+        with patch("peekit_checkit.core.github_source.shutil.which", return_value="gh"), \
+             patch("peekit_checkit.core.github_source.subprocess.run", side_effect=slow):
+            with self.assertRaisesRegex(ValueError, "30초 안에 끝나지 않았습니다"):
+                run_gh(["api", "-i", "repos/o/r/issues/1"])
+
         redirected = (b"HTTP/2.0 301 Moved Permanently\r\nLocation: /new\r\n\r\n"
                       b"HTTP/2.0 200 OK\r\nETag: \"v2\"\r\n\r\n{\"ok\":true}")
         status, headers, body = parse_response(redirected)

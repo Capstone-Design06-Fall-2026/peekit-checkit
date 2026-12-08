@@ -392,6 +392,30 @@ class WorkspaceTests(unittest.TestCase):
         self.work.close_task("s", "2", deleted=False)
         self.assertEqual(self.work.resume(), [])
 
+    def test_hook_closes_a_plan_without_a_task_once_its_edit_succeeds(self):
+        self.work.set_enabled(True)
+        self.bind()
+        edit = dict(cwd=str(self.root), session_id="first", tool_name="Edit",
+                    tool_input={"file_path": "README.md", "old_string": "30초", "new_string": "30초입니다"})
+        done = {"oldString": "30초", "newString": "30초입니다", "originalFile": "30초\n"}
+        self.assertEqual(host.answer(self.work, {**edit, "hook_event_name": "PreToolUse", "tool_use_id": "e1"}), {})
+        host.answer(self.work, {**edit, "hook_event_name": "PostToolUseFailure", "tool_use_id": "e1"})
+        self.assertEqual(len(self.work.resume()), 1)
+        self.assertEqual(host.answer(self.work, {**edit, "hook_event_name": "PreToolUse", "tool_use_id": "e2"}), {})
+        self.target.write_text("30초입니다\n", encoding="utf-8")
+        host.answer(self.work, {**edit, "hook_event_name": "PostToolUse", "tool_use_id": "e2", "tool_response": done})
+        self.assertEqual(self.work.resume(), [])
+
+    def test_notebook_edit_is_checked_like_a_file_edit(self):
+        self.work.set_enabled(True)
+        self.bind()
+        self.write_config(60)
+        out = host.answer(self.work, {"hook_event_name": "PreToolUse", "session_id": "first", "cwd": str(self.root),
+                                      "tool_name": "NotebookEdit", "tool_use_id": "n1",
+                                      "tool_input": {"notebook_path": "README.md", "new_source": "x"}})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("REFRESH", out["hookSpecificOutput"]["permissionDecisionReason"])
+
     def test_hooks_from_installed_manifest_reach_the_plugin_server(self):
         plugin = manifest()
         (key,) = plugin["mcpServers"]

@@ -33,10 +33,10 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | `unchanged` | `pointer`의 값이 계약 저장 시점과 동일 | 다른 사람이 브랜치 head를 변경하지 않음 |
 | `absent` | `pointer` 목록에 `match`와 일치하는 항목 없음 | 동일한 신청 기록이 존재하지 않음 |
 
-- 훅은 `Bash`와 피킷이 아닌 MCP 도구의 호출 직전에, 내부 LLM으로 그 호출이 어떤 행동 대상에 해당하는지 판별하고 해당 계약만 검사한다. 내부 LLM이 판별하지 못하면 대기 중인 계약을 모두 검사한다. 대기 중인 계약이 없으면 내부 LLM을 호출하지 않는다.
+- 훅은 셸 명령(`Bash`, `PowerShell`)과 피킷이 아닌 MCP 도구의 호출 직전에, 내부 LLM으로 그 호출이 어떤 행동 대상에 해당하는지 판별하고 해당 계약만 검사한다. 내부 LLM이 판별하지 못하면 대기 중인 계약을 모두 검사한다. 대기 중인 계약이 없으면 내부 LLM을 호출하지 않는다.
 - 근거의 버전이 그대로면 계약이 유지된 것으로 보고, 버전이 바뀐 근거만 다시 읽는다.
 - 계약을 위반하거나 근거를 읽을 수 없으면 `BLOCK`으로 판정해 호출을 거부한다.
-- `task_id`로 연결한 작업(Task)을 완료하면 해당 계약은 더 이상 검사하지 않는다.
+- 호출 직전 검사에서 그 대상으로 판별된 호출이 성공해 끝나거나, `task_id`로 연결한 작업(Task)을 완료하면 해당 계약은 더 이상 검사하지 않는다. 내부 LLM이 판별하지 못한 호출이나 실패한 호출로는 풀리지 않는다.
 
 ## 에이전트 실행 흐름
 
@@ -44,11 +44,12 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 
 1. 수정 대상 파일과 근거를 읽는다. 외부 근거는 `peekit_read_source`로 읽는다.
 2. `peekit_save_plan`으로 계획(수정 대상, 짧은 제목, 읽은 근거, 쓸 값)을 저장한다. 피킷은 내부 LLM으로 검증 조건을 생성해 등록한다.
-3. `Edit`이나 `Write`를 호출하면 훅이 실행 직전에 판정한다. `KEEP`이면 수정이 진행되고, 그 밖의 판정이면 수정을 거부하고 판정 결과를 알린다.
+3. `Edit`, `Write`, `NotebookEdit`을 호출하면 훅이 실행 직전에 판정한다. `KEEP`이면 수정이 진행되고, 그 밖의 판정이면 수정을 거부하고 판정 결과를 알린다.
 4. 거부당한 에이전트는 바뀐 근거와 대상 파일을 다시 읽고, `revision` 값을 증가시켜 계획을 다시 저장한 뒤 수정을 재시도한다.
-5. 다음 세션에서 사용자가 메시지를 보내면 훅이 대기 중인 수정을 다시 판정해 판정별 개수를 에이전트에게 알린다.
+5. 수정이 성공하면 계획이 끝난다. 작업(Task)과 연결한 계획은 그 작업을 완료할 때, 연결하지 않은 계획은 수정이 성공할 때 끝난다.
+6. 다음 세션에서 사용자가 메시지를 보내면 훅이 대기 중인 수정을 다시 판정해 판정별 개수를 에이전트에게 알린다.
 
-되돌리기 어려운 행동(`git push`, `gh pr create` 같은 `Bash` 명령이나 외부 MCP 도구)은 실행 전에 `peekit_save_contract`로 계약을 저장하며, 훅이 호출 직전에 검사한다.
+되돌리기 어려운 행동(`git push`, `gh pr create` 같은 셸 명령이나 외부 MCP 도구)은 실행 전에 `peekit_save_contract`로 계약을 저장하며, 훅이 호출 직전에 검사한다.
 
 ## 플러그인 훅
 
@@ -57,11 +58,11 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | 이벤트 | 대상 도구 | 동작 |
 | --- | --- | --- |
 | `UserPromptSubmit` | 없음 | 사용자 요청 기록, 대기 중인 수정 재판정 후 결과 전달 |
-| `PostToolUse` | `Read`, `TaskCreate`, `TaskUpdate`, `Edit`, `Write`, `peekit_read_source` | 세션별 읽은 파일과 근거 버전, 작업 제목, 수정 결과 기록 |
-| `PreToolUse` | `Edit`, `Write` | 대상 파일 계획 판정, `KEEP` 외 판정 시 수정 거부 |
-| `PreToolUse` | `Bash`, 피킷 외 MCP 도구 | 해당 호출의 도구 계약 검사, 위반 시 실행 거부 |
+| `PostToolUse` | `Read`, `TaskCreate`, `TaskUpdate`, `Edit`, `Write`, `NotebookEdit`, `peekit_read_source` | 세션별 읽은 파일과 근거 버전, 작업 제목, 수정 결과 기록 |
+| `PreToolUse` | `Edit`, `Write`, `NotebookEdit` | 대상 파일 계획 판정, `KEEP` 외 판정 시 수정 거부 |
+| `PreToolUse` | `Bash`, `PowerShell`, 피킷 외 MCP 도구 | 해당 호출의 도구 계약 검사, 위반 시 실행 거부 |
 | `PreToolUse` | `peekit_save_plan`, `peekit_save_contract` | 도구 입력에 세션 ID 주입 (`peekit_save_plan`에는 사용자 요청도 주입) |
-| `PostToolUseFailure` | `Edit`, `Write` | 실패한 수정의 예약 해제 |
+| `PostToolUseFailure` | `Edit`, `Write`, `NotebookEdit`, `Bash`, `PowerShell`, 피킷 외 MCP 도구 | 실패한 수정의 예약 해제, 실패한 호출의 기록 정리(계약은 남김) |
 
 - 계획 없이 수정하더라도 현재 세션에서 읽은 뒤 파일이 변경되었다면 다시 읽도록 안내하며 거부한다.
 - 다른 세션이 같은 파일을 수정 중이면 거부한다. 수정 예약은 120초 뒤 만료된다.
@@ -94,4 +95,4 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 uvx --from git+https://github.com/Capstone-Design06-Fall-2026/peekit-checkit peekit-checkit
 ```
 
-이 명령은 MCP 서버를 stdio 방식으로 실행한다. 작업 폴더는 `PEEKIT_WORKSPACE`, `CLAUDE_PROJECT_DIR`, 현재 폴더 순으로 결정한다. 사용자 요청을 계획에 기록하는 처리와 `Edit`, `Write`, `Bash`, 외부 MCP 호출 직전 검사는 플러그인 훅이 담당하므로, 서버만 단독 실행하면 이 기능들은 동작하지 않는다.
+이 명령은 MCP 서버를 stdio 방식으로 실행한다. 작업 폴더는 `PEEKIT_WORKSPACE`, `CLAUDE_PROJECT_DIR`, 현재 폴더 순으로 결정한다. 사용자 요청을 계획에 기록하는 처리와 `Edit`, `Write`, `NotebookEdit`, 셸 명령, 외부 MCP 호출 직전 검사는 플러그인 훅이 담당하므로, 서버만 단독 실행하면 이 기능들은 동작하지 않는다.

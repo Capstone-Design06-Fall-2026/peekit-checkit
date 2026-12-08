@@ -160,7 +160,12 @@ def preprocess(inp: PlanInput, registry: SourceRegistry, llm, *, attempts: int =
             out.errors = [str(exc)]
             feedback = _repair(raw, out.errors)
             continue
-        registration, errors, warnings = engine.register(spec, inp.plan, registry, inp.observed, today=today)
+        try:
+            registration, errors, warnings = engine.register(spec, inp.plan, registry, inp.observed, today=today)
+        except Exception as exc:  # A source the answer named could not be read: ask again, then block.
+            out.errors = [f"등록 중 오류: {exc}"]
+            feedback = _repair(raw, out.errors)
+            continue
         if not errors:
             best, best_warnings = registration, warnings
             if not warnings:
