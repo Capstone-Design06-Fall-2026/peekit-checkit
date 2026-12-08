@@ -13,10 +13,10 @@
 벤치마크는 "어느 범위까지 다시 확인해야 정확도와 비용의 trade-off가 가장 좋은가"라는 연구 질문에 답하는 실험
 장치다. 레포를 클론해서 돌리고 배포 패키지에는 들어가지 않는다.
 
-- **everyday**: 일상 시나리오 18개에서 계획(1회차)과 실행(2회차) 사이에 세상을 바꾸고, 다섯 가지 재확인 방법의
-  정확도와 토큰 비용을 잰다. PeekIt CheckIt 방법은 실제 사용과 같은 코어(001)를 쓴다(constitution VI).
-- **travelplanner**: 공개 벤치마크 TravelPlanner의 사람 계획에 세상 변화를 넣어, LLM 없이 무엇을 다시 확인하느냐가
-  결과를 정하는지 분석하는 스크립트 묶음이다.
+- **everyday**: 일상·개발 시나리오 23개(`_smoke.json` 제외)에서 계획(1회차)과 실행(2회차) 사이에 세상을 바꾸고, 다섯 가지 재확인 방법의
+  정확도와 토큰 비용을 잰다. PeekIt CheckIt 방법은 실제 사용과 같은 코어(001)를 쓴다(constitution VI). BAZE API 의존성(방법 6)은 벤치에서 제거한다(#34).
+- **travelplanner** *(과거 보조 실험·보관)*: 초반 이론 검증을 위해 공개 벤치마크 TravelPlanner의 사람 계획에 세상 변화를 넣어, LLM 없이 무엇을 다시 확인하느냐가
+  결과를 정하는지 분석했던 스크립트 묶음이다. 현행 코어(`core/`)와 연동하지 않으며 보관 용도로만 둔다.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -97,10 +97,10 @@
 
 ---
 
-### User Story 5 - TravelPlanner로 LLM 없는 분석을 한다 (Priority: P3)
+### User Story 5 - TravelPlanner로 LLM 없는 분석을 한다 (Priority: P3, 과거 보조 실험·보관)
 
-`bench/travelplanner/`의 스크립트는 TravelPlanner 레포와 데이터(train.csv 등)를 외부에서 받아 돌린다. 사람 계획
-44개에 세상 변화 15종을 넣고, 공식 평가기와 PeekIt 식 확인의 결과를 비교한다(`pilot_shift.py`, `llmfree.py`,
+`bench/travelplanner/`의 스크립트는 초반 사전 시뮬레이션용으로 TravelPlanner 레포와 데이터(train.csv 등)를 외부에서 받아 돌리던 보관용 묶음이다. 현행 제품·시연 범위 밖이며, 제품 코어(`core/`)를 쓰지 않는다. 사람 계획
+44개에 세상 변화 15종을 넣고, 공식 평가기와 자체 규칙 확인의 결과를 비교했다(`pilot_shift.py`, `llmfree.py`,
 `verify_block.py`, `measure_reference.py`, `budget.py`, `llmfree_tables.py`).
 
 **Why this priority**: 공개 벤치마크로 범위 선택의 효과를 보이는 보조 실험이다.
@@ -152,9 +152,7 @@
 
 ## 알려진 불일치
 
-- **travelplanner는 코어를 쓰지 않는다**: `pilot_shift.py` 등은 TravelPlanner 규칙에 맞춘 자체 PeekIt 확인 코드를 쓴다. constitution VI의 예외로, 이 실험의 수치는 현재 코어의 동작을 직접 대변하지 않는다.
-- **옛 경로**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로와 이름을 적는다.
-- **없는 문서 참조**: `grade.py`, `make_volume.py`, `analyze_volume.py`가 "SPEC.md 7절", "SPEC 10절"을 가리키지만 레포에 없다. `analyze.py` 사용법은 `analyze_reps.py`라는 예전 이름을 적고, 시나리오를 72개라고 적는다(지금 작업 18개 × 경우 6 = 108개).
-- **llmfree.py가 바로 멈춘다**: `llmfree.py`는 시작할 때 `bench/travelplanner/change_rules.md`의 해시를 확인하는데 이 파일이 레포에 없어 실행할 수 없다. 설계 문서(design_v4.md)도 레포에 없다.
-- **travelplanner 실행 환경**: `llmfree.py`, `verify_block.py`는 `multiprocessing`의 `fork`를 써서 Windows 네이티브 Python에서는 돌지 않는다(WSL에서 돌린다). `pandas`와 `tiktoken`을 쓰지만 `bench` 의존성 그룹에는 둘 다 없다(`tiktoken`은 `dev` 그룹과 선택 의존성 `tokens`에 있어 `--no-dev`로 돌리면 빠진다).
+- **BAZE API 의존성 잔존 (#34)**: 현재 `bench/everyday/`에 BAZE 게이트웨이 및 방법 6(`review.py`) 연동 코드가 남아 있다. 벤치에서도 BAZE API 의존성을 제거한다.
+- **travelplanner는 보관용 과거 실험(코어 미연동)**: `pilot_shift.py` 등은 TravelPlanner 규칙에 맞춘 자체 확인 코드를 쓰며 constitution VI의 예외다. `bench/travelplanner/change_rules.md`와 `design_v4.md`가 레포에 없어 `llmfree.py`는 현재 실행할 수 없고, `multiprocessing`의 `fork`를 써 Windows 네이티브에서 돌지 않으며 `pandas`/`tiktoken`도 `bench` 그룹에 없다. 현재는 초반 보조 실험 보관 용도로만 둔다.
+- **옛 경로 및 없는 문서 참조**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로를 적고, `grade.py`, `make_volume.py`, `analyze_volume.py`가 레포에 없는 "SPEC.md"를 가리킨다. `analyze.py` 사용법은 예전 이름(`analyze_reps.py`)과 예전 시나리오 수(72개; 현재 23개 × 6 = 138개)를 적는다.
 - **기본 모델과 가격표**: 코드의 기본 주 에이전트는 Haiku 5.5인데, 운용은 sonnet, opus, terra, sol로 한다. 모델별 실행은 `--model`과 `--out`으로 맞춘다. `agent.PRICES`에는 `claude-haiku-5-5`와 `gpt-5.4-mini` 단가만 있어, 운용 모델로 돌리면 `summarize.py`의 비용은 `-`이고 `analyze.py`는 비용을 `$0`으로 적는다.
