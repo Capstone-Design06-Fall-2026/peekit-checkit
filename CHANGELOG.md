@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3 - 2026-12-09
+
+### 문서
+
+- `AGENTS.md`의 명세 주도 개발 규칙을 갱신해 기본 Spec Kit 실행 순서(`speckit-specify` → `speckit-plan` → `speckit-tasks` → `speckit-implement` → `speckit-converge`), 품질 검증 스킬(`speckit-clarify`, `speckit-checklist`, `speckit-analyze`), 자동 단계 연결·미완료 단계 재개·외부 워크플로우 엔진 미실행 원칙을 명시했다.
+
 ## 0.5.2 - 2026-12-08
 
 ### 고침
