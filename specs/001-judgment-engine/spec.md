@@ -6,7 +6,7 @@
 
 **Status**: Baseline (2026-12-06 구현 기준)
 
-**Input**: 현재 구현 기준 spec. 대상 코드는 `peekit_checkit/core/`(`preprocess.py`, `spec.py`, `engine.py`, `llm.py`, `contracts.py`, `evidence.py`). 내부 LLM 제공자 구현(`peekit_checkit/providers/`)은 007이 다룬다
+**Input**: 현재 구현 및 의도 정렬 기준 spec(2026-12-09 점검 반영). 대상 코드는 `peekit_checkit/core/`(`preprocess.py`, `spec.py`, `engine.py`, `llm.py`, `contracts.py`, `evidence.py`, `linediff.py`). 내부 LLM 제공자 구현(`peekit_checkit/providers/`)은 007이 다룬다
 
 ## 개요
 
@@ -14,7 +14,11 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 전부 다시 읽고 다시 계획하면 안전하지만 비싸다. 판정 엔진은 계획이 기대는 조건을 미리 적어 두고, 실행 직전에
 바뀐 소스만 다시 읽어 KEEP, REFRESH, REPLAN, BLOCK 가운데 하나를 낸다.
 
-엔진은 MCP, 훅, 저장소를 모른다. 실제 사용(002)과 벤치마크(006)가 같은 입력으로 같은 엔진을 부른다.
+엔진은 외부 라이브러리 없이 동작하는 순수 코어이며 MCP, 훅, 저장소를 모른다(constitution I). 실제 사용(002)과 벤치마크(006)가 같은 입력으로 같은 엔진을 부른다.
+
+엔진의 역할은 최적의 의사결정을 대신 내리는 것이 아니라 **낡은 판단으로 잘못 실행하는 것을 막는 것**이다. 따라서 기존 선택이 여전히 조건을 만족하면 더 나은 새 후보가 생겨도 KEEP을 내고, 조건이 깨졌는데 바꿀 후보가 없으면 BLOCK으로 막는다.
+
+문서 형식 처리는 JSON과 비-JSON의 이분법이 아니라 계층 구조다. 모든 텍스트 소스에 대한 기본 fallback으로 **줄 범위 diff**(`linediff.py`)가 동작하고, 그 앞단에서 JSON 등 구조화 형식 파서가 먼저 처리되며 앞으로 다른 구조화 형식도 같은 위치에 확장할 수 있다.
 
 ### 용어
 
@@ -132,7 +136,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - 버전이 없는 소스(`versionless`): 매번 바뀐 것으로 보고 다시 읽는다.
 - 검사 중 예외(`OSError`, `ValueError`, `RecursionError`): BLOCK.
 - 등록 시점에 이미 조건이 깨졌거나, 계획에 없는 단계나 인자를 가리키거나, 한 인자에 바인딩이 둘 이상: 등록 오류.
-- 소스 내용이 JSON이 아니면 글로 다루고, UTF-8이 아니면 내용의 digest로 다룬다.
+- 소스 내용의 기본 fallback은 텍스트 줄 범위 diff(`linediff.py`)이며, 그 앞단에서 JSON 등 구조화 형식 파서가 먼저 처리된다. UTF-8이 아니면 내용의 digest로 다룬다.
 - LLM에 보이는 소스는 목록 20개, 글 20000자에서 자른다.
 
 ## Requirements *(mandatory)*
@@ -151,7 +155,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **FR-010**: 전처리는 실패한 답에 문제 목록을 붙여 최대 `attempts`(기본 2)번 묻고, 끝내 실패하면 예외 대신 BLOCK되는 등록을 돌려줘야 한다.
 - **FR-011**: 엔진(`engine.py`)은 표준 라이브러리만 쓴다. 코어는 내부 LLM을 `structured(system, prompt, schema)` 인터페이스(`llm.py`의 `StructuredLLM`)와 `LLMError`로만 다루고, 어떤 제공자가 답하는지 모른다. 제공자 구현과 키는 코어 밖에 있다(007).
 - **FR-012**: 결과는 판정, 발견 목록(판정, 글, 소스, 포인터), Peek한 수, `reread`(버전이 바뀌었거나 사라졌거나 확인할 수 없던 등록 소스), BLOCK/REPLAN/REFRESH별 목록, 새 인자를 담아야 하고 `describe()`로 사람이 읽을 글을 만들 수 있어야 한다.
-- **FR-013**: `check(review=...)`에 변경 검토를 넘기면, 엔진은 등록 소스에 더해 에이전트가 읽었지만 규칙이 가리키지 않는 소스(`base.seen`)도 Peek하고, 규칙 판정이 BLOCK이 아니며 내용이 바뀐 소스가 있을 때만 바뀐 소스마다 계획 시점 내용(`base.docs`)과의 diff를 검토에 넘겨야 한다. 검토(`review.py`, 기본 모델 `gpt-6-luna-decisions`)는 발견을 더하기만 해서 판정을 올릴 수는 있어도 내릴 수는 없어야 한다. 중복 실행 질문의 확률이 0.5 이상이면 BLOCK, 전제가 깨졌다는 질문이 0.5 이상이면 REPLAN(후보 없음)이고, 검토 호출이 실패하면 BLOCK이다. 검토는 표준 라이브러리(`urllib`)로 BAZE Decisions API를 부르고 키는 `BAZE_API_KEY`에서 읽는다. 검토를 넘기지 않으면 판정과 Peek 대상은 이 요구가 없을 때와 같다.
+- **FR-013**: 문서 형식 처리는 계층 구조여야 한다. 모든 텍스트 파일의 기본 fallback은 histogram 기반 줄 범위 diff(`linediff.py`)로 감시 대상 줄 밖의 변경을 무시하고, 그 앞단에서 JSON 등 구조화 형식 파서가 먼저 적용되어 다른 형식도 같은 방식으로 확장할 수 있어야 한다. 코어는 BAZE Decisions API 등 외부 전용 검토 API에 의존하지 않는다(#34).
 
 ### Key Entities
 
@@ -172,19 +176,19 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 ## Assumptions
 
-- 소스 내용은 대부분 JSON이고, 규칙은 JSON Pointer로 값을 가리킬 수 있다.
+- 모든 텍스트 소스는 줄 범위 diff를 기본 fallback으로 두고, 구조화 형식(현재 JSON)은 앞단 파서로 JSON Pointer 값을 가리킨다.
 - 내부 LLM은 제공자가 무엇이든 JSON 스키마로 강제한 출력으로 답한다. 기본 제공자는 없고, 고르기 전에는 호출이 실패한다(007).
 - 날짜 조건의 "오늘"은 검사하는 기기의 날짜다.
 - 엔진은 등록한 소스만 Peek한다. 등록하지 않은 소스의 변경은 보지 않는다. 고른 항목이 조건을 지키는 동안에는 순위를 다시 매기지 않으므로, 컬렉션에 더 나은 후보가 새로 생겨도 KEEP이다.
 
 ## 알려진 불일치
 
-- **잡히지 않는 예외 (FR-007 위반)**: `check()`는 `OSError`, `ValueError`, `RecursionError`만 BLOCK으로 바꾼다. GitHub 제공자의 `gh` 호출이 30초를 넘기면 나는 `subprocess.TimeoutExpired`는 여기에 해당하지 않아 BLOCK 결과 대신 예외가 호출자에게 그대로 올라간다. 런타임의 훅 처리(004)도 이 예외를 잡지 않는다.
-- **전처리의 잡히지 않는 예외 (FR-010 위반)**: `register()`는 `choices[].collection` 소스를 미리 읽는 목록(`_sources_of`)에 넣지 않고, 항목 확인 중에 예외 처리 없이 읽는다. 내부 LLM이 형식은 맞지만 없는 파일이나 해석할 수 없는 문서를 collection으로 내면 `OSError`/`ValueError`가 `preprocess()` 밖으로 올라간다. 다시 묻지도, `invalid` 등록을 돌려주지도 않는다(002의 계획 저장도 실패한다).
+- **BAZE API 의존성 잔존 (FR-013 위반, #34)**: 현재 `core/review.py`와 `engine.py`의 `check(review=...)`에 BAZE Decisions API(`BAZE_API_KEY`, `gpt-6-luna-decisions`) 연동이 남아 있다. 코어와 벤치 모두에서 제거한다.
+- **잡히지 않는 예외 (FR-007 위반, #36)**: `check()`는 `OSError`, `ValueError`, `RecursionError`만 BLOCK으로 바꾼다. GitHub 제공자의 `gh` 호출이 30초를 넘기면 나는 `subprocess.TimeoutExpired`는 여기에 해당하지 않아 BLOCK 결과 대신 예외가 호출자에게 그대로 올라간다.
+- **전처리의 잡히지 않는 예외 (FR-010 위반, #36)**: `register()`는 `choices[].collection` 소스를 미리 읽는 목록(`_sources_of`)에 넣지 않고, 항목 확인 중에 예외 처리 없이 읽는다. 내부 LLM이 형식은 맞지만 없는 파일이나 해석할 수 없는 문서를 collection으로 내면 `OSError`/`ValueError`가 `preprocess()` 밖으로 올라간다. 다시 묻지도, `invalid` 등록을 돌려주지도 않는다(002의 계획 저장도 실패한다).
 - **예산 초과의 후보 찾기**: 예산을 넘으면 소스가 바뀐 예산 항목의 슬롯에서만 후보를 찾는다. 고정 항목이 올라 넘었거나, 바뀌지 않은 다른 슬롯에만 예산 안의 후보가 있으면 후보가 있어도 BLOCK이다. 또 예산 항목의 필드가 사라지거나 숫자가 아니게 되면 총액을 계산하지 못해 예산 검사를 건너뛴다(다른 규칙이 그 필드를 보지 않으면 KEEP).
 - **`reread`의 뜻**: `reread`는 실제로 읽은 목록이 아니라 바뀐 것으로 본 등록 소스 목록이다. Peek이 실패하거나 사라져 읽지 않은 소스도 들어가고, 후보를 찾느라 읽은 등록 외 컬렉션은 빠진다.
-- **fail-safe 2, 3번 미구현**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드가 코어와 런타임 어디에도 없다. 지금은 매 검사가 독립이다.
+- **fail-safe 2, 3번 미구현 (#36)**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드가 코어와 런타임 어디에도 없다. 지금은 매 검사가 독립이다.
 - **compare-and-execute**: 정의에서는 KEEP일 때 검증한 버전을 함께 보내 실행한다. 지금 엔진은 판정만 내고, 실행 쪽 버전 대조는 런타임의 파일 기준선 확인(002)에만 있다.
 - **계약 구현이 둘이다**: `contracts.py`의 `ToolContract`/`capture`/`check`는 런타임의 `peekit_save_contract`와 Bash, 외부 MCP 실행 직전 검사(002 US7)만 쓰고 벤치는 쓰지 않는다. 계획(`peekit_save_plan`)의 판정은 전처리가 만든 `spec.contracts`로 한다.
-- **판단 전제의 판정**: 정의는 판단 전제 위반을 REPLAN으로 두지만, 엔진은 바꿀 후보가 없는 경우(단일 소스 `conditions`, 후보 없는 choice, 바꿀 수 없는 예산 초과)를 BLOCK으로 올린다.
 - **없는 문서 참조**: `contracts.py` docstring이 가리키는 "world.py"는 레포에 없다(예전 손으로 쓴 규칙 코드). 벤치 docstring의 "SPEC.md"는 006에 적었다.
