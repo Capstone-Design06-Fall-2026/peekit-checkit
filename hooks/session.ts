@@ -4,7 +4,7 @@ import type { CoreView } from '../types'
 import { autoPane, blinkTick, openMenu, openPane, pushStatus, setPanel, showPane } from './actions'
 import { isActive } from './contract'
 import { T } from './copy'
-import { openDesk, startDesk, stopDesk } from './desk'
+import { openDesk, parseProcStatStart, setDeskOwner, startDesk, stopDesk } from './desk'
 import { pickSettings } from './format'
 import { bumpLink, cancelRetry, connect, openPractice, refresh, resetAll, toggleUse } from './link'
 import { openModel } from './model'
@@ -20,12 +20,16 @@ import {
   rt,
   setCards,
   setCore,
+  setLive,
   setSettings,
 } from './state'
 
 export async function startSession($: any): Promise<void> {
   rt.stopped = false
   const live = await claimLive($)
+  // 다른 일을 기다리기 전에 박동을 먼저 건다(다시 불러오기 공백 최소화)
+  startDesk($, live)
+  if (!live.pid) await captureOwnerPid($)
   await $.command.register({ name: 'peekit', description: T.cmd.desc })
   await loadSettings($)
   rt.tick?.cancel()
@@ -39,8 +43,32 @@ export async function startSession($: any): Promise<void> {
   rt.autoOpen = $.clock.after(AUTO_PANE_MS, () => {
     void autoPane($)
   })
-  startDesk($, live)
   startRelay($)
+}
+
+async function captureOwnerPid($: any): Promise<void> {
+  try {
+    const env = (await $.process.hookEnv()) ?? {}
+    const pid = typeof env.CLAUDE_PID === 'string' && /^\d+$/.test(env.CLAUDE_PID.trim()) ? env.CLAUDE_PID.trim() : ''
+    if (!pid) return
+    let pidStart = ''
+    let distro = ''
+    try {
+      const { platform } = await $.session.info()
+      if (platform === 'wsl') {
+        const stat = await $.fs.read(`/proc/${pid}/stat`)
+        pidStart = parseProcStatStart(String(stat ?? ''))
+        const fromHook = typeof env.WSL_DISTRO_NAME === 'string' ? env.WSL_DISTRO_NAME.trim() : ''
+        distro = fromHook || String((await $.env.get('WSL_DISTRO_NAME')) || '').trim()
+      }
+    } catch {
+      // WSL 정보를 못 읽으면 비워 둔다 (피킷은 박동 만료로 대신)
+    }
+    setDeskOwner(pid, pidStart, distro)
+    await setLive($, { pid, pidStart, distro })
+  } catch {
+    // 엔진이 CLAUDE_PID를 주지 않으면 비워 둔다
+  }
 }
 
 async function loadSettings($: any): Promise<void> {

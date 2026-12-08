@@ -51,11 +51,6 @@ export const register: Register = on => {
     return ran
   })
 
-  on('prompt.submit', async (_$, e, next) => {
-    rt.touched = true
-    return next(e)
-  })
-
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     rt.bandDrawn = true
     if (e.props.hasSurvey || (await getUi($)).hidden) return next(e)

@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { CONTRACT, moodOf, parseStatus } from '../hooks/contract'
 import { startCommand } from '../hooks/desk'
 import { setAwaitPress, setBandDrawn } from '../hooks/register'
+import { pickDesk } from '../hooks/state'
 import { MOODS, raster, size } from '../hooks/sprite'
 
 // 테스트에서는 버튼이 할 일을 끝낼 때까지 기다려서 바로 다음 화면을 확인한다
@@ -442,18 +443,40 @@ test('연결 재시도: 세션이 끝나면 다시 시도하지 않음', async (
 
 // 바탕화면 피킷: 브리지 폴더(<LOCALAPPDATA>/peekit/desktop)의 파일과 띄우기 명령을 테스트가 대신 받는다.
 // runs에는 띄우기에 쓰는 명령만 남긴다 (브리지 폴더 찾기는 빼고)
-function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: string[]; platform?: string; psExit?: number } = {}) {
+function fakeDesk(
+  on: any,
+  files: Record<string, string>,
+  opts: {
+    surfaces?: string[]
+    platform?: string
+    psExit?: number
+    claudePid?: string
+    wslDistro?: string
+    procStat?: string
+    cwd?: string
+  } = {},
+) {
   const clock = mock.clock(on)
   mock.store(on)
-  mock.env(on, { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })
+  mock.env(on, {
+    LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local',
+    ...(opts.wslDistro ? { WSL_DISTRO_NAME: opts.wslDistro } : {}),
+  })
   const surfaces = opts.surfaces ?? ['terminal']
   const runs: string[][] = []
+  const bridgeProbes: string[][] = []
   const toasts: string[] = []
   const writes: string[] = []
   const removes: string[] = []
-  const hold: { rename?: Promise<void>; held?: boolean } = {}
+  const hold: { rename?: Promise<void>; held?: boolean; leaseRename?: Promise<void>; leaseHeld?: boolean; failLeaseWrite?: boolean } = {}
   const at = (p: string) => p.split(String.fromCharCode(92)).join('/').replace(/^.*\/peekit\/desktop\//, '')
+  const claudePid = opts.claudePid ?? '4242'
+  const wslDistro = opts.wslDistro ?? 'Ubuntu'
+  const defaultStat = `${claudePid} (claude) S 1 1 1 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 987654 0 0`
+  const procStat = opts.procStat ?? defaultStat
+  const cwd = opts.cwd ?? ((opts.platform ?? 'wsl') === 'windows' ? 'C:\\repos\\proj-a' : '/home/me/proj-a')
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', (_: unknown, e: any) => {
     toasts.push(String(e.text ?? e))
     return { value: undefined }
@@ -464,12 +487,21 @@ function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: str
   on('session.surfaces', () => ({ value: [...surfaces] }))
   on('session.info', () => ({ value: { platform: opts.platform ?? 'wsl' } }))
   on('session.id', () => ({ value: 'sess-desk' }))
+  on('session.cwd', () => ({ value: cwd }))
+  on('process.hookEnv', () => ({
+    value: {
+      ...(claudePid ? { CLAUDE_PID: claudePid } : {}),
+      ...((opts.platform ?? 'wsl') === 'wsl' && wslDistro ? { WSL_DISTRO_NAME: wslDistro } : {}),
+    },
+  }))
   on('fs.exists', (_: unknown, e: any) => ({ value: files[at(e.path)] !== undefined }))
   on('fs.read', (_: unknown, e: any) => {
     if (e.path.endsWith('plugin.json')) return { value: JSON.stringify({ version: '9.9.9' }) }
+    if (/[\\/]proc[\\/]\d+[\\/]stat$/.test(e.path)) return { value: procStat }
     return { value: files[at(e.path)] ?? '' }
   })
   on('fs.write', (_: unknown, e: any) => {
+    if (hold.failLeaseWrite && at(e.path).startsWith('lease.')) throw new Error('EACCES')
     files[at(e.path)] = e.text
     writes.push(at(e.path))
     return { value: undefined }
@@ -478,6 +510,10 @@ function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: str
     if (hold.rename && at(e.to).startsWith('win.')) {
       hold.held = true
       await hold.rename
+    }
+    if (hold.leaseRename && at(e.to).startsWith('lease.')) {
+      hold.leaseHeld = true
+      await hold.leaseRename
     }
     files[at(e.to)] = files[at(e.from)] ?? ''
     delete files[at(e.from)]
@@ -490,19 +526,33 @@ function fakeDesk(on: any, files: Record<string, string>, opts: { surfaces?: str
   })
   on('process.run', (_: unknown, e: any) => {
     const argv: string[] = [...e.argv]
-    if (argv[0] === 'powershell.exe' && argv.at(-1)?.includes('GetFolderPath')) return { value: { exitCode: 0, stdout: 'C:\\Users\\me\\AppData\\Local\r\n', stderr: '' } }
-    if (argv[0] === 'wslpath' && argv[1] === '-u') return { value: { exitCode: 0, stdout: '/mnt/c/Users/me/AppData/Local\n', stderr: '' } }
+    if (argv[0] === 'powershell.exe' && argv.at(-1)?.includes('GetFolderPath')) {
+      bridgeProbes.push(argv)
+      return { value: { exitCode: 0, stdout: 'C:\\Users\\me\\AppData\\Local\r\n', stderr: '' } }
+    }
+    if (argv[0] === 'wslpath' && argv[1] === '-u') {
+      bridgeProbes.push(argv)
+      return { value: { exitCode: 0, stdout: '/mnt/c/Users/me/AppData/Local\n', stderr: '' } }
+    }
     runs.push(argv)
     if (argv[0] === 'wslpath') return { value: { exitCode: 0, stdout: '\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw\n', stderr: '' } }
     return { value: { exitCode: opts.psExit ?? 0, stdout: '', stderr: '' } }
   })
-  // 이 창의 창 파일(win.<창 ID>.json)
-  const winKey = () => Object.keys(files).find(k => /^win\.[^.]+\.json$/.test(k))
+  const keyOf = (prefix: string) => Object.keys(files).find(k => new RegExp(`^${prefix}\\.[^.]+\\.json$`).test(k))
+  const winKey = () => keyOf('win')
+  const leaseKey = () => keyOf('lease')
+  const spritesKey = () => keyOf('sprites')
   const win = () => {
     const k = winKey()
     return k ? JSON.parse(files[k] ?? '{}') : undefined
   }
-  return { clock, runs, toasts, surfaces, writes, removes, hold, winKey, win, launches: () => runs.filter(r => r[0] === 'powershell.exe') }
+  const lease = () => {
+    const k = leaseKey()
+    return k ? JSON.parse(files[k] ?? '{}') : undefined
+  }
+  const launches = () => runs.filter(r => r[0] === 'powershell.exe' && !r.at(-1)?.includes("'--cleanup'"))
+  const cleanups = () => runs.filter(r => r[0] === 'powershell.exe' && r.at(-1)?.includes("'--cleanup'"))
+  return { clock, runs, bridgeProbes, toasts, surfaces, writes, removes, hold, winKey, leaseKey, spritesKey, win, lease, launches, cleanups }
 }
 
 // 중간에 멈춘 엔진 호출이 다음 차례로 넘어가게 한다
@@ -510,14 +560,141 @@ async function settle(): Promise<void> {
   await new Promise(done => (globalThis as any).setTimeout(done, 5))
 }
 
-test('바탕화면 피킷: 터미널 세션이 로드되면 저절로 띄움', async ($, on) => {
-  const d = fakeDesk(on, {})
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+test('바탕화면 피킷: 터미널 세션이 로드되면 주인 인자와 함께 저절로 띄우고 0.5초마다 박동을 올림 (T013)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows', claudePid: '7777' })
+  await $.session.start({ cwd: 'C:\\repos\\proj-a', surface: 'terminal', isInteractive: true })
   await d.clock.advance(1000)
-  expect(d.runs.length).toBeGreaterThan(0)
+  const desk = d.win()?.desk
+  expect(desk).toMatch(/^[a-z0-9]{8}$/)
+  expect(d.launches().length).toBe(1)
+  const cmd = d.launches()[0]?.at(-1) ?? ''
+  expect(cmd).toContain(`'--owner', '${desk}'`)
+  expect(cmd).toContain(`'--owner-pid', '7777'`)
+  expect(cmd).toContain("'--auto'")
+  const seq1 = d.lease()?.seq
+  expect(seq1).toBeGreaterThan(0)
+  await d.clock.advance(500)
+  expect(d.lease()?.seq).toBe(seq1 + 1)
+  await d.clock.advance(500)
+  expect(d.lease()?.seq).toBe(seq1 + 2)
 })
 
-test('바탕화면 피킷: 화면이 없는 실행(claude -p)은 브리지에 쓰지도 띄우지도 않고, VS Code 창이 붙으면 띄움', async ($, on) => {
+test('바탕화면 피킷: 이어받은 창 ID가 영문 소문자·숫자 8자가 아니면 새로 정함 (T059)', async () => {
+  expect(pickDesk('ab12cd34', 'zzzzzzzz')).toBe('ab12cd34')
+  // 0.5.x가 드물게 만든 짧은 ID, 대문자, 빈 값, 문자열이 아닌 값은 피킷이 --owner로 거부하므로 새 ID를 쓴다
+  expect(pickDesk('ab12c', 'zzzzzzzz')).toBe('zzzzzzzz')
+  expect(pickDesk('AB12CD34', 'zzzzzzzz')).toBe('zzzzzzzz')
+  expect(pickDesk('', 'zzzzzzzz')).toBe('zzzzzzzz')
+  expect(pickDesk(undefined, 'zzzzzzzz')).toBe('zzzzzzzz')
+})
+
+test('바탕화면 피킷: WSL은 --owner-wsl <배포판>:<pid>:<시작 값>을 넘김 (T013)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const stat = '888 (claude (v2)) S ' + Array.from({ length: 18 }, (_, i) => String(i)).join(' ') + ' 555111 0 0'
+  const d = fakeDesk(on, files, { platform: 'wsl', claudePid: '888', wslDistro: 'Ubuntu', procStat: stat })
+  await $.session.start({ cwd: '/home/me/proj-a', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const cmd = d.launches()[0]?.at(-1) ?? ''
+  expect(cmd).toContain("'--owner-wsl', 'Ubuntu:888:555111'")
+  expect(d.runs[0]?.[0]).toBe('wslpath')
+  expect(cmd).toContain('\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw')
+})
+
+test('바탕화면 피킷: session.end(prompt_input_exit)는 끝 표시를 쓰고 창·그림 파일을 지움 (T013)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.lease()?.end).toBeUndefined()
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  expect(d.lease()?.end).toBe(true)
+  expect(d.winKey()).toBe(undefined)
+  expect(d.spritesKey()).toBe(undefined)
+  // 타이머도 멈춰서 다시 쓰지 않는다
+  const endSeq = d.lease()?.seq
+  await d.clock.advance(3000)
+  expect(d.lease()?.seq).toBe(endSeq)
+})
+
+test('바탕화면 피킷: session.end(unload)에서 끝 표시를 못 쓰면 박동 파일을 지움 (T013)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.leaseKey()).toBeTruthy()
+  d.hold.failLeaseWrite = true
+  await $.session.end({ reason: 'unload', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  expect(d.leaseKey()).toBe(undefined)
+})
+
+test('바탕화면 피킷: 끝 표시 뒤에 끝난 박동 쓰기가 끝 표시를 다시 씀 (T013)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  let release: () => void = () => {}
+  d.hold.leaseRename = new Promise<void>(done => (release = done))
+  void d.clock.advance(500)
+  for (let i = 0; i < 50 && !d.hold.leaseHeld; i++) await settle()
+  expect(d.hold.leaseHeld).toBe(true)
+  // 끝 표시가 먼저 쓰이도록 hold를 해제하지 않은 채 session.end는 leaseRename을 푼 뒤 실행되는 경합 시나리오
+  d.hold.leaseRename = undefined
+  await $.session.end({ reason: 'unload', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  // 멈춰 있던 박동 rename이 이제 완료되어도, 직후 ENDED를 보고 끝 표시를 다시 쓴다
+  release()
+  await settle()
+  expect(d.lease()?.end).toBe(true)
+})
+
+test('바탕화면 피킷: 화면이 모두 떨어지면 끝 표시를 쓰고 QUIET, 다시 붙으면 다시 씀 (T013)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const key = d.winKey()
+  expect(key).toBeTruthy()
+  d.surfaces.length = 0
+  await d.clock.advance(500)
+  expect(d.lease()?.end).toBe(true)
+  expect(d.winKey()).toBe(undefined)
+  const endSeq = d.lease()?.seq
+  await d.clock.advance(2000)
+  expect(d.lease()?.seq).toBe(endSeq)
+  d.surfaces.push('terminal')
+  await d.clock.advance(1000)
+  expect(d.winKey()).toBe(key)
+  expect(d.lease()?.end).toBeUndefined()
+  expect(d.lease()?.seq).toBeGreaterThan(endSeq)
+})
+
+test('바탕화면 피킷: 다시 불러오기에서 브리지를 다시 찾지 않고 바로 박동을 잇고, /clear·/resume은 끝 표시 없이 이어감 (T025)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'wsl' })
+  await $.session.start({ cwd: '/home/me/proj-a', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  const desk = d.win()?.desk
+  const probesAfterFirst = d.bridgeProbes.length
+  const seqBeforeReload = d.lease()?.seq
+  expect(probesAfterFirst).toBeGreaterThan(0)
+  // /clear와 /resume은 끝 표시를 쓰지 않고 박동이 이어진다
+  await $.session.end({ reason: 'clear', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  await $.session.end({ reason: 'resume', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  expect(d.lease()?.end).toBeUndefined()
+  await d.clock.advance(500)
+  expect(d.lease()?.seq).toBe(seqBeforeReload + 1)
+  // 다시 불러오기: live.bridge가 있으므로 PowerShell로 브리지를 다시 찾지 않고 바로 박동을 잇는다
+  const seqAtReload = d.lease()?.seq
+  await $.session.start({ cwd: '/home/me/proj-a', surface: 'terminal', isInteractive: true })
+  await settle()
+  expect(d.bridgeProbes.length).toBe(probesAfterFirst)
+  expect(d.lease()?.seq).toBeGreaterThan(seqAtReload)
+  expect(d.lease()?.end).toBeUndefined()
+  await d.clock.advance(1000)
+  expect(d.win()?.desk).toBe(desk)
+})
+
+test('바탕화면 피킷: 화면이 없는 실행(claude -p)은 브리지에 쓰지 않고, 화면이 붙으면 띄움 (T030)', async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { surfaces: [] })
   await $.session.start({ cwd: '/', surface: null, isInteractive: false })
@@ -526,82 +703,43 @@ test('바탕화면 피킷: 화면이 없는 실행(claude -p)은 브리지에 �
   expect(d.writes.length).toBe(0)
   d.surfaces.push('vscode')
   await d.clock.advance(1000)
-  expect(d.launches().length).toBeGreaterThan(0)
+  expect(d.launches().length).toBe(1)
   expect(d.win()?.desk).toBeTruthy()
 })
 
-test('바탕화면 피킷: 휴대폰만 붙은 세션은 창 파일을 쓰지 않음', async ($, on) => {
+test('바탕화면 피킷: 휴대폰만 붙은 세션은 브리지에 아무것도 쓰지 않음 (T030)', async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { surfaces: ['mobile'] })
   await $.session.start({ cwd: '/', surface: 'mobile', isInteractive: true })
   await d.clock.advance(2000)
+  expect(d.writes.length).toBe(0)
   expect(d.winKey()).toBe(undefined)
 })
 
-test('바탕화면 피킷: 창 파일은 임시 파일 뒤 이름 바꾸기로 쓰고, 플러그인 버전과 피킷 스크립트를 적음', async ($, on) => {
+test('바탕화면 피킷: 창 파일에 name·folder가 있고 active가 없으며, 주인별 sprites·request를 처리함 (T030)', async ($, on) => {
   const files: Record<string, string> = {}
-  const d = fakeDesk(on, files, { platform: 'windows' })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const d = fakeDesk(on, files, { platform: 'windows', cwd: 'C:\\repos\\my-app' })
+  await $.session.start({ cwd: 'C:\\repos\\my-app', surface: 'terminal', isInteractive: true })
   await d.clock.advance(1000)
-  const key = d.winKey() ?? ''
-  expect(key).toBe(`win.${d.win()?.desk}.json`)
-  expect(d.writes).not.toContain(key)
-  expect(d.writes.some(w => w.startsWith(`${key}.`) && w.endsWith('.tmp'))).toBe(true)
   const w = d.win()
-  expect(w.at).toBeGreaterThan(0)
+  const desk = w?.desk
+  expect(w.name).toBe('my-app')
+  expect(w.folder).toBe('C:\\repos\\my-app')
+  expect(w.active).toBeUndefined()
   expect(w.plugin.version).toBe('9.9.9')
   expect(w.plugin.script).toContain('desktop\\peekit_pet.pyw')
-  expect(Object.keys(files).filter(k => k.endsWith('.tmp'))).toEqual([])
-  // 다른 창의 상태 파일(state.json)은 더 쓰지 않는다
-  expect(files['state.json']).toBe(undefined)
-})
-
-test('바탕화면 피킷: 화면이 모두 떨어지면 창 파일을 한 번 지우고, 다시 붙으면 다시 씀', async ($, on) => {
-  const files: Record<string, string> = {}
-  const d = fakeDesk(on, files, { platform: 'windows' })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(JSON.parse(files[`sprites.${desk}.json`] ?? '{}').moods).toBeTruthy()
+  // 다른 주인의 부탁 파일은 무시하고 자기 주인의 request.<d>.json만 처리한다
+  files['request.other123.json'] = JSON.stringify({ id: 'r0', action: 'stop' })
   await d.clock.advance(1000)
-  const key = d.winKey()
-  expect(key).toBeTruthy()
-  d.surfaces.length = 0
-  await d.clock.advance(3000)
-  expect(d.winKey()).toBe(undefined)
-  expect(d.removes.filter(r => r === key).length).toBe(1)
-  d.surfaces.push('terminal')
+  expect(d.win()?.handled).toBe('')
+  files[`request.${desk}.json`] = JSON.stringify({ id: 'r1', action: 'stop' })
   await d.clock.advance(1000)
-  expect(d.winKey()).toBe(key)
-})
-
-test('바탕화면 피킷: 세션이 끝나면 창 파일을 지우고, /clear는 그대로', async ($, on) => {
-  const files: Record<string, string> = {}
-  const d = fakeDesk(on, files, { platform: 'windows' })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(d.win()?.handled).toBe('r1')
+  // 다시 불러와도 같은 id를 기억한다
+  await $.session.start({ cwd: 'C:\\repos\\my-app', surface: 'terminal', isInteractive: true })
   await d.clock.advance(1000)
-  await $.session.end({ reason: 'clear', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
-  expect(d.winKey()).toBeTruthy()
-  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
-  expect(d.winKey()).toBe(undefined)
-  // 타이머도 멈춰서 다시 쓰지 않는다
-  await d.clock.advance(3000)
-  expect(d.winKey()).toBe(undefined)
-})
-
-test('바탕화면 피킷: 다시 불러온 직후 끝나도 창 ID가 같고 창 파일을 지움', async ($, on) => {
-  const files: Record<string, string> = {}
-  const d = fakeDesk(on, files, { platform: 'wsl' })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await d.clock.advance(1000)
-  const key = d.winKey()
-  expect(key).toBeTruthy()
-  const runs = d.runs.length
-  // 다시 불러오기: session.start가 다시 오고 세션 상태는 남는다
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await d.clock.advance(1000)
-  expect(d.winKey()).toBe(key)
-  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
-  expect(d.winKey()).toBe(undefined)
-  // 끝낼 때 브리지를 새로 찾지 않는다 (wslpath, PowerShell을 부르지 않는다)
-  expect(d.runs.length).toBe(runs)
+  expect(d.win()?.handled).toBe('r1')
 })
 
 test('바탕화면 피킷: 끝낼 때 쓰는 중이던 틱은 쓴 뒤 스스로 창 파일을 지움', async ($, on) => {
@@ -620,56 +758,26 @@ test('바탕화면 피킷: 끝낼 때 쓰는 중이던 틱은 쓴 뒤 스스로 
   expect(d.winKey()).toBe(undefined)
 })
 
-test('바탕화면 피킷: 그림은 피킷이 고른 짝만 쓰고, 부탁은 짝에게 온 것만 한 번 처리하고 다시 불러와도 기억함', async ($, on) => {
+test('바탕화면 피킷: 피킷 파일을 읽지 못한 틱에서는 띄우지 않음 (T035)', async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { platform: 'windows' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await d.clock.advance(1000)
-  const desk = d.win()?.desk
-  expect(files['sprites.json']).toBe(undefined)
-  const now = () => d.clock.now()
-  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: 'other' })
-  files['request.json'] = JSON.stringify({ id: 'r0', owner: 'other', action: 'stop', at: now() })
-  await d.clock.advance(1000)
-  expect(files['sprites.json']).toBe(undefined)
-  expect(d.win()?.handled).toBe('')
-  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: desk })
-  files['request.json'] = JSON.stringify({ id: 'r1', owner: desk, action: 'stop', at: now() })
-  await d.clock.advance(1000)
-  expect(JSON.parse(files['sprites.json'] ?? '{}').moods).toBeTruthy()
-  expect(d.win()?.handled).toBe('r1')
-  // 다시 불러와도 처리한 부탁을 기억한다
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: desk })
-  await d.clock.advance(1000)
-  expect(d.win()?.handled).toBe('r1')
-  // 2분이 지난 부탁은 처리하지 않는다
-  files['request.json'] = JSON.stringify({ id: 'r2', owner: desk, action: 'stop', at: now() - 130000 })
-  files['pet.json'] = JSON.stringify({ at: now(), pid: 7, owner: desk })
-  await d.clock.advance(1000)
-  expect(d.win()?.handled).toBe('r1')
-})
-
-test('바탕화면 피킷: 피킷 파일을 읽지 못한 틱에서는 띄우지 않음', async ($, on) => {
-  const files: Record<string, string> = { 'pet.json': '{' }
-  const d = fakeDesk(on, files, { platform: 'windows' })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  // 첫 틱 전 깨진 pet_off.json -> 읽기 실패 -> 띄우지 않음
+  files['pet_off.json'] = '{'
   await d.clock.advance(3000)
   expect(d.launches().length).toBe(0)
-  delete files['pet.json']
+  delete files['pet_off.json']
   await d.clock.advance(1000)
   expect(d.launches().length).toBe(1)
 })
 
-test('바탕화면 피킷: 비정상으로 끝나면 1분 간격으로 세 번까지 다시 띄움', async ($, on) => {
+test('바탕화면 피킷: 띄웠는데 뜨지 않으면 1분 간격으로 세 번까지 시도함 (T035)', async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { platform: 'windows' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await d.clock.advance(1000)
   expect(d.launches().length).toBe(1)
-  // 저절로 띄운 것은 --auto를 붙인다
   expect(d.launches()[0]?.at(-1)).toContain("'--auto'")
-  // 피킷이 뜨지 않았다(또는 죽었다): 1분 안에는 다시 띄우지 않는다
   await d.clock.advance(30000)
   expect(d.launches().length).toBe(1)
   await d.clock.advance(30000)
@@ -678,30 +786,61 @@ test('바탕화면 피킷: 비정상으로 끝나면 1분 간격으로 세 번�
   expect(d.launches().length).toBe(3)
 })
 
-test('바탕화면 피킷: 떠 있는 동안에는 띄우지 않고, 이번만 닫기 뒤에는 이 세션에서 다시 띄우지 않음', async ($, on) => {
+test('바탕화면 피킷: exit:closed는 이 세션만 닫고 다시 불러오기·/clear 뒤에도 유지, 사람이 띄우면 풀림 (T035)', async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { platform: 'windows' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const beat = async () => {
-    files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 7 })
-  }
-  await beat()
   await d.clock.advance(1000)
-  expect(d.launches().length).toBe(0)
-  await beat()
-  files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 7, closed: true })
-  await d.clock.advance(180000)
-  expect(d.launches().length).toBe(0)
+  const desk = d.win()?.desk
+  expect(d.launches().length).toBe(1)
+  // 피킷이 신호를 보내다가 이번만 닫기를 선택
+  files[`pet.${desk}.json`] = JSON.stringify({ seq: 1, pid: 7, v: '9.9.9', x: 100, y: 200 })
+  await d.clock.advance(1000)
+  files[`pet.${desk}.json`] = JSON.stringify({ exit: 'closed', x: 100, y: 200 })
+  await d.clock.advance(1000)
+  // 처리한 끝난 기록은 지운다
+  expect(files[`pet.${desk}.json`]).toBeUndefined()
+  await d.clock.advance(120000)
+  expect(d.launches().length).toBe(1)
+  // /clear와 다시 불러오기 뒤에도 띄우지 않는다
+  await $.session.end({ reason: 'clear', sessionId: 'sess-desk', resume: { id: 'sess-desk' } } as any)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(5000)
+  expect(d.launches().length).toBe(1)
+  // 사람이 /peekit 바탕화면으로 띄우면 풀린다
+  await $.command.run({ command: 'peekit', args: '바탕화면' })
+  expect(d.launches().length).toBe(2)
+  expect(d.launches()[1]?.at(-1)).not.toContain("'--auto'")
 })
 
-test('바탕화면 피킷: 이 세션이 시작되기 전에 이번만 닫았으면 띄움', async ($, on) => {
+test('바탕화면 피킷: exit:owner|lease와 신호 3초 정지는 --pos로 즉시 다시 띄움 (T035)', async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { platform: 'windows' })
-  await d.clock.advance(10000)
-  files['pet.json'] = JSON.stringify({ at: 1, pid: 7, closed: true })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await d.clock.advance(1000)
+  const desk = d.win()?.desk
   expect(d.launches().length).toBe(1)
+  // 1) exit: lease -> 다음 틱에 --pos 321,654로 즉시 다시 띄움
+  files[`pet.${desk}.json`] = JSON.stringify({ seq: 1, pid: 7, v: '9.9.9', x: 321, y: 654 })
+  await d.clock.advance(1000)
+  files[`pet.${desk}.json`] = JSON.stringify({ exit: 'lease', x: 321, y: 654 })
+  await d.clock.advance(1000)
+  expect(files[`pet.${desk}.json`]).toBeUndefined()
+  expect(d.launches().length).toBe(2)
+  expect(d.launches()[1]?.at(-1)).toContain("'--pos', '321,654'")
+  // 2) 새 피킷이 신호를 보내다 3초 멈춤(비정상 종료) -> --pos 111,222로 즉시 다시 띄움
+  files[`pet.${desk}.json`] = JSON.stringify({ seq: 1, pid: 8, v: '9.9.9', x: 111, y: 222 })
+  await d.clock.advance(1000)
+  expect(d.launches().length).toBe(2)
+  await d.clock.advance(3000)
+  expect(d.launches().length).toBe(3)
+  expect(d.launches()[2]?.at(-1)).toContain("'--pos', '111,222'")
+  // 3) exit: off는 파일만 지우고 띄우지 않는다
+  files['pet_off.json'] = JSON.stringify({ off: true })
+  files[`pet.${desk}.json`] = JSON.stringify({ exit: 'off', x: 111, y: 222 })
+  await d.clock.advance(1000)
+  expect(files[`pet.${desk}.json`]).toBeUndefined()
+  expect(d.launches().length).toBe(3)
 })
 
 test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄움, 꾸미기에서 다시 켜면 띄움', async ($, on) => {
@@ -715,38 +854,46 @@ test('바탕화면 피킷: 꺼 두었으면(pet_off.json) 로드돼도 안 띄�
   expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 끔/ })).toBeTruthy()
   await ui.press({ key: 'desk-auto' })
   expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(false)
-  expect(d.launches().length).toBeGreaterThan(0)
-  // 사람이 켜서 띄운 것은 --auto가 없다
+  expect(d.launches().length).toBe(1)
   expect(d.launches()[0]?.at(-1)).not.toContain('--auto')
   expect(await ui.find({ type: 'Text', text: /바탕화면 자동 띄우기 켬/ })).toBeTruthy()
-  // 다시 끄면 피킷 창의 피킷 끄기와 같은 표시를 남긴다
   await ui.press({ key: 'desk-auto' })
   expect(JSON.parse(files['pet_off.json'] ?? '{}').off).toBe(true)
   expect(d.toasts.join(' ')).toContain('저절로 뜨지 않아요')
   await ui.unmount()
 })
 
-test('바탕화면 피킷 띄우기 명령: 윈도우 쪽 uvw(없으면 숨긴 uv)로, 프로젝트 환경 없이 uv 관리 파이썬', async () => {
-  const cmd = startCommand("C:\\Users\\O'Neil\\my plugin\\desktop\\peekit_pet.pyw")
+test('바탕화면 피킷: 이전 설계 정리 — 5초마다 표시를 쓰고, 0.5.x 피킷이 떠 있으면 --cleanup을 한 번 띄움 (T045)', async ($, on) => {
+  const files: Record<string, string> = { 'pet_off.json': JSON.stringify({ off: true }) }
+  const d = fakeDesk(on, files, { platform: 'windows' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  // 0.5.x 피킷이 떠 있는 상태 (꺼짐 설정이어도 --cleanup은 한 번 띄운다)
+  files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 999 })
+  await d.clock.advance(1000)
+  expect(d.cleanups().length).toBe(1)
+  expect(JSON.parse(files['pet.json']).legacy).toBeUndefined()
+  // 5초 뒤에도 여전히 0.5.x 피킷이 보이면 --cleanup을 또 띄우지는 않는다
+  files['pet.json'] = JSON.stringify({ at: d.clock.now(), pid: 999 })
+  await d.clock.advance(5000)
+  expect(d.cleanups().length).toBe(1)
+  // 0.5.x 피킷이 끝났으면(10초 넘음) 이전 설계 표시를 쓴다
+  files['pet.json'] = JSON.stringify({ at: d.clock.now() - 20000, pid: 999 })
+  await d.clock.advance(5000)
+  const mark = JSON.parse(files['pet.json'])
+  expect(mark.closed).toBe(true)
+  expect(mark.legacy).toBe(true)
+  expect(typeof mark.at).toBe('number')
+})
+
+test('바탕화면 피킷 띄우기 명령: 윈도우 쪽 uvw(없으면 숨긴 uv)로, 인자를 안전하게 감쌈', async () => {
+  const cmd = startCommand("C:\\Users\\O'Neil\\my plugin\\desktop\\peekit_pet.pyw", ['--owner', 'abcd1234', '--owner-pid', '42', '--auto'])
   expect(cmd).toContain("'run', '--no-project', '--managed-python', '--gui-script'")
-  // 경로의 작은따옴표는 두 번, 빈칸은 큰따옴표로 감싼다
   expect(cmd).toContain(`'"C:\\Users\\O''Neil\\my plugin\\desktop\\peekit_pet.pyw"'`)
+  expect(cmd).toContain("'--owner', 'abcd1234', '--owner-pid', '42', '--auto'")
   expect(cmd).toContain('Start-Process uvw -ArgumentList $a')
   expect(cmd).toContain('Start-Process uv -ArgumentList $a -WindowStyle Hidden')
   expect(cmd).toContain('exit 3')
-  expect(cmd).not.toContain('--auto')
-  expect(startCommand('C:\\p.pyw', true)).toContain(`'"C:\\p.pyw"', '--auto')`)
-})
-
-test('바탕화면 피킷: WSL은 경로를 윈도우 경로로 바꿔 윈도우 쪽 uv로 띄움', async ($, on) => {
-  const d = fakeDesk(on, {}, { platform: 'wsl' })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await d.clock.advance(1000)
-  expect(d.runs[0]?.[0]).toBe('wslpath')
-  expect(d.runs[1]?.[0]).toBe('powershell.exe')
-  // WSL도 Windows 쪽 사용자 상태 폴더의 같은 브리지를 쓴다
-  expect(d.writes.some(w => w.startsWith('win.'))).toBe(true)
-  expect(d.runs[1]?.at(-1)).toContain('\\\\wsl.localhost\\Ubuntu\\home\\me\\peekit\\desktop\\peekit_pet.pyw')
+  expect(startCommand('C:\\p.pyw', ['--cleanup'])).toContain(`'"C:\\p.pyw"', '--cleanup')`)
 })
 
 test('바탕화면 피킷: 네이티브 윈도우는 wslpath 없이 바로 띄우고, uv가 없으면 알려 줌', async ($, on) => {
@@ -756,8 +903,8 @@ test('바탕화면 피킷: 네이티브 윈도우는 wslpath 없이 바로 띄�
   await ui.press({ key: 'decorate' })
   await d.clock.advance(1000)
   await ui.press({ key: 'desk-auto' })
-  expect(d.runs.map(r => r[0])).toEqual(['powershell.exe'])
-  expect(d.runs[0]?.at(-1)).toContain('desktop\\peekit_pet.pyw')
+  expect(d.launches().map(r => r[0])).toEqual(['powershell.exe'])
+  expect(d.launches()[0]?.at(-1)).toContain('desktop\\peekit_pet.pyw')
   expect(d.toasts.join(' ')).toContain('Windows에 uv가 있어야 해요')
   await ui.unmount()
 })
@@ -773,7 +920,6 @@ test('바탕화면 피킷: Windows와 WSL이 아니면 띄우지 않고 알려 �
   expect(d.toasts.join(' ')).toContain('Windows와 WSL에서만')
   await ui.unmount()
 })
-
 // 모델 설정: 피킷 프로세스의 로컬 통로(/panel/*)를 테스트가 대신 답한다 (키의 값은 서버도 돌려주지 않는다)
 function fakeModelServer(on: any) {
   const rows: any[] = [
