@@ -222,7 +222,7 @@ export async function runAction($: any, id: string): Promise<void> {
 export async function openPractice($: any): Promise<string> {
   const core = await getCore($)
   if (core.link === 'on' && !core.status?.practice) {
-    return '현재 검증 서버는 실제 지원서 자료를 사용해요'
+    return '실제 검증 서버에 연결되어 있어 연습을 열 수 없어요'
   }
   if (core.link !== 'on') {
     bumpLink()

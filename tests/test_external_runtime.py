@@ -17,7 +17,6 @@ from fake_llm import FakeLLM, spec, value
 from peekit_checkit import Workspace
 from peekit_checkit.core.http_source import authorize
 from peekit_checkit.runtime import host
-from peekit_checkit.runtime.drafts import DraftWorkspace
 from peekit_checkit.runtime.server import create_server
 from peekit_checkit.runtime.source_config import configured_registry, host_headers, sources_config_path
 
@@ -70,7 +69,7 @@ class ExternalRuntimeTests(unittest.TestCase):
         self.work = Workspace(self.root, registry=configured_registry(self.root))
         self.work.set_enabled(True)
         self.hook("UserPromptSubmit", None, prompt=REQUEST)
-        self.server = create_server(DraftWorkspace(self.root, llm=FakeLLM(spec(bindings=[value("due", self.url, "/due")]))))
+        self.server = create_server(self.root, llm=FakeLLM(spec(bindings=[value("due", self.url, "/due")])))
         asyncio.run(self.server.call_tool("peekit_set_mode", {"on": True}))  # PeekIt is on per server session.
 
     def publish(self, issue, etag):
