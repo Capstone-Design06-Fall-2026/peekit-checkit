@@ -85,11 +85,11 @@ description: "Task list for 013-remove-legacy"
 
 ### Implementation for User Story 3
 
-- [ ] T020 [P] [US3] `hooks/remote.tsx`: `savingsRows()`에서 `{ k: 'limit', used: 40, saved: 22 }` 줄과 그 주석, 위쪽의 "한도 게이지" 주석을 지운다(research R7, [data-model.md](data-model.md) `CoreStatus.savings`).
-- [ ] T021 [US3] `hooks/bubble-svg.ts`: `limit` 줄 종류, 그리기 분기, `pkgold` 패턴, 그것만 쓰는 `T2_*` import를 지운다.
-- [ ] T022 [P] [US3] `hooks/copy.ts`의 `t2Title`, `t2Used`, `t2Saved`, `t2Left`와 `hooks/theme.ts`의 `T2_*` 색을 다른 곳에서 쓰지 않으면 지운다(T021 뒤).
-- [ ] T023 [P] [US3] `desktop/peekit_pet.pyw`: `BAR_USED_PCT`, `BAR_SAVED_PCT`, `gauge_h`, `draw_gauge`, `draw_bubble`의 게이지 높이와 그리기, 게이지 전용 색(`BAR_USED`, `BAR_SAVED`, `BAR_SAVED_LIGHT`, `BAR_SAVED_TEXT`)을 지운다. 이름표가 쓰는 `BAR_INK`, `BAR_LEFT`는 남기고 주석을 이름표 기준으로 고친다.
-- [ ] T024 [US3] `uv run pytest tests/test_desktop_pet.py`로 확인하고, 가능하면 `npx tsc --noEmit -p tsconfig.json`으로 플러그인 형식 검사를 한다(안 되면 검색으로 남은 참조를 확인).
+- [X] T020 [P] [US3] `hooks/remote.tsx`: `savingsRows()`에서 `{ k: 'limit', used: 40, saved: 22 }` 줄과 그 주석, 위쪽의 "한도 게이지" 주석을 지운다(research R7, [data-model.md](data-model.md) `CoreStatus.savings`).
+- [X] T021 [US3] `hooks/bubble-svg.ts`: `limit` 줄 종류, 그리기 분기, `pkgold` 패턴, 그것만 쓰는 `T2_*` import를 지운다.
+- [X] T022 [P] [US3] `hooks/copy.ts`의 `t2Title`, `t2Used`, `t2Saved`, `t2Left`와 `hooks/theme.ts`의 `T2_*` 색을 다른 곳에서 쓰지 않으면 지운다(T021 뒤).
+- [X] T023 [P] [US3] `desktop/peekit_pet.pyw`: `BAR_USED_PCT`, `BAR_SAVED_PCT`, `gauge_h`, `draw_gauge`, `draw_bubble`의 게이지 높이와 그리기, 게이지 전용 색(`BAR_USED`, `BAR_SAVED`, `BAR_SAVED_LIGHT`, `BAR_SAVED_TEXT`)을 지운다. 이름표가 쓰는 `BAR_INK`, `BAR_LEFT`는 남기고 주석을 이름표 기준으로 고친다.
+- [X] T024 [US3] `uv run pytest tests/test_desktop_pet.py`로 확인하고, 가능하면 `npx tsc --noEmit -p tsconfig.json`으로 플러그인 형식 검사를 한다(안 되면 검색으로 남은 참조를 확인).
 
 **Checkpoint**: 한도 게이지가 어디에도 그려지지 않는다.
 

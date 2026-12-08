@@ -65,7 +65,7 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
   if (ui.panel === 'help') {
     return { rows: [{ k: 'title', text: T.help.title }, ...T.help.lines.map(l => ({ k: 'text', text: l }) as SvgRow)], btns: [{ ...close, style: 'secondary' }] }
   }
-  // 절약 현황 화면은 savingsRows (금화 배지와 한도 게이지가 든 말풍선 한 장)
+  // 절약 현황 화면은 savingsRows (금화 배지가 든 말풍선 한 장)
   if (ui.panel === 'practice') {
     const btns: RemoteBtn[] = T.practice.scenes.map((p, i) => ({
       key: `scene-${p.scene}`, hotkey: String(i + 1), label: p.label, style: i < 4 ? 'secondary' : 'plain', run: () => practice($, p.scene),
@@ -99,7 +99,7 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
   return { rows, btns }
 }
 
-/** 절약 현황 말풍선 줄: 큰 글씨 + 금화 배지, 앞으로 더 쓸 수 있는 양, 이번 주 한도 게이지 */
+/** 절약 현황 말풍선 줄: 큰 글씨 + 금화 배지, 앞으로 더 쓸 수 있는 양. 상태가 준 값만 보인다 */
 function savingsRows(core: CoreView): { rows: SvgRow[]; ok: boolean } {
   const sv = core.status?.savings
   if (!sv || !sv.checks || sv.tokens === null) return { rows: [{ k: 'title', text: T.save.title }, { k: 'text', text: T.save.empty, dim: true }], ok: false }
@@ -109,8 +109,6 @@ function savingsRows(core: CoreView): { rows: SvgRow[]; ok: boolean } {
     rows: [
       { k: 'hero', text: T.save.hero(n), amount: sv.usd !== undefined ? T.save.coin(usdText(sv.usd)) : undefined },
       { k: 'text', text: T.save.more(n, '') },
-      // 칸 길이는 캔버스 시안 그대로 예시(사용량 40%, 절약량 22%)
-      { k: 'limit', used: 40, saved: 22 },
     ],
   }
 }

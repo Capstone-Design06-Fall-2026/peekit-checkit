@@ -1,5 +1,5 @@
 // 원격 화면 말풍선을 SVG 한 장으로 그린다.
-// VS Code 창은 상자 간격과 글꼴을 마음대로 못 정해서, 말풍선(꼬리, 글자, 아낀 토큰 막대)은 그림 한 장으로 그리고
+// VS Code 창은 상자 간격과 글꼴을 마음대로 못 정해서, 말풍선(꼬리, 글자, 금화 배지)은 그림 한 장으로 그리고
 // 누르는 버튼만 그 아래에 그 화면의 버튼으로 둔다. 글꼴은 주아체(윈도우에 깔려 있으면), 없으면 맑은 고딕.
 
 import { T } from './copy'
@@ -9,15 +9,9 @@ import {
   BADGE_BG,
   BADGE_FG,
   BLACK,
-  CARD,
-  CARD_INK,
   COIN,
   COIN_EDGE,
   GREY,
-  T2_SAVED,
-  T2_SAVED_LIGHT,
-  T2_SAVED_TEXT,
-  T2_USED,
   WHITE,
 } from './theme'
 
@@ -28,7 +22,6 @@ export type SvgRow =
   | { k: 'hero'; text: string; amount?: string }
   | { k: 'check'; mark: string; color: string; text: string; note?: string }
   | { k: 'caption'; text: string }
-  | { k: 'limit'; used: number; saved: number }
 
 const SVG_FONT = "Jua, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif"
 const BUBBLE_W = 420
@@ -142,31 +135,6 @@ export function bubbleSvg(rows: SvgRow[], pet?: { mood: Mood; tint: string; coin
     } else if (r.k === 'caption') {
       y += 2
       lines(r.text, 12, 19, GREY)
-    } else if (r.k === 'limit') {
-      // 이번 주 한도 게이지 (캔버스 T2 모양): 사용량, 절약량(금색 줄무늬), 잔여량. 칸 길이는 시안 그대로 예시(화면에는 안 적음, min 요청)
-      y += 12
-      const label = T.save.t2Title
-      // 맑은 고딕 굵은 글씨는 주아체보다 넓어서 넉넉하게 잡는다
-      const lw = Math.round(textWidth(label, 13) * 1.2) + 12
-      const gx = x0 + lw + 3
-      const gw = inner - lw - 6
-      const gh = 18
-      const uw = Math.round((gw * r.used) / 100)
-      const sw = Math.round((gw * r.saved) / 100)
-      body.push(svgText(x0, y + 14, label, 13, CARD_INK, true))
-      body.push(
-        `<g shape-rendering="crispEdges"><rect x="${gx}" y="${y}" width="${gw}" height="${gh}" fill="${CARD}"/>` +
-          `<rect x="${gx}" y="${y}" width="${uw}" height="${gh}" fill="${T2_USED}"/>` +
-          `<rect x="${gx + uw}" y="${y}" width="${sw}" height="${gh}" fill="url(#pkgold)"/>` +
-          `${pixBorder(gx - 3, y - 3, gw + 6, gh + 6, 3, CARD_INK)}</g>`,
-      )
-      y += gh + 17
-      // 이름은 그 칸 아래 가운데 (캔버스 T2처럼). 글꼴 폭이 달라도 서로 안 겹친다
-      body.push(svgTextAt(gx + uw / 2, y, T.save.t2Used, 12, CARD_INK, 'middle'))
-      body.push(svgTextAt(gx + uw + sw / 2, y, T.save.t2Saved, 12, T2_SAVED_TEXT, 'middle', true))
-      body.push(svgTextAt(gx + uw + sw + (gw - uw - sw) / 2, y, T.save.t2Left, 12, CARD_INK, 'middle'))
-      y += 4
-      alt.push(`${T.save.t2Title}: ${T.save.t2Used}, ${T.save.t2Saved}, ${T.save.t2Left}`)
     }
   }
   // 픽셀 말풍선: 칸(PIXEL px)으로 모양을 정하고, 바깥과 닿는 칸은 연한 테두리(어두운 바탕에서도 보임), 안쪽은 하얀 칸.
@@ -223,20 +191,8 @@ export function bubbleSvg(rows: SvgRow[], pet?: { mood: Mood; tint: string; coin
   height += 6
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" shape-rendering="crispEdges">` +
-    `<defs><pattern id="pkgold" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
-    `<rect width="4" height="8" fill="${T2_SAVED}"/><rect x="4" width="4" height="8" fill="${T2_SAVED_LIGHT}"/></pattern></defs>` +
     `${cells.join('')}${petSvg}<g shape-rendering="auto">${body.join('')}</g></svg>`
   return { source, width, height, alt: alt.join(' · ') }
-}
-
-/** 캔버스식 픽셀 테두리: 네 변만 칠하고 모서리 칸은 비운다 (box-shadow 네 방향과 같은 모양) */
-function pixBorder(x: number, y: number, w: number, hgt: number, b: number, color: string): string {
-  return (
-    `<rect x="${x + b}" y="${y}" width="${w - 2 * b}" height="${b}" fill="${color}"/>` +
-    `<rect x="${x + b}" y="${y + hgt - b}" width="${w - 2 * b}" height="${b}" fill="${color}"/>` +
-    `<rect x="${x}" y="${y + b}" width="${b}" height="${hgt - 2 * b}" fill="${color}"/>` +
-    `<rect x="${x + w - b}" y="${y + b}" width="${b}" height="${hgt - 2 * b}" fill="${color}"/>`
-  )
 }
 
 /** 피킷 칸 그림을 SVG 조각으로 (말풍선 그림 안에 넣을 때) */
