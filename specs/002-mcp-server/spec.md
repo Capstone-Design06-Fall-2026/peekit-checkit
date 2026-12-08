@@ -57,8 +57,8 @@ revision을 돌려준다.
 
 1. **Given** 대기 계획, **When** `Workspace.begin_write()`에서 대상 파일이 계획 때와 다르면, **Then** BLOCK("수정할 파일이 바뀌었습니다")을 돌려준다.
 2. **Given** 대기 계획, **When** 엔진 판정이 KEEP이 아니면, **Then** 그 판정과 바뀐 곳(`changes`)을 돌려주고 수정을 예약하지 않는다.
-3. **Given** KEEP, **When** `begin_write()`, **Then** 대상에 120초짜리 수정 예약(claim)을 잡는다. 다른 세션이 같은 파일을 예약 중이면 오류다.
-4. **Given** 계획 없는 일반 수정, **When** 이 세션이 읽은 뒤 파일이 바뀌었으면, **Then** "다시 읽어 주세요" 오류다.
+3. **Given** KEEP, **When** `begin_write()`, **Then** 대상에 120초짜리 수정 예약(claim)을 잡는다. 다른 세션이 같은 파일을 예약 중이면 `WriteDeniedError`("다른 세션이 이 파일을 수정 중입니다.", `ValueError` 하위 클래스)다(011).
+4. **Given** 계획 없는 일반 수정, **When** 이 세션이 읽은 뒤 파일이 바뀌었으면, **Then** `WriteDeniedError`("수정하기 전에 현재 파일을 다시 읽어 주세요: <대상>", `ValueError` 하위 클래스)다(011). 수정 요청 ID가 비어 있어도 `WriteDeniedError`다.
 5. **Given** 수정 성공, **When** `finish_write(complete=True)`(기본값, SDK 호출자가 행동 완료를 확인해 주는 경로), **Then** 그 revision의 계획을 바로 닫는다.
 6. **Given** 수정 성공, **When** `finish_write(complete=False)`(Claude Code 훅 경로), **Then** 계획이 걸린 예약이고 쓴 내용으로 지금 파일 버전을 확인할 수 있을 때만 그 버전을 기준선과 쓰기 기록(`writes`)에 남긴다. 계획은 작업 완료 신호(US4)를 기다린다. 확인할 수 없으면 쓰기 기록이 생기지 않아 작업 완료로도 계획이 닫히지 않는다.
 7. **Given** 수정 성공, **When** 어느 경로든, **Then** 이 세션의 대상 읽기 기록을 지운다. 성공이든 실패든 예약은 지운다.
@@ -92,7 +92,7 @@ revision을 돌려준다.
 
 **Acceptance Scenarios**:
 
-1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 바뀐 위치를 데이터로 돌려준다.
+1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 바뀐 위치를 데이터로 돌려준다. 대기 항목이 없을 때 반환하는 `previous_reads`는 보관 기한이 지난 세션과 현재 세션의 읽기를 제외한다(011).
 2. **Given** 대기 계획, **When** `peekit_action("check")`, **Then** 가장 센 판정을 이 세션의 표시 판정으로 두고 상태에 보인다(009).
 3. **Given** 일반 작업(TaskCreate)과 연결된 계획, **When** 작업이 completed이고 그 revision의 기록된 쓰기 버전과 지금 파일이 같으면, **Then** 계획을 닫는다. 작업 상태만으로는 닫지 않는다.
 4. **Given** 근거가 아직 연결되지 않은 작업, **When** 이어 받으면, **Then** "근거가 아직 연결되지 않았습니다" BLOCK으로 보인다.
@@ -190,6 +190,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 - **FR-010**: `include_pending` 없이 부른 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 하고, 사용하기가 세션 단위임을 `modeScope: "session"`으로 알린다(009). 부를 때마다 지금 세션 ID의 통로 파일이 없으면 다시 쓴다.
 - **FR-011**: 계획은 `finish_write(complete=True)`, 쓰기 버전이 확인된 작업 완료, 작업 삭제 가운데 하나로만 닫는다.
 - **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다.
+- **FR-017**: 세션별 읽기 기록(`reads`)과 사용자 요청 기록(`settings`의 `request:<세션>`)은 서브에이전트를 포함해 마지막 활동 시각(`session_activity`)을 기록하고, 24시간(`SESSION_TTL`) 동안 활동이 없으면 자동으로 정리해야 한다(서버 시작 시와 세션 기록 시 1시간 간격). 정리는 대기 계획, 도구 계약, 근거 미연결 작업, 재등록 필요 대상, 초안을 삭제하지 않으며, 상태 DB가 없는 작업 폴더에 빈 DB를 새로 생성하지 않아야 한다. 기존 스키마 6 DB의 `prompt:*` 잔재는 즉시 삭제하고 미추적 기존 세션 기록에는 정리 시점 기준의 보관 기한을 부여한다(011).
 - **FR-013**: `peekit_save_contract`는 행동 대상마다 계약 목록과 기준선을 저장하고, 대기 중인 계약은 대상마다 하나다.
 - **FR-014**: Bash나 외부 MCP 도구의 실행 직전 검사는 그 호출에 해당하는 대기 계약만 검사하고, 해당 여부를 정하지 못하면 모든 대기 계약을 검사해야 한다. 위반이 있으면 BLOCK이다.
 - **FR-015**: 화면에 보일 판정(`peekit_status`의 `verdict`)은 이 세션의 훅 거부, 메시지 때의 재판정, `peekit_action("check")`에서 나온 것만이다. 그 대상의 수정이 성공하거나, 메시지 때 대기 항목이 없거나, `check`에 대기 항목도 열린 초안도 없거나, 훅의 세션 ID가 바뀌면(`/clear`, `/resume`) 지운다. 지울 때는 초안 판정도 함께 지운다. 저장하지 않으므로 세션을 넘어 남지 않는다(009).
@@ -197,7 +198,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다(009). 
 
 ### Key Entities
 
-- **Workspace**: 작업 폴더 하나의 상태. 테이블 `plans`(대상별 대기 계획, revision, 기준선, 등록), `reads`(세션별 읽은 버전), `claims`(수정 예약), `tasks`(일반 작업과 계획 연결), `writes`(쓴 버전), `contracts`(행동 대상별 도구 계약과 기준선, revision, 대기 여부), `gaps`(다시 등록해야 하는 대상), `settings`(요청 기록). 세션 값: 사용하기 `on`(세션 표시 파일로 이어짐), 받은 세션 ID, 표시 판정 `shown`, 세션별 마지막 안내 글(셋은 저장하지 않음).
+- **Workspace**: 작업 폴더 하나의 상태. 테이블 `plans`(대상별 대기 계획, revision, 기준선, 등록), `reads`(세션별 읽은 버전), `claims`(수정 예약), `tasks`(일반 작업과 계획 연결), `writes`(쓴 버전), `contracts`(행동 대상별 도구 계약과 기준선, revision, 대기 여부), `gaps`(다시 등록해야 하는 대상), `settings`(요청 기록), `session_activity`(세션별 마지막 활동 시각, 011). 세션 값: 사용하기 `on`(세션 표시 파일로 이어짐), 받은 세션 ID, 표시 판정 `shown`, 세션별 마지막 안내 글(셋은 저장하지 않음).
 - **Plan**: 대상 파일, revision, 제목, 대상 기준선 버전, 엔진 등록(001), 대기 여부.
 - **Contract 기록**: 행동 대상(명령이나 도구 이름), revision, 제목, 계약 목록(001의 ToolContract), 저장 시점 기준선, 대기 여부.
 - **DraftWorkspace**: 공고별 초안. revision, 공고와 자료의 스냅숏, 답, 등록.

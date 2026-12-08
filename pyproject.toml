@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "peekit-checkit"
-version = "0.5.1"
+version = "0.5.2"
 description = "AI 에이전트의 실행 전 검증: 계획에 쓴 외부 정보 가운데 바뀐 것만 다시 확인한다"
 requires-python = ">=3.11"
 dependencies = [

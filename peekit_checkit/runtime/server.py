@@ -52,6 +52,10 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
                                     "actions run (save with peekit_save_contract). Draft tools are for internship "
                                     "applications.")
     work = Workspace(workspace.root, registry=configured_registry(workspace.root), marks=marks)
+    try:
+        work.sweep_sessions()
+    except (ValueError, OSError, sqlite3.Error):
+        pass  # An unreadable or newer-schema DB never prevents the server from starting.
     work.join(session)
     active = None
     verdict = None
@@ -147,7 +151,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
                          "kind": plan.get("kind", "file"), "verdict": plan["verdict"],
                          "changes": [{k: c[k] for k in ("path", "pointer") if k in c} for c in plan["changes"]]})
         return text({"pending": page, "total": len(plans),
-                     "previous_reads": [] if plans or offset else work.previous_reads("")})
+                     "previous_reads": [] if plans or offset else work.previous_reads(work.current_session)})
 
     @tool
     def peekit_read_source(uri: str) -> str:

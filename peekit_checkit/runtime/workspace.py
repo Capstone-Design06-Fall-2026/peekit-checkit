@@ -23,6 +23,8 @@ from .state import MARK_REFRESH, ProjectState, SessionMarks
 # Additive changes (new tables or columns with defaults that older versions can safely ignore) MUST NOT bump SCHEMA.
 # Bump SCHEMA only for breaking changes where older versions would fail or produce wrong judgments.
 SCHEMA = 6
+SESSION_TTL = 24 * 60 * 60   # per-session reads and request histories expire after a day of inactivity
+SWEEP_INTERVAL = 60 * 60     # periodic in-process session cleanup runs at most this often
 
 
 class SchemaVersionError(ValueError):
@@ -35,6 +37,17 @@ class SchemaVersionError(ValueError):
             "작업 기록이 더 새 버전의 피킷에서 저장됐습니다. "
             "이 Claude Code 세션을 재시작해 주세요."
         )
+
+
+class WriteDeniedError(ValueError):
+    """Raised when begin_write denies an edit with an engine-defined reason safe for the hook boundary."""
+
+
+def _single_line(text: str) -> str:
+    return "".join(ch if ch.isprintable() else " " for ch in text)
+
+
+SESSION_ACTIVITY_TABLE = "CREATE TABLE IF NOT EXISTS session_activity (session TEXT PRIMARY KEY, updated_at REAL NOT NULL)"
 TABLES = (
     "CREATE TABLE IF NOT EXISTS gaps (target TEXT PRIMARY KEY, label TEXT, reason TEXT)",
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -48,6 +61,7 @@ TABLES = (
     "CREATE TABLE IF NOT EXISTS writes (target TEXT PRIMARY KEY, revision INTEGER, session TEXT, version TEXT)",
     """CREATE TABLE IF NOT EXISTS contracts (target TEXT PRIMARY KEY, revision INTEGER NOT NULL, label TEXT NOT NULL,
         contracts TEXT NOT NULL, baselines TEXT NOT NULL, pending INTEGER NOT NULL)""",
+    SESSION_ACTIVITY_TABLE,
 )
 MATCH_SYSTEM = (
     "An AI agent is about to make a tool call. Earlier it saved tool contracts, each under a target that names an "
@@ -97,6 +111,7 @@ class Workspace:
         self.current_session = ""  # the session id this process served last
         self.seen: set[str] = set()  # session ids this process has served
         self.marked: dict[str, float] = {}  # session ids whose mark this process wrote -> when
+        self._last_sweep = 0.0
 
     @contextmanager
     def _db(self):
@@ -212,12 +227,52 @@ class Workspace:
         with self._db() as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value, ensure_ascii=False)))
 
-    def add_request(self, session: str, text: str, limit: int = 8):
+    @staticmethod
+    def _ensure_session_activity(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_activity'").fetchone():
+            db.execute(SESSION_ACTIVITY_TABLE)
+
+    def _sweep_in_tx(self, db, now: float, ttl: float = SESSION_TTL):
+        self._ensure_session_activity(db)
+        db.execute("DELETE FROM settings WHERE key LIKE 'prompt:%'")
+        db.execute("""INSERT OR IGNORE INTO session_activity(session, updated_at)
+                      SELECT DISTINCT session, ? FROM reads""", (now,))
+        db.execute("""INSERT OR IGNORE INTO session_activity(session, updated_at)
+                      SELECT substr(key, 9), ? FROM settings WHERE key LIKE 'request:%'""", (now,))
+        cutoff = now - ttl
+        db.execute("""DELETE FROM reads
+                      WHERE session IN (SELECT session FROM session_activity WHERE updated_at <= ?)""", (cutoff,))
+        db.execute("""DELETE FROM settings
+                      WHERE key LIKE 'request:%'
+                        AND substr(key, 9) IN (SELECT session FROM session_activity WHERE updated_at <= ?)""",
+                   (cutoff,))
+        db.execute("DELETE FROM session_activity WHERE updated_at <= ?", (cutoff,))
+        self._last_sweep = now
+
+    def _touch_session(self, db, session: str, now: float | None = None):
+        now = time.time() if now is None else now
+        self._ensure_session_activity(db)
+        if now - self._last_sweep >= SWEEP_INTERVAL:
+            self._sweep_in_tx(db, now)
+        db.execute("INSERT OR REPLACE INTO session_activity(session, updated_at) VALUES (?,?)", (session, now))
+
+    def sweep_sessions(self, now: float | None = None, ttl: float = SESSION_TTL):
+        """Drop expired per-session reads and request histories while keeping pending work intact."""
+        if not self.db_file.exists():
+            return
+        now = time.time() if now is None else now
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._sweep_in_tx(db, now, ttl)
+
+    def add_request(self, session: str, text: str, limit: int = 8, *, now: float | None = None):
         """Keep the user's recent prompts in this session: preprocessing reads the request in the user's words."""
         if not isinstance(text, str) or not text.strip():
             return
         key = "request:" + session
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._touch_session(db, session, now)
             row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
             prompts = json.loads(row[0]) if row else []
             prompts = (prompts + [text.strip()])[-limit:]
@@ -227,12 +282,25 @@ class Workspace:
         prompts = self.setting("request:" + session) or []
         return "\n\n".join(prompts)
 
-    def previous_reads(self, session: str) -> list[str]:
+    def previous_reads(self, session: str, *, now: float | None = None, ttl: float = SESSION_TTL) -> list[str]:
         if not self.db_file.exists():
             return []
+        now = time.time() if now is None else now
+        cutoff = now - ttl
         with self._db() as db:
-            rows = db.execute("""SELECT path FROM reads WHERE session!=? AND version IS NOT NULL
-                                 GROUP BY path ORDER BY max(rowid) DESC LIMIT 5""", (session,))
+            has_activity = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_activity'"
+            ).fetchone()
+            if has_activity:
+                rows = db.execute("""SELECT r.path FROM reads r
+                                     LEFT JOIN session_activity a ON a.session = r.session
+                                     WHERE r.session != ? AND r.version IS NOT NULL
+                                       AND (a.updated_at IS NULL OR a.updated_at > ?)
+                                     GROUP BY r.path ORDER BY max(r.rowid) DESC LIMIT 5""",
+                                  (session, cutoff))
+            else:
+                rows = db.execute("""SELECT path FROM reads WHERE session!=? AND version IS NOT NULL
+                                     GROUP BY path ORDER BY max(rowid) DESC LIMIT 5""", (session,))
             return [r["path"] for r in rows]
 
     def note_task(self, session: str, task_id: str, label: str):
@@ -273,27 +341,31 @@ class Workspace:
                     return  # A task status alone cannot confirm a write.
             db.execute("DELETE FROM tasks WHERE session=? AND task_id=?", (session, task_id))
 
-    def observe(self, session: str, path: str, content: str | None) -> bool:
+    def observe(self, session: str, path: str, content: str | None, *, now: float | None = None) -> bool:
         """Record only a complete successful read consistent with what the host actually returned."""
         name = self.registry.normalize(path)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._touch_session(db, session, now)
             version = self.registry.observe(name, content)
             db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, name, version))
         return version is not None
 
-    def observe_source(self, session: str, uri: str) -> SourceSnapshot:
+    def observe_source(self, session: str, uri: str, *, now: float | None = None) -> SourceSnapshot:
         """Fetch a source directly through the registry and record its observed version for this session."""
         snap = self.registry.read(uri)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._touch_session(db, session, now)
             db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, snap.uri, snap.version))
         return snap
 
-    def record_read(self, session: str, uri: str, version: str):
+    def record_read(self, session: str, uri: str, version: str, *, now: float | None = None):
         """Record the version of a source that PeekIt's own read tool returned to this session."""
         name = self.registry.normalize(uri)
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._touch_session(db, session, now)
             db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, name, version))
 
     @staticmethod
@@ -528,7 +600,7 @@ class Workspace:
         """Check the current disk state at the native write boundary and reserve a matching edit."""
         name = file_name(self.root, path)
         if not call_id:
-            raise ValueError("수정 요청 ID가 없습니다.")
+            raise WriteDeniedError("수정 요청 ID가 없습니다.")
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM plans WHERE target=? AND pending=1", (name,)).fetchone()
@@ -543,11 +615,11 @@ class Workspace:
                 # Plain edits also protect the target the agent read. They have no declared source rules.
                 seen = self._read_version(db, session, name)
                 if seen is not None and seen != file_version(self.root / name):
-                    raise ValueError(f"수정하기 전에 현재 파일을 다시 읽어 주세요: {name}")
+                    raise WriteDeniedError(f"수정하기 전에 현재 파일을 다시 읽어 주세요: {_single_line(name)}")
             db.execute("DELETE FROM claims WHERE expires<=?", (time.time(),))
             claim = db.execute("SELECT session,call_id FROM claims WHERE target=?", (name,)).fetchone()
             if claim and tuple(claim) != (session, call_id):
-                raise ValueError("다른 세션이 이 파일을 수정 중입니다.")
+                raise WriteDeniedError("다른 세션이 이 파일을 수정 중입니다.")
             db.execute("INSERT OR REPLACE INTO claims VALUES (?,?,?,?,?)",
                        (name, session, call_id, row["revision"] if row else 0, time.time() + 120))
         return None
