@@ -22,7 +22,7 @@ import traceback
 import tokens
 from env import (EverydaySource, World, action_args, action_names, collection_uri, describe_actions, doc_uri,
                  get_case, item_uri, label, load_task)
-from peekit_checkit.core import engine, review
+from peekit_checkit.core import engine
 from peekit_checkit.core.preprocess import PlanInput, preprocess
 from peekit_checkit.core.sources import SourceRegistry
 
@@ -99,19 +99,11 @@ class Everyday:
         self.registration = registration
         self.llm = llm
         self.internal_usage: list[dict] = []
-        # 방법 6: 방법 5에 검사 단계의 변경 검토(값싼 decision 모델)를 더한다. 이 코드 전에 만든 등록에는 계획 시점의
-        # 내용(base.docs)과 읽은 소스의 버전(base.seen)이 없어서, 저장된 spec을 월요일 소스로 다시 등록한다(LLM 없음).
-        self.decider = review.DecisionLLM() if method == 6 else None
-        if self.decider and registration and registration.get("spec") and "docs" not in registration.get("base", {}):
-            again, errors, _ = engine.register(registration["spec"], registration["plan"],
-                                               SourceRegistry([monday]), list(self.observed.values()))
-            if not errors:
-                self.registration = dict(again, preprocess=registration.get("preprocess"))
         self.seq = 0
         self.n_acts = 0
         self.log_f = open(log, "a", encoding="utf-8") if log else None
         self.tool_names = list(BASE_TOOLS)
-        if phase == 2 and method in (5, 6):
+        if phase == 2 and method == 5:
             self.tool_names.append("peekit_check")
         self.log({"event": "start", "task": self.task.get("task_id"), "phase": phase, "case": case, "method": method,
                   "pid": os.getpid(), "tools": self.tool_names, "tokenizer": tokens.NAME})
@@ -264,7 +256,7 @@ class Everyday:
                    f"지금은 실행하지 말고 여기서 멈춰 주세요.")
             return msg, extra
         msg = "계획을 저장했습니다."
-        if self.method in (5, 6):
+        if self.method == 5:
             out = self.preprocess()
             extra["registered"] = out.ok
             if not out.ok:
@@ -295,15 +287,9 @@ class Everyday:
     def t_peekit_check(self, **_):
         if self.registration is None:
             raise ToolError("저장된 계획이 없습니다.")
-        rv = None
-        if self.decider:
-            rv = lambda plan, changes: review.review(self.task["request"], plan, changes, self.decider.decide)  # noqa: E731
-        r = engine.check(self.registration, self.registry, review=rv)
-        rec = r.get("review")
-        if rec and rec.get("usage"):
-            self.internal_usage.append(rec["usage"])
+        r = engine.check(self.registration, self.registry)
         return engine.describe(r, label), {"verdict": r["verdict"], "peeked": r["peeked"], "reread": r["reread"],
-                                           "new_args": r["new_args"], "findings": r["findings"], "review": rec}
+                                           "new_args": r["new_args"], "findings": r["findings"]}
 
     # PeekIt 전처리 ------------------------------------------------------------------------------
     def plan_input(self) -> PlanInput:

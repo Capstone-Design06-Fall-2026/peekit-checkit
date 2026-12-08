@@ -64,14 +64,14 @@ description: "Task list for 013-remove-legacy"
 
 ### Implementation for User Story 2
 
-- [ ] T012 [US2] `peekit_checkit/core/engine.py`: `from .review import diff_lines`, `Review` 형, `check()`의 `review` 인자와 `seen` Peek, 변경 diff 만들기, `out["review"]`를 지운다. `register()`에서 [data-model.md](data-model.md) `Registration.base.seen`과 `Registration.base.docs`를 만들지도 기준선에 넣지도 않는다(형식 번호 유지, research R4). 모듈과 `check()` docstring의 reviewer 언급을 지운다. `check()`의 반환은 `_check()` 결과를 그대로 쓴다(data-model `Check 결과`).
-- [ ] T013 [US2] `peekit_checkit/core/review.py`를 지운다(research R5). `peekit_checkit/core/__init__.py`에 남은 참조가 없는지 확인한다.
-- [ ] T014 [US2] `tests/test_review.py`를 지운다.
-- [ ] T015 [P] [US2] `bench/everyday/server.py`: `review` import, `self.decider`와 방법 6 재등록, `t_peekit_check`의 `rv`/`review=`/`rec`를 지우고, `method in (5, 6)`을 `method == 5`로 바꾼다.
-- [ ] T016 [P] [US2] `bench/everyday/agent.py`: `baze` 제공자, `ChatAgent`, `BAZE_URL`, docstring의 BAZE 설명과 `BAZE_API_KEY`, 단가표의 `qwen3.8-flash`, `glm-5.3-flash`, `gpt-6-luna-decisions`를 지운다(`gpt-6-luna`는 남김, research R6).
-- [ ] T017 [US2] `bench/everyday/run.py`: docstring의 방법 6, `baze`, `BAZE_API_KEY`, `review` import, 방법 이름표의 6, `method in (5, 6)`, `review_model` 기록, `--provider` 선택지의 `baze`를 지운다. `--methods`에 1~5 밖의 값이 오면 실행 전에 오류로 끝나게 한다(spec FR-010, data-model `벤치 실행 기록`).
-- [ ] T018 [P] [US2] `bench/everyday/summarize.py`: `METHOD_NAMES`에서 6을 빼고, 모르는 방법 번호는 번호 그대로 보이게 한다(spec FR-011).
-- [ ] T019 [US2] `uv run pytest tests/test_engine.py tests/test_bench.py tests/test_sources.py tests/test_http_source.py`로 확인하고, quickstart 4번의 두 명령이 실행 전에 오류로 끝나는지 본다.
+- [X] T012 [US2] `peekit_checkit/core/engine.py`: `from .review import diff_lines`, `Review` 형, `check()`의 `review` 인자와 `seen` Peek, 변경 diff 만들기, `out["review"]`를 지운다. `register()`에서 [data-model.md](data-model.md) `Registration.base.seen`과 `Registration.base.docs`를 만들지도 기준선에 넣지도 않는다(형식 번호 유지, research R4). 모듈과 `check()` docstring의 reviewer 언급을 지운다. `check()`의 반환은 `_check()` 결과를 그대로 쓴다(data-model `Check 결과`).
+- [X] T013 [US2] `peekit_checkit/core/review.py`를 지운다(research R5). `peekit_checkit/core/__init__.py`에 남은 참조가 없는지 확인한다.
+- [X] T014 [US2] `tests/test_review.py`를 지운다.
+- [X] T015 [P] [US2] `bench/everyday/server.py`: `review` import, `self.decider`와 방법 6 재등록, `t_peekit_check`의 `rv`/`review=`/`rec`를 지우고, `method in (5, 6)`을 `method == 5`로 바꾼다.
+- [X] T016 [P] [US2] `bench/everyday/agent.py`: `baze` 제공자, `ChatAgent`, `BAZE_URL`, docstring의 BAZE 설명과 `BAZE_API_KEY`, 단가표의 `qwen3.8-flash`, `glm-5.3-flash`, `gpt-6-luna-decisions`를 지운다(`gpt-6-luna`는 남김, research R6).
+- [X] T017 [US2] `bench/everyday/run.py`: docstring의 방법 6, `baze`, `BAZE_API_KEY`, `review` import, 방법 이름표의 6, `method in (5, 6)`, `review_model` 기록, `--provider` 선택지의 `baze`를 지운다. `--methods`에 1~5 밖의 값이 오면 실행 전에 오류로 끝나게 한다(spec FR-010, data-model `벤치 실행 기록`).
+- [X] T018 [P] [US2] `bench/everyday/summarize.py`: `METHOD_NAMES`에서 6을 빼고, 모르는 방법 번호는 번호 그대로 보이게 한다(spec FR-011).
+- [X] T019 [US2] `uv run pytest tests/test_engine.py tests/test_bench.py tests/test_sources.py tests/test_http_source.py`로 확인하고, quickstart 4번의 두 명령이 실행 전에 오류로 끝나는지 본다.
 
 **Checkpoint**: 코어와 벤치에 BAZE 참조가 없다.
 

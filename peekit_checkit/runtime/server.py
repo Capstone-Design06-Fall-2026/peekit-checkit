@@ -5,7 +5,6 @@ import json
 import os
 import signal
 import sqlite3
-import time
 from functools import wraps
 from importlib import metadata
 from pathlib import Path
