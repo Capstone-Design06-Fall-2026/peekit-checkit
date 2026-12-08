@@ -6,17 +6,28 @@ import { isActive } from './contract'
 import { T } from './copy'
 import { openDesk, startDesk, stopDesk } from './desk'
 import { pickSettings } from './format'
-import { cancelRetry, connect, openPractice, refresh, resetAll, toggleUse } from './link'
+import { bumpLink, cancelRetry, connect, openPractice, refresh, resetAll, toggleUse } from './link'
 import { openModel } from './model'
 import { startRelay, stopRelay } from './relay'
-import { AUTO_PANE_MS, BLINK_MS, MAX_CARDS, claimLive, getCore, getSettings, rt, setCards, setCore, setSettings } from './state'
+import {
+  AUTO_PANE_MS,
+  BLINK_MS,
+  MAX_CARDS,
+  claimLive,
+  getCore,
+  getSettings,
+  restoreLive,
+  rt,
+  setCards,
+  setCore,
+  setSettings,
+} from './state'
 
 export async function startSession($: any): Promise<void> {
   rt.stopped = false
   const live = await claimLive($)
   await $.command.register({ name: 'peekit', description: T.cmd.desc })
-  const saved = await $.store.get('settings')
-  if (saved) await setSettings($, s => pickSettings(saved, s))
+  await loadSettings($)
   rt.tick?.cancel()
   rt.tick = $.clock.every(BLINK_MS, () => {
     void blinkTick($)
@@ -32,9 +43,27 @@ export async function startSession($: any): Promise<void> {
   startRelay($)
 }
 
-/** 세션이 끝날 때(/clear 제외): 타이머를 모두 멈추고 바탕화면 피킷의 짝을 내려놓는다 */
+async function loadSettings($: any): Promise<void> {
+  const saved = await $.store.get('settings')
+  if (saved) await setSettings($, s => pickSettings(saved, s))
+}
+
+/** /clear, /resume: 같은 모듈이 새 세션 ID로 이어 간다. 세션 상태가 비었으면 수명 값과 설정을 다시 적고,
+ *  다음 상태 읽기가 같은 글이라도 다시 그리게 한다 */
+export async function continueSession($: any): Promise<void> {
+  rt.last = ''
+  try {
+    await restoreLive($)
+    await loadSettings($)
+  } catch {
+    // 다시 적지 못해도 다음 상태 읽기가 화면을 다시 그린다
+  }
+}
+
+/** 세션이 끝날 때(/clear 제외): 타이머를 모두 멈추고 바탕화면 창 파일을 지운다 */
 export async function endSession($: any): Promise<void> {
   rt.stopped = true
+  bumpLink()
   rt.tick?.cancel()
   rt.tick = undefined
   rt.poll?.cancel()

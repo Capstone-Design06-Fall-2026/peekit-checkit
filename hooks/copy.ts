@@ -57,6 +57,7 @@ export const T = {
         failed: '피킷 서버를 켜지 못했어요',
       })[reason ?? ''] ?? '피킷 서버에 닿지 못했어요',
     badContract: (got: number | undefined, want: number): string => `약속 번호가 달라요 (검증 서버 ${got ?? '?'}, 피킷 ${want})`,
+    oldServer: '피킷 서버가 이 플러그인보다 오래됐어요. 세션마다 켜는 사용하기를 몰라요. 플러그인을 다시 설치해 주세요',
   },
   decorate: {
     title: '꾸미기',

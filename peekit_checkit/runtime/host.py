@@ -62,7 +62,7 @@ def prompt(work: Workspace, session: str, text: str | None):
             payload += " For application drafts check the posting and open only the questions needed."
         publish(work, max(plans, key=lambda p: STRENGTH[p["verdict"]]))
     else:
-        work.shown = None  # Nothing is pending, so the verdict this session showed is settled.
+        work.settle()  # Nothing is pending, so the verdict this session showed (a draft's too) is settled.
         reads = work.previous_reads(session)
         payload = ("There are prior reads with no registered action. " + LOOKUP) if reads else ""
     current = fingerprint(json.dumps([plans, reads], ensure_ascii=True).encode())

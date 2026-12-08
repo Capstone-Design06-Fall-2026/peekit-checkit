@@ -37,10 +37,11 @@ def _tail(text: str, n: int = 400) -> str:
 
 
 def _kill_tree(proc: subprocess.Popen):
-    """End the CLI and every process it started. A grandchild left running would keep the pipes open."""
+    """End the CLI and every process it started, without a job object. A grandchild left running would keep the
+    pipes open. On Windows taskkill gets 3 seconds, so a timed-out call still returns within 5 (FR-026)."""
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=10)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=3)
         else:
             os.killpg(proc.pid, signal.SIGKILL)
     except (OSError, subprocess.SubprocessError):
@@ -51,14 +52,31 @@ def _kill_tree(proc: subprocess.Popen):
         pass
 
 
-# CLI processes this server started and has not finished with. When the server ends, kill_all ends them.
-_running: set[subprocess.Popen] = set()
+# CLI processes this server started and has not finished with, each with its Windows job object handle (None
+# without one). Whoever pops an entry under _lock owns it: only that thread ends the tree and closes the handle.
+_running: dict[subprocess.Popen, int | None] = {}
 _lock = threading.Lock()
+_closing = False  # the server is ending: no new CLI call starts
 
 
-def _job_handle():
-    """Windows: a job object that ends every process in it when this server process ends, however it ends.
-    Processes the CLI starts join the same job. Returns None when it cannot be made."""
+def _kernel():
+    """kernel32 with the job object calls typed. Windows only."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    k.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    k.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return k
+
+
+def _new_job(proc: subprocess.Popen) -> int | None:
+    """Windows: a job object of this call only, ending every process in it when its handle closes, however this
+    server ends (state-machine.md E9). The CLI joins right after it starts; what it starts joins too. The handle is
+    not inherited. Returns None when the job cannot be made or joined; then taskkill ends the tree."""
     if os.name != "nt":
         return None
     try:
@@ -80,71 +98,89 @@ def _job_handle():
                         ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
                         ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateJobObjectW.restype = wintypes.HANDLE
-        job = kernel.CreateJobObjectW(None, None)
+        k = _kernel()
+        job = k.CreateJobObjectW(None, None)
         if not job:
             return None
         info = Extended()
         info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not kernel.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
-            return None
-        return kernel, job
+        if (k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+                and k.AssignProcessToJobObject(job, int(proc._handle))):
+            return job
+        k.CloseHandle(job)
+        return None
     except (OSError, AttributeError, ValueError):
         return None
 
 
-_job = None
-_job_made = False
-
-
-def _join_job(proc: subprocess.Popen):
-    global _job, _job_made
-    if os.name != "nt":
-        return
-    with _lock:
-        if not _job_made:
-            _job, _job_made = _job_handle(), True
-    if _job:
-        import ctypes
-        from ctypes import wintypes
-        kernel, job = _job
-        kernel.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(int(proc._handle)))
-
-
-def kill_all():
-    """End every CLI process tree still running. The server calls this when it ends."""
-    with _lock:
-        procs = list(_running)
-        _running.clear()
-    for proc in procs:
+def _end(proc: subprocess.Popen, job: int | None):
+    """End one CLI tree. Only the owner of the popped entry calls this, so the handle closes once."""
+    if job:
+        k = _kernel()
+        k.TerminateJobObject(job, 1)
+        k.CloseHandle(job)
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    else:
         _kill_tree(proc)
+
+
+def _take(proc: subprocess.Popen) -> tuple[bool, int | None]:
+    """Pop proc's entry. True when this caller now owns the tree; False when shutdown() took it."""
+    with _lock:
+        if proc not in _running:
+            return False, None
+        return True, _running.pop(proc)
+
+
+def shutdown():
+    """The server is ending: refuse new CLI calls and end every CLI process tree still running."""
+    global _closing
+    with _lock:
+        _closing = True
+        entries = list(_running.items())
+        _running.clear()
+    for proc, job in entries:
+        _end(proc, job)
 
 
 def run_tree(args: list[str], *, input: str, cwd: str, env: dict, timeout: float) -> subprocess.CompletedProcess:
     """subprocess.run, except that a timeout ends the whole process tree and returns within a few seconds,
     and the tree ends with this server."""
+    with _lock:
+        if _closing:
+            raise OSError("피킷 프로세스가 끝나는 중")
     extra = {} if os.name == "nt" else {"start_new_session": True}
     proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             encoding="utf-8", errors="replace", cwd=cwd, env=env, **extra)
+    job = _new_job(proc)
     with _lock:
-        _running.add(proc)
-    try:
+        late = _closing
+        if not late:
+            _running[proc] = job
+    if late:  # shutdown() ran while this one started
+        _end(proc, job)
         try:
-            _join_job(proc)
-        except OSError:
+            proc.communicate(timeout=1)
+        except (subprocess.TimeoutExpired, OSError, ValueError):
             pass
+        raise OSError("피킷 프로세스가 끝나는 중")
+    try:
         out, err = proc.communicate(input, timeout=timeout)
     except BaseException:
-        _kill_tree(proc)
+        owned, job = _take(proc)
+        if owned:
+            _end(proc, job)
         try:
-            proc.communicate(timeout=5)
+            proc.communicate(timeout=1)
         except (subprocess.TimeoutExpired, OSError, ValueError):
             pass
         raise
-    finally:
-        with _lock:
-            _running.discard(proc)
+    owned, job = _take(proc)
+    if owned and job:
+        _kernel().CloseHandle(job)  # Its last grandchildren, if any, end with it.
     return subprocess.CompletedProcess(args, proc.returncode, out, err)
 
 

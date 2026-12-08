@@ -7,16 +7,18 @@
 
 확장과는 Windows 사용자 상태 폴더의 peekit\\desktop 폴더(브리지)의 파일로 이야기한다.
 플러그인 버전마다 설치 폴더가 달라도 브리지는 하나다.
-  state.json   확장이 1초마다 쓰는 지금 상태      sprites.json 확장이 쓰는 피킷 그림
-  request.json 이 프로그램이 쓰는 부탁 (use, stop)
-  pet.json     이 프로그램이 2초마다 쓰는 떠 있다는 표시 (시각, 프로세스 번호, 버전). 이번만 닫으면 closed가 붙는다
+  win.<창 ID>.json 화면이 붙은 확장 창마다 쓰는 지금 상태. 이 프로그램이 그 가운데 짝 하나를 고른다
+  sprites.json 짝인 확장이 쓰는 피킷 그림
+  request.json 이 프로그램이 쓰는 부탁 (use, stop)과 처리할 창(owner)
+  pet.json     이 프로그램이 2초마다 쓰는 떠 있다는 표시 (시각, 프로세스 번호, 버전, 고른 짝). 이번만 닫으면 closed가 붙는다
   replacing.json 새 버전 피킷이 옛 피킷에게 보내는 답 (나 떴으니 끝나도 된다)
+확장이 저절로 띄우면 --auto가 붙는다. 그때 자동으로 띄우지 않기가 켜져 있으면 바로 끝난다.
 윈도우 파이썬(tkinter)으로 돈다. 확장의 /peekit 바탕화면 명령이 이 파일을 켠다.
 
 버전이 바뀔 때:
 - 이 기능 전 버전은 설치 폴더 안 .peekit-desktop을 썼다. 처음 뜰 때 그 폴더의 위치와 꺼짐 설정을 한 번 옮겨 오고,
   그 폴더로 떠 있는 옛 피킷을 끝낸다.
-- state.json의 plugin.version이 이 피킷보다 높으면 그 버전의 스크립트(plugin.script)를 --replace로 띄운다.
+- 짝 창 파일의 plugin.version이 이 피킷보다 높으면 그 버전의 스크립트(plugin.script)를 --replace로 띄운다.
   새 피킷이 replacing.json으로 답하면 끝나고, 10초 안에 답이 없으면 그대로 남는다(그 버전은 다시 시도하지 않음).
 상태와 전이는 specs/009-plugin-lifecycle/state-machine.md의 7절을 따른다.
 """
@@ -65,6 +67,8 @@ BAR_USED_PCT, BAR_SAVED_PCT = 40, 22
 # 창 높이. 예전(330)에 옮겨 둔 자리는 바닥이 그대로 오게 맞춘다
 OLD_H, PET_H = 330, 390
 STALE_MS = 6000  # 확장 소식이 이만큼 없으면 꺼진 것으로 본다
+WIN_GONE_MS = 5 * 60 * 1000  # 이만큼 바뀌지 않은 창 파일은 끝난 창이 남긴 것이라 지운다
+REQUEST_MS = 120000  # 부탁은 이만큼 기다리고 지운다 (확장도 이보다 오래된 부탁은 받지 않는다)
 LEGACY_ALIVE_MS = 10000  # 옛 피킷의 떠 있다는 표시가 이만큼 안이면 아직 떠 있다
 REPLACE_WAIT_S = 10  # 새 피킷이 옛 피킷이 끝나기를 기다리는 시간
 WAIT_S = 25  # 예를 누른 뒤 이만큼 기다려도 안 켜지면 알려 준다
@@ -108,6 +112,8 @@ def single_instance(wait: float = 0) -> bool:
     deadline = time.monotonic() + wait
     while True:
         handle = k32.CreateMutexW(None, False, 'PeekItDesktopPet')
+        if not handle:
+            return False  # 잠금을 만들지 못했다. 둘이 뜰 수 있으므로 뜨지 않는다
         if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
             _mutex = handle  # 프로세스가 끝날 때까지 쥐고 있는다
             return True
@@ -166,19 +172,21 @@ def migrate(bridge: Path, legacy: list[Path]) -> None:
     write_file(mark, json.dumps({'at': now_ms(), 'from': moved}))
 
 
-def legacy_pids(legacy: list[Path], now: float) -> list[int]:
-    """옛 폴더로 아직 떠 있는 옛 피킷의 프로세스 번호."""
-    pids = []
+def legacy_pids(legacy: list[Path], now: float) -> list[tuple[int, float]]:
+    """옛 폴더로 아직 떠 있는 옛 피킷의 (프로세스 번호, 떠 있다는 표시를 쓴 시각)."""
+    pids: list[tuple[int, float]] = []
     for folder in legacy:
         pet = read_json(folder / 'pet.json')
         if (isinstance(pet, dict) and isinstance(pet.get('at'), (int, float)) and now - pet['at'] < LEGACY_ALIVE_MS
-                and isinstance(pet.get('pid'), int) and pet['pid'] != os.getpid() and pet['pid'] not in pids):
-            pids.append(pet['pid'])
+                and isinstance(pet.get('pid'), int) and pet['pid'] != os.getpid()
+                and pet['pid'] not in [p for p, _ in pids]):
+            pids.append((pet['pid'], float(pet['at'])))
     return pids
 
 
-def end_pet(pid: int) -> bool:
-    """피킷을 돌리는 Python일 때만 그 프로세스를 끝낸다. 번호가 다른 프로그램에 다시 쓰였으면 그냥 둔다."""
+def end_pet(pid: int, at: float) -> bool:
+    """그 표시(at)를 쓴 피킷일 때만 끝낸다: 피킷을 돌리는 Python이고, 그 표시보다 먼저 시작한 프로세스다.
+    번호가 다른 프로그램이나 그 뒤에 뜬 프로세스에 다시 쓰였으면 그냥 둔다. 확인과 끝내기는 같은 핸들로 한다."""
     if sys.platform != 'win32':
         return False
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -193,9 +201,20 @@ def end_pet(pid: int) -> bool:
             return False
         if Path(buf.value).name.lower() not in ('python.exe', 'pythonw.exe'):
             return False
+        created, exited, kernel, user = (ctypes.c_ulonglong() for _ in range(4))  # FILETIME
+        if not k32.GetProcessTimes(ctypes.c_void_p(handle), ctypes.byref(created), ctypes.byref(exited),
+                                   ctypes.byref(kernel), ctypes.byref(user)):
+            return False
+        if filetime_ms(created.value) > at:
+            return False
         return bool(k32.TerminateProcess(ctypes.c_void_p(handle), 0))
     finally:
         k32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def filetime_ms(value: int) -> float:
+    """Windows FILETIME (100ns since 1601) as milliseconds since 1970."""
+    return (value - 116444736000000000) / 10000
 
 
 def replace_arg(argv: list[str]) -> int:
@@ -213,25 +232,107 @@ def replace_acked(data, pid: int, now: float) -> bool:
             and now - data['at'] < REPLACE_WAIT_S * 1000)
 
 
-def next_announce(last: str, key: str, online: bool, quiet: bool) -> tuple[bool, str]:
-    """판정을 알릴지와 새로 기억할 판정. 연결이 끊긴 동안 읽은 것은 판정이 아니므로 기억을 바꾸지 않는다.
-    quiet는 켜자마자이거나 다른 말풍선을 보이는 중이라 알리지 않을 때다."""
+def verdict_key(verdict, line) -> str:
+    """판정을 가리는 열쇠: 코드, 제목, 대상 줄. 판정이 없으면 빈 값"""
+    if not isinstance(verdict, dict):
+        return ''
+    return f"{verdict.get('code')}:{verdict.get('title')}:{line or ''}"
+
+
+def verdict_news(last: str, by_desk: dict[str, str], desk: str, key: str, online: bool,
+                 quiet: bool) -> tuple[bool, str]:
+    """판정을 알릴지와 새로 기억할 판정(by_desk는 그 자리에서 고친다).
+    마지막 판정이나 그 창의 마지막 판정과 같으면 알리지 않는다. 그래서 짝이 바뀌어도, A와 B 사이를 오가도 다시 알리지 않는다.
+    연결이 끊긴 동안 읽은 것은 판정이 아니므로 기억을 바꾸지 않는다. quiet는 켜자마자이거나 다른 말풍선을 보이는 중일 때다."""
     if not online:
         return False, last
-    return bool(key) and key != last and not quiet, key
+    known = key == last or (bool(desk) and key == by_desk.get(desk))
+    if desk:
+        by_desk[desk] = key
+    return bool(key) and not known and not quiet, key
 
 
-def write_file(path: Path, text: str) -> None:
-    """읽는 쪽이 일부만 쓰인 파일을 보지 않도록 임시 파일에 쓰고 이름을 바꾼다."""
+def live_windows(bridge: Path, now: float, sweep: bool = False) -> dict[str, dict]:
+    """확장 창들이 쓴 창 파일 가운데 살아 있는 것(at이 0이 아니고 6초 안). sweep이면 5분 넘게 바뀌지 않은 파일을 지운다."""
+    out: dict[str, dict] = {}
+    try:
+        files = list(bridge.glob('win.*.json'))
+    except OSError:
+        return out
+    for path in files:
+        if sweep:
+            try:
+                if now - path.stat().st_mtime * 1000 > WIN_GONE_MS:
+                    path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+        data = read_json(path)
+        if (isinstance(data, dict) and isinstance(data.get('desk'), str) and data['desk']
+                and isinstance(data.get('at'), (int, float)) and data['at'] > 0 and now - data['at'] <= STALE_MS):
+            out[data['desk']] = data
+    return out
+
+
+def pick_owner(windows: dict[str, dict], current: str | None) -> str | None:
+    """짝 고르기: 지금 짝이 살아 있으면 다른 창이 더 최근에 쓰였을 때(active가 더 클 때)만 바꾼다.
+    짝이 없으면 active가 가장 큰 창(같으면 창 ID 순)."""
+    def rank(desk: str) -> tuple[float, str]:
+        active = windows[desk].get('active')
+        return (active if isinstance(active, (int, float)) else 0, desk)
+    if not windows:
+        return None
+    best = max(windows, key=rank)
+    if current in windows and rank(best)[0] <= rank(current)[0]:
+        return current
+    return best
+
+
+def request_next(req: dict | None, owner: str | None, windows: dict[str, dict], now: float) -> tuple[str, dict | None]:
+    """이 피킷이 쓴 부탁을 어떻게 할지: keep, write(짝이 처음 생겨 owner를 채움), drop(처리됐거나 2분이 지남)."""
+    if not req:
+        return 'keep', None
+    if now - req['at'] >= REQUEST_MS:
+        return 'drop', None
+    if req.get('owner') is None:
+        return ('write', {**req, 'owner': owner}) if owner else ('keep', req)
+    window = windows.get(req['owner'])
+    if window and window.get('handled') == req['id']:
+        return 'drop', None
+    return 'keep', req
+
+
+def write_file(path: Path, text: str, tries: int = 10) -> bool:
+    """읽는 쪽이 일부만 쓰인 파일을 보지 않도록 임시 파일에 쓰고 이름을 바꾼다.
+    Windows에서 확장이 그 파일을 읽는 중이면 이름 바꾸기가 거절되므로 30ms 간격으로 다시 한다. 끝내 못 바꾸면 False"""
     tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
     tmp.write_text(text, encoding='utf-8')
-    os.replace(tmp, path)
+    for attempt in range(tries):
+        try:
+            os.replace(tmp, path)
+            return True
+        except OSError as err:
+            if attempt == tries - 1:
+                log.warning('write %s: %s', path.name, err)
+            else:
+                time.sleep(0.03)
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
 
 
-def spawn_detached(args: list[str]) -> None:
+def turned_off() -> bool:
+    """자동으로 띄우지 않기가 켜져 있는지 (pet_off.json)"""
+    data = read_json(BRIDGE / 'pet_off.json')
+    return isinstance(data, dict) and data.get('off') is True
+
+
+def spawn_detached(args: list[str]) -> subprocess.Popen:
     flags = 0x00000008 | 0x00000200 if sys.platform == 'win32' else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
-    subprocess.Popen(args, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return subprocess.Popen(args, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def dpi_aware() -> None:
@@ -268,8 +369,11 @@ def now_ms() -> float:
 
 
 class Pet:
+    """__init__은 숨긴 창만 만든다. 단일 실행 잠금을 얻은 뒤 start()가 창을 보이고 돌기 시작한다"""
+
     def __init__(self) -> None:
         self.root = tk.Tk()
+        self.root.withdraw()
         self.root.title('피킷')
         self.root.overrideredirect(True)
         self.root.attributes('-topmost', True)
@@ -313,6 +417,7 @@ class Pet:
         self.wait_for = WAIT_S
         self.awake_until = 0.0
         self.last_verdict = ''
+        self.last_by_desk: dict[str, str] = {}  # 창마다 마지막으로 본 판정
         self.first_poll = True
         self.last_tokens = 0
         self.last_usd = 0.0
@@ -335,36 +440,59 @@ class Pet:
         self.menu.add_command(label='이번만 닫기', command=self.close_once)
         self.menu.add_command(label='자동으로 띄우지 않기', command=self.quit)
         self.version = pet_version()
-        self.replacing = ''  # 바꿔 띄워 본 버전. 실패해도 같은 버전으로 다시 시도하지 않는다
+        self.tried_versions: set[str] = set()  # 바꿔 띄워 본 버전. 실패해도 같은 버전으로 다시 시도하지 않는다
+        self.replacing = ''
         self.replace_until = 0.0  # 새 피킷의 답을 기다리는 마감 (0이면 기다리지 않음)
+        self.candidate: subprocess.Popen | None = None  # 교체로 띄운 새 피킷
+        self.windows: dict[str, dict] = {}  # 살아 있는 확장 창
+        self.owner: str | None = None  # 고른 짝 창 ID
+        self.request: dict | None = None  # 쓴 부탁 (처리되거나 2분이 지나면 지운다)
+        self.polls = 0
 
+    def start(self) -> None:
+        self.root.deiconify()
         self.poll()
         self.frame()
         self.beat()
 
     # ---------- 확장과 주고받기 ----------
-    def write(self, name: str, data: dict) -> None:
+    def write(self, name: str, data: dict) -> bool:
         try:
             BRIDGE.mkdir(parents=True, exist_ok=True)
-            write_file(BRIDGE / name, json.dumps(data))
+            return write_file(BRIDGE / name, json.dumps(data))
         except OSError as err:
             log.warning('write %s: %s', name, err)
+            return False
+
+    def pet_info(self) -> dict:
+        return {'at': now_ms(), 'pid': os.getpid(), 'v': self.version, 'owner': self.owner}
 
     def beat(self) -> None:
-        """떠 있다는 표시. 확장은 이게 6초 안에 있으면 피킷을 또 띄우지 않는다"""
-        self.write('pet.json', {'at': now_ms(), 'pid': os.getpid(), 'v': self.version})
+        """떠 있다는 표시와 고른 짝. 확장은 이게 6초 안에 있으면 피킷을 또 띄우지 않는다"""
+        self.write('pet.json', self.pet_info())
         self.root.after(2000, self.beat)
+
+    def end_candidate(self) -> None:
+        """교체로 띄운 새 피킷이 아직 돌면 끝낸다 (사람이 닫았는데 새 피킷이 대신 뜨지 않게)"""
+        if self.candidate and self.candidate.poll() is None:
+            try:
+                self.candidate.terminate()
+            except OSError as err:
+                log.warning('end candidate: %s', err)
+        self.candidate = None
 
     def close_once(self) -> None:
         """이번만 닫는다. 꺼짐 설정은 그대로다. 닫힌 표시(closed)를 남겨 지금 열린 세션들은 다시 띄우지 않고,
-        이 뒤에 시작한 세션이 다시 띄운다"""
-        self.write('pet.json', {'at': now_ms(), 'pid': os.getpid(), 'v': self.version, 'closed': True})
-        self.root.destroy()
+        이 뒤에 시작한 세션이 다시 띄운다. 표시를 쓰지 못하면 닫지 않는다(곧바로 다시 뜨지 않게)"""
+        if self.write('pet.json', {**self.pet_info(), 'closed': True}):
+            self.end_candidate()
+            self.root.destroy()
 
     def quit(self) -> None:
-        """자동으로 띄우지 않는다 (확장 메뉴의 바탕화면 피킷으로 다시 켬)"""
-        self.write('pet_off.json', {'off': True, 'at': now_ms()})
-        self.root.destroy()
+        """자동으로 띄우지 않는다 (확장 메뉴의 바탕화면 피킷으로 다시 켬). 꺼짐 설정을 쓰지 못하면 닫지 않는다"""
+        if self.write('pet_off.json', {'off': True, 'at': now_ms()}):
+            self.end_candidate()
+            self.root.destroy()
 
     def maybe_replace(self) -> None:
         """짝인 플러그인이 더 새 버전이면 그 버전의 피킷 스크립트로 바꿔 띄우고 끝난다"""
@@ -372,13 +500,14 @@ class Pet:
         if not isinstance(plugin, dict):
             return
         version, script = str(plugin.get('version') or ''), str(plugin.get('script') or '')
-        if not script or version == self.replacing or not is_newer(version, self.version):
+        if not script or version in self.tried_versions or not is_newer(version, self.version):
             return
+        self.tried_versions.add(version)
         self.replacing = version
         try:
             if not Path(script).is_file():
                 raise OSError(f'no script {script}')
-            spawn_detached([sys.executable, script, '--replace', str(os.getpid())])
+            self.candidate = spawn_detached([sys.executable, script, '--replace', str(os.getpid())])
         except OSError as err:
             log.warning('replace %s: %s', version, err)
             return
@@ -395,6 +524,7 @@ class Pet:
         elif time.time() > self.replace_until:
             log.warning('replace %s: no answer, staying', self.replacing)
             self.replace_until = 0.0
+            self.end_candidate()
 
     def online(self) -> bool:
         s = self.state
@@ -405,7 +535,15 @@ class Pet:
 
     def poll(self) -> None:
         try:
-            self.state = read_json(BRIDGE / 'state.json')
+            now = now_ms()
+            self.polls += 1
+            self.windows = live_windows(BRIDGE, now, sweep=self.polls % 25 == 1)
+            owner = pick_owner(self.windows, self.owner)
+            if owner != self.owner:
+                log.info('pair %s -> %s', self.owner, owner)
+                self.owner = owner
+                self.write('pet.json', self.pet_info())
+            self.state = self.windows.get(owner) if owner else None
             sp = BRIDGE / 'sprites.json'
             if sp.exists() and sp.stat().st_mtime != self.sprites_mtime:
                 data = read_json(sp)
@@ -413,6 +551,7 @@ class Pet:
                     self.sprites = data['moods']
                     self.sprites_mtime = sp.stat().st_mtime
             self.after_poll()
+            self.follow_request(now)
             self.check_replace()
             if not self.replace_until:
                 self.maybe_replace()
@@ -431,11 +570,12 @@ class Pet:
             elif t - self.wait_since > self.wait_for:
                 self.show('timeout')
         v = (self.state or {}).get('verdict') if self.online() else None
-        key = f"{v.get('code')}:{v.get('title')}" if isinstance(v, dict) else ''
+        key = verdict_key(v, (self.state or {}).get('line'))
         tokens, usd = self.saved_tokens(), self.saved_usd()
         # 켜자마자 지난 판정을 외치지 않는다. 그 뒤로 판정이 새로 나오면 이번에 아낀 만큼만 알린다
         quiet = self.first_poll or self.bubble in ('ask', 'wait', 'opening')
-        announce, self.last_verdict = next_announce(self.last_verdict, key, self.online(), quiet)
+        announce, self.last_verdict = verdict_news(self.last_verdict, self.last_by_desk, self.owner or '', key,
+                                                   self.online(), quiet)
         if announce:
             line = (self.state or {}).get('line') or ''
             got = max(0, tokens - self.last_tokens)
@@ -448,8 +588,22 @@ class Pet:
             self.first_poll = False
 
     def send(self, action: str) -> None:
-        self.write('request.json', {'id': uuid.uuid4().hex, 'action': action, 'at': now_ms()})
-        log.info('request %s', action)
+        """부탁은 지금 짝 창만 처리한다. 짝이 없으면 owner 없이 쓰고, 짝이 처음 생기면 그 창으로 채운다"""
+        self.request = {'id': uuid.uuid4().hex, 'action': action, 'owner': self.owner, 'at': now_ms()}
+        self.write('request.json', self.request)
+        log.info('request %s for %s', action, self.owner)
+
+    def follow_request(self, now: float) -> None:
+        step, req = request_next(self.request, self.owner, self.windows, now)
+        if step == 'write':
+            if self.write('request.json', req):
+                self.request = req
+        elif step == 'drop':
+            try:
+                (BRIDGE / 'request.json').unlink(missing_ok=True)
+                self.request = None
+            except OSError as err:
+                log.warning('drop request: %s', err)
 
     # ---------- 말풍선 ----------
     def show(self, kind: str, seconds: float = 0) -> None:
@@ -748,29 +902,51 @@ class Pet:
 
 
 def main() -> None:
+    """옛 피킷 끝내기 -> (교체면 숨긴 창을 만들고 답하기) -> 단일 실행 잠금 -> 옛 설정 옮기기 -> (--auto이고 꺼져 있으면 끝)
+    -> 창 보이기. 옮기기를 잠금 뒤에 해서, 둘이 함께 떠도 옮기는 쪽은 잠금을 얻은 하나뿐이다"""
     setup_log()
-    replace = replace_arg(sys.argv[1:])
+    argv = sys.argv[1:]
+    replace = replace_arg(argv)
+    auto = '--auto' in argv
+    legacy = legacy_bridges()
+    # 옛 피킷은 새 브리지를 읽지 못하므로 새 피킷이 끝낸다. 옛 피킷이 끝나야 잠금이 풀린다
+    ended = [pid for pid, at in legacy_pids(legacy, now_ms()) if end_pet(pid, at)]
+    if ended:
+        log.info('ended legacy pets %s', ended)
+    pet = None
     if replace:
-        # 옛 피킷에게 떴다고 답한다. 옛 피킷이 끝나면 아래에서 단일 실행 잠금을 얻는다
+        # 창을 만들 수 있을 때만 옛 피킷에게 떴다고 답한다. 창은 잠금을 얻을 때까지 숨겨 둔다
+        dpi_aware()
+        load_font()
+        try:
+            pet = Pet()
+        except Exception as err:  # noqa: BLE001 (tkinter를 못 쓰면 옛 피킷이 그대로 남는다)
+            log.warning('replace window: %s', err)
+            return
         try:
             BRIDGE.mkdir(parents=True, exist_ok=True)
             write_file(BRIDGE / 'replacing.json', json.dumps({'pid': os.getpid(), 'for': replace, 'at': now_ms()}))
         except OSError as err:
             log.warning('replace answer: %s', err)
-    legacy = legacy_bridges()
+    if not single_instance(REPLACE_WAIT_S if replace or ended else 0):
+        if pet:
+            pet.root.destroy()
+        return
     try:
         migrate(BRIDGE, legacy)
     except OSError as err:
         log.warning('migrate: %s', err)
-    # 옛 피킷은 새 브리지를 읽지 못하므로 새 피킷이 끝낸다
-    ended = [pid for pid in legacy_pids(legacy, now_ms()) if end_pet(pid)]
-    if ended:
-        log.info('ended legacy pets %s', ended)
-    if not single_instance(REPLACE_WAIT_S if replace or ended else 0):
+    if auto and turned_off():
+        log.info('launched automatically while turned off: exit')
+        if pet:
+            pet.root.destroy()
         return
-    dpi_aware()
-    load_font()
-    Pet().run()
+    if pet is None:
+        dpi_aware()
+        load_font()
+        pet = Pet()
+    pet.start()
+    pet.run()
 
 
 if __name__ == '__main__':

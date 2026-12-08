@@ -58,6 +58,7 @@ class FakeCore:
     def view(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "contract": CONTRACT,
+            "modeScope": "session",
             "name": "가짜 검증 서버 (연습용)",
             "mode": self.mode,
             "verdict": self.verdict,

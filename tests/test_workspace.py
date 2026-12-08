@@ -155,7 +155,8 @@ class WorkspaceTests(unittest.TestCase):
             again.join(session)
             self.assertFalse(again.enabled(), session)
         # A mark older than a day no longer counts and is swept.
-        first.set_enabled(True)
+        first.set_enabled(True)  # marks the current id, s2
+        first.join("s1")  # /resume back to s1 while on: marked too
         old = time.time() - MARK_TTL - 10
         os.utime(marks.folder / "s1", (old, old))
         late = Workspace(self.root, marks=marks)
@@ -171,6 +172,50 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(marks.folder.is_relative_to(self.root))
         marks.write("../escape")
         self.assertFalse((marks.folder.parent / "escape").exists())
+
+    def test_turning_on_through_a_resumed_session_does_not_mark_the_off_session(self):
+        marks = SessionMarks()
+        server = Workspace(self.root, marks=marks)
+        server.join("A")  # A stays off
+        marks.write("B")  # B was turned on in an earlier process
+        server.join("B")  # /resume B in the same process
+        self.assertTrue(server.enabled())
+        self.assertFalse((marks.folder / "A").exists())
+        self.assertTrue((marks.folder / "B").exists())
+        # Resuming A later in a new process starts off.
+        later = Workspace(self.root, marks=marks)
+        later.join("A")
+        self.assertFalse(later.enabled())
+        # Turning on marks the current session only; turning off removes every mark this process wrote.
+        later.set_enabled(True)
+        self.assertTrue((marks.folder / "A").exists())
+        server.join("C")
+        server.set_enabled(False)
+        self.assertEqual(sorted(p.name for p in marks.folder.iterdir()), ["A"])
+        self.assertEqual(server.marked, {})
+
+    def test_another_conversation_or_turning_off_clears_the_shown_verdict(self):
+        self.work.join("A")
+        self.work.show({"target": "README.md", "verdict": "BLOCK"})
+        self.work.join("A")  # the same conversation (or a compaction) keeps it
+        self.assertIsNotNone(self.work.shown)
+        before = self.work.settled
+        self.work.join("B")  # /clear or /resume
+        self.assertIsNone(self.work.shown)
+        self.assertGreater(self.work.settled, before)
+        self.work.set_enabled(True)
+        self.work.show({"target": "README.md", "verdict": "BLOCK"})
+        self.work.set_enabled(False)
+        self.assertIsNone(self.work.shown)
+        # Successful edit also advances settled so an earlier draft verdict cannot resurface.
+        self.work.set_enabled(True)
+        self.bind()
+        self.assertIsNone(self.work.begin_write("first", "c-ok", "README.md"))
+        self.work.show({"target": "README.md", "verdict": "BLOCK"})
+        before_ok = self.work.settled
+        self.work.finish_write("first", "c-ok", True)
+        self.assertIsNone(self.work.shown)
+        self.assertGreater(self.work.settled, before_ok)
 
     def save(self, session, target="README.md", action="기본 제한 시간 수정", values=None, revision=0, **kw):
         values = {"timeout": json.loads(self.config.read_text(encoding="utf-8"))["timeout_seconds"]} if values is None else values

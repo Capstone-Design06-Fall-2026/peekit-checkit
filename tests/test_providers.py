@@ -14,7 +14,8 @@ from peekit_checkit import providers
 from peekit_checkit.core.llm import LLMError
 from peekit_checkit.providers import config
 from peekit_checkit.providers.api import AnthropicLLM, OpenAICompatibleLLM
-from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CliLLM, CodexCliLLM, kill_all
+from peekit_checkit.providers import cli as cli_module
+from peekit_checkit.providers.cli import AgyCliLLM, ClaudeCliLLM, CliLLM, CodexCliLLM, shutdown
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"],
           "additionalProperties": False}
@@ -281,6 +282,21 @@ class TreeCli(CliLLM):
 
 
 class CliTreeTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, cli_module, "_closing", False)  # shutdown() refuses calls for good
+
+    def wait_for(self, pid_file):
+        deadline = time.monotonic() + 20
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return int(pid_file.read_text())
+
+    def assert_ends(self, pid):
+        deadline = time.monotonic() + 5
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(alive(pid))
+
     def test_timeout_ends_grandchildren_and_returns_soon(self):
         with tempfile.TemporaryDirectory() as folder:
             pid_file = Path(folder) / "pid"
@@ -294,7 +310,61 @@ class CliTreeTest(unittest.TestCase):
                 time.sleep(0.1)
             self.assertFalse(alive(pid))
 
-    def test_kill_all_ends_running_trees(self):
+    def test_timeout_without_a_job_object_still_returns_within_five_seconds(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(cli_module, "_new_job", lambda proc: None):
+            pid_file = Path(folder) / "pid"
+            started = time.monotonic()
+            with self.assertRaisesRegex(LLMError, "2초 안에"):
+                TreeCli(timeout=2).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+            self.assertLess(time.monotonic() - started, 2 + 5)
+            self.assert_ends(int(pid_file.read_text()))
+        self.assertEqual(cli_module._running, {})
+
+    @unittest.skipUnless(os.name == "nt", "Windows job object")
+    def test_each_call_has_its_own_job_whose_handle_closes_exactly_once(self):
+        made, closed = [], []
+        real_new, real_kernel = cli_module._new_job, cli_module._kernel
+
+        def new_job(proc):
+            job = real_new(proc)
+            made.append(job)
+            return job
+
+        class Kernel:
+            def __init__(self):
+                self.k = real_kernel()
+
+            def __getattr__(self, name):
+                return getattr(self.k, name)
+
+            def CloseHandle(self, handle):
+                closed.append(handle)
+                return self.k.CloseHandle(handle)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(cli_module, "_new_job", new_job),                 patch.object(cli_module, "_kernel", Kernel):
+            TreeCli(timeout=30).run(["-c", "print(1)"], "", folder)  # ends by itself
+            with self.assertRaises(LLMError):
+                TreeCli(timeout=1).run(["-c", "import time; time.sleep(30)"], "", folder)  # times out
+            # Shutdown and the call's own cleanup race for the same entry: one of them owns it.
+            pid_file = Path(folder) / "pid"
+            def call():
+                try:
+                    TreeCli(timeout=60).run(["-c", GRANDCHILD, str(pid_file)], "", folder)
+                except LLMError:
+                    pass
+
+            worker = threading.Thread(target=call)
+            worker.start()
+            pid = self.wait_for(pid_file)
+            shutdown()
+            worker.join(10)
+            self.assert_ends(pid)
+        self.assertEqual(len(made), 3)
+        self.assertTrue(all(made))
+        self.assertEqual(sorted(closed), sorted(made))  # each job's handle closed once, none twice
+        self.assertEqual(cli_module._running, {})
+
+    def test_shutdown_ends_running_trees_and_refuses_new_calls(self):
         with tempfile.TemporaryDirectory() as folder:
             pid_file = Path(folder) / "pid"
             errors = []
@@ -311,13 +381,13 @@ class CliTreeTest(unittest.TestCase):
             while not pid_file.exists() and time.monotonic() < deadline:
                 time.sleep(0.1)
             pid = int(pid_file.read_text())
-            kill_all()
+            shutdown()
             worker.join(10)
             self.assertFalse(worker.is_alive())
-            deadline = time.monotonic() + 5
-            while alive(pid) and time.monotonic() < deadline:
-                time.sleep(0.1)
-            self.assertFalse(alive(pid))
+            self.assert_ends(pid)
+            # While the server ends, no new CLI call starts.
+            with self.assertRaisesRegex(LLMError, "끝나는 중"):
+                TreeCli(timeout=60).run(["-c", "print(1)"], "", folder)
 
     @unittest.skipUnless(os.name == "nt", "Windows job object")
     def test_trees_end_with_a_killed_server_on_windows(self):

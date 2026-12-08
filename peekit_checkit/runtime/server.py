@@ -73,7 +73,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
 
     def remember(result):
         nonlocal active, verdict, draft_updated
-        draft_updated = time.time_ns()
+        draft_updated = work.tick()
         active = result["posting"] if result["revision"] else None
         code = result["verdict"]
         if code is None:
@@ -87,9 +87,18 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
         history.append({"code": code, "line": verdict["line"], "at": at})
         del history[:-8]
 
+    def announce(session_id: str):
+        """Tell this session's plugin where the channel is. A file error never stops a hook or the server."""
+        if channel:
+            try:
+                channel.announce(session_id)
+            except (OSError, llm_config.SettingsError):
+                pass  # The next hook or status call writes it again.
+
     def status():
+        announce(work.current_session)  # A channel file that went missing comes back.
         enabled = work.enabled()
-        visible = verdict if enabled else None
+        visible = verdict if enabled and draft_updated > work.settled else None
         recent = work.shown if enabled else None
         if recent and recent["time"] > draft_updated:
             item = recent["result"]
@@ -97,7 +106,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
             details = [f"{c['path']}{c.get('pointer', '')} · {c['reason']}" for c in item["changes"]]
             visible = {"code": code, "title": TITLES[code], "line": f"{item['target']} · {item['action']}",
                        "details": details or ["등록한 근거와 대상을 확인했어요."]}
-        state = {"contract": 1, "name": "피킷 작업 검증", "mode": "watching" if enabled else "off",
+        state = {"contract": 1, "modeScope": "session", "name": "피킷 작업 검증", "mode": "watching" if enabled else "off",
                  "verdict": visible, "counts": {}, "history": history, "practice": False,
                  "savings": {"tokens": None}, "actions": []}
         if enabled:
@@ -112,8 +121,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
                     tool_use_id: str = "") -> str:
         """Answer one Claude Code hook event with its hook output (JSON)."""
         work.join(session_id)  # After /clear the session id changes; the mode and its marks follow.
-        if channel:
-            channel.announce(session_id)  # Its plugin looks under the new id.
+        announce(session_id)  # Its plugin looks under the new id.
         return text(host.answer(work, {
             "hook_event_name": hook_event_name, "session_id": session_id, "cwd": cwd, "agent_id": agent_id,
             "prompt": prompt, "tool_name": tool_name, "tool_input": tool_input, "tool_response": tool_response,
@@ -196,6 +204,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
         elif active:
             remember(workspace.review(active))
         else:
+            work.settle()  # Nothing to check: an earlier verdict is not this check's answer.
             state = json.loads(status())
             state["message"] = "이 폴더에 저장한 다음 행동이 없어요."
             return text(state)
@@ -236,7 +245,7 @@ def create_server(workspace: DraftWorkspace, channel: LocalChannel | None = None
         require_enabled()
         result = workspace.save(posting, materials, evidence, revision, answers, request)
         active, verdict = result["posting"], None
-        draft_updated = time.time_ns()
+        draft_updated = work.tick()
         return text(result)
 
     if channel:
@@ -282,7 +291,7 @@ def main():
     marks = SessionMarks()
     marks.sweep()
     # CLI processes end with this server: on a normal end, on a termination signal, and at interpreter exit.
-    atexit.register(cli_model.kill_all)
+    atexit.register(cli_model.shutdown)
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _stop)
@@ -290,10 +299,14 @@ def main():
     channel.start()
     session_model.attach(channel)
     try:
-        channel.announce(session)
+        try:
+            channel.announce(session)
+        except (OSError, llm_config.SettingsError):
+            pass  # The first hook or status call writes it again.
         create_server(DraftWorkspace(root), channel, marks=marks, session=session).run("stdio")
     finally:
-        cli_model.kill_all()
+        channel.begin_close()  # Waiting job requests and session model calls return now.
+        cli_model.shutdown()
         channel.close()
 
 

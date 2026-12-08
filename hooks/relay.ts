@@ -69,8 +69,15 @@ export async function findChannel($: any): Promise<Channel | undefined> {
   return found
 }
 
-export async function channelFetch($: any, path: string, body?: unknown, timeoutMs = 10000): Promise<{ status: number; text: string }> {
-  const c = await findChannel($)
+/** 통로로 요청한다. c를 주면 그 통로로 (받은 일감의 답은 그 일감을 준 통로로 보낸다) */
+export async function channelFetch(
+  $: any,
+  path: string,
+  body?: unknown,
+  timeoutMs = 10000,
+  pinned?: Channel,
+): Promise<{ status: number; text: string }> {
+  const c = pinned ?? (await findChannel($))
   if (!c) throw new Error('no channel')
   const headers: Record<string, string> = { Authorization: 'Bearer ' + c.token }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -83,7 +90,8 @@ export async function channelFetch($: any, path: string, body?: unknown, timeout
 }
 
 // 일감 요청은 한 번에 하나만 보낸다. 받은 일감은 따로 답하고, 바로 다음 일감을 받으러 간다
-// 세션이 끝났거나 다시 불러와 새 모듈로 바뀌었으면 더 받지 않는다 (이어서 부르는 일이 타이머 밖에서 돌기 때문)
+// 세션이 끝났거나 다시 불러와 새 모듈로 바뀌었으면 더 받지 않는다 (이어서 부르는 일이 타이머 밖에서 돌기 때문).
+// 이미 받은 일감은 그래도 끝까지 답한다 (부른 쪽이 시간 제한까지 기다리지 않게)
 async function relayTick($: any): Promise<void> {
   if (asking || working >= MAX_JOBS) return
   asking = true
@@ -92,8 +100,11 @@ async function relayTick($: any): Promise<void> {
     return
   }
   let job: any
+  let c: Channel | undefined
   try {
-    const r = await channelFetch($, '/llm/job', undefined, WAIT_MS)
+    c = await findChannel($)
+    if (!c || !(await current($))) return
+    const r = await channelFetch($, '/llm/job', undefined, WAIT_MS, c)
     if (r.status === 403) found = undefined
     if (r.status !== 200) return
     job = JSON.parse(r.text)
@@ -105,11 +116,11 @@ async function relayTick($: any): Promise<void> {
     asking = false
   }
   working++
-  void answerJob($, job)
+  void answerJob($, c as Channel, job)
   void relayTick($)
 }
 
-async function answerJob($: any, job: any): Promise<void> {
+async function answerJob($: any, c: Channel, job: any): Promise<void> {
   try {
     const q = job.request || {}
     let result: Record<string, unknown>
@@ -125,7 +136,7 @@ async function answerJob($: any, job: any): Promise<void> {
     } catch (err) {
       result = { isAnswered: false, error: String(err) }
     }
-    await channelFetch($, '/llm/answer', { id: job.id, result })
+    await channelFetch($, '/llm/answer', { id: job.id, result }, 10000, c)
   } catch {
     // 답을 못 보냈다. 서버 쪽 요청은 시간이 지나면 실패로 끝난다
   } finally {

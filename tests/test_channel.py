@@ -4,6 +4,7 @@ import os
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from peekit_checkit.core.llm import LLMError
@@ -161,6 +162,165 @@ class ChannelTest(unittest.TestCase):
         os.utime(folder / "fresh.json", (later, later))
         channel_module.sweep(now=later)
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["fresh.json", "live.json"])
+
+    def test_a_file_held_by_another_process_is_tried_again_and_a_missing_one_comes_back(self):
+        from peekit_checkit.providers import config
+        real = config.write_private
+        refusals = [PermissionError("in use")] * 2
+
+        def flaky(path, text):
+            if refusals:
+                raise refusals.pop()
+            real(path, text)
+
+        with patch.object(config, "write_private", flaky), patch.object(channel_module.time, "sleep", lambda s: None):
+            self.channel.announce("held")
+            path = channels_folder() / "held.json"
+            self.assertTrue(path.exists())
+            refusals[:] = [PermissionError("in use")] * 5
+            path.unlink()
+            with self.assertRaises(OSError):
+                self.channel.announce("held")
+        self.channel.announce("held")  # The next hook or status call writes it again.
+        self.assertTrue(path.exists())
+
+    def test_closing_wakes_a_held_job_request_and_a_waiting_call(self):
+        wait = patch.object(channel_module, "POLL_WAIT", 30)
+        wait.start()
+        self.addCleanup(wait.stop)
+        got = []
+        poll = threading.Thread(target=lambda: got.append(self.request("GET", "/llm/job")[0]), daemon=True)
+        poll.start()
+        while not self.channel.waiting:
+            threading.Event().wait(0.01)
+        errors = []
+
+        def call():
+            try:
+                self.channel.ask({"prompt": "p"}, 30)
+            except ChannelError as err:
+                errors.append(str(err))
+
+        asking = threading.Thread(target=call, daemon=True)
+        started = channel_module.time.monotonic()
+        # The held request takes the job; the call then waits for an answer that never comes.
+        asking.start()
+        poll.join(5)
+        self.assertEqual(got, [200])
+        self.channel.begin_close()
+        asking.join(5)
+        self.assertLess(channel_module.time.monotonic() - started, 5)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("끝나는 중", errors[0])
+        self.assertIsNone(self.channel.next_job())  # no wait once closing
+        with self.assertRaises(ChannelError):
+            self.channel.ask({"prompt": "late"}, 30)
+
+    def test_server_status_names_the_session_scope_and_survives_a_channel_failure(self):
+        import asyncio
+        from peekit_checkit.runtime.drafts import DraftWorkspace
+        from peekit_checkit.runtime.server import create_server
+        from peekit_checkit.runtime.state import SessionMarks
+
+        root = Path(self.tmp.name) / "project"
+        root.mkdir()
+
+        class Drafts(DraftWorkspace):
+            def resume(self):
+                return []  # nothing pending
+
+            def list(self):
+                return [{"posting": "공고.json"}]
+
+            def review(self, posting, *a, **k):
+                return {"posting": posting, "revision": 1, "verdict": "REPLAN", "reasons": ["마감이 바뀌었어요"]}
+
+        def call(server, name, args):
+            out = asyncio.run(server.call_tool(name, args))
+            return json.loads(out.content[0].text)
+
+        from peekit_checkit.providers.config import SettingsError
+
+        server = create_server(Drafts(root), self.channel, marks=SessionMarks(), session="s1")
+        status = call(server, "peekit_status", {})
+        self.assertEqual((status["contract"], status["modeScope"]), (1, "session"))
+        # The draft verdict is gone once the conversation changes.
+        call(server, "peekit_set_mode", {"on": True})
+        self.assertEqual(call(server, "peekit_check", {"posting": "공고.json"})["verdict"], "REPLAN")
+        self.assertEqual(call(server, "peekit_status", {})["verdict"]["code"], "REPLAN")
+        hook = {"hook_event_name": "PostToolUse", "cwd": str(root), "tool_name": "Read", "tool_input": {},
+                "tool_response": {}}
+        # A PreToolUse check still denies a blocked edit even when channel.announce raises OSError or SettingsError.
+        target = root / "x.md"
+        target.write_text("before", encoding="utf-8")
+        call(server, "peekit_hook", {**hook, "session_id": "s1", "tool_input": {"file_path": str(target)},
+                                     "tool_response": {"type": "text", "file": {"content": "before", "startLine": 1,
+                                                                                "numLines": 1, "totalLines": 1}}})
+        target.write_text("changed externally", encoding="utf-8")
+        with patch.object(self.channel, "announce", side_effect=PermissionError("in use")):
+            call(server, "peekit_hook", {**hook, "session_id": "s1"})
+            self.assertEqual(call(server, "peekit_status", {})["verdict"]["code"], "REPLAN")
+        with patch.object(self.channel, "announce", side_effect=SettingsError("symlink")):
+            denied = call(server, "peekit_hook", {**hook, "hook_event_name": "PreToolUse", "session_id": "s1",
+                                                  "tool_name": "Edit", "tool_input": {"file_path": str(target)},
+                                                  "tool_use_id": "c0"})
+            self.assertEqual(denied["hookSpecificOutput"]["permissionDecision"], "deny")
+        # A conversation switch clears the verdict.
+        call(server, "peekit_hook", {**hook, "session_id": "s2"})
+        self.assertIsNone(call(server, "peekit_status", {})["verdict"])
+        call(server, "peekit_check", {"posting": "공고.json"})  # a verdict made after the switch shows
+        self.assertEqual(call(server, "peekit_status", {})["verdict"]["code"], "REPLAN")
+        # A successful edit clears both the file verdict and any older draft verdict.
+        from fake_llm import FakeLLM, spec, value
+        src = root / "cfg.json"
+        src.write_text('{"n": 1}', encoding="utf-8")
+        other_target = root / "y.md"
+        other_target.write_text("1", encoding="utf-8")
+        drafts = Drafts(root, llm=FakeLLM(spec(bindings=[value("n", "cfg.json", "/n")])))
+        s_edit = create_server(drafts, self.channel, marks=SessionMarks(), session="s-edit")
+        call(s_edit, "peekit_set_mode", {"on": True})
+        call(s_edit, "peekit_check", {"posting": "공고.json"})  # sets an earlier draft verdict (REPLAN)
+        self.assertEqual(call(s_edit, "peekit_status", {})["verdict"]["code"], "REPLAN")
+        for p, text in ((src, '{"n": 1}'), (other_target, "1")):
+            call(s_edit, "peekit_hook", {**hook, "session_id": "s-edit", "tool_input": {"file_path": str(p)},
+                                         "tool_response": {"type": "text", "file": {"content": text, "startLine": 1,
+                                                                                    "numLines": 1, "totalLines": 1}}})
+        call(s_edit, "peekit_save_plan", {"target": "y.md", "action": "update", "sources": ["cfg.json"],
+                                          "values": {"n": 1}, "request": "update y.md", "session": "s-edit"})
+        src.write_text('{"n": 2}', encoding="utf-8")
+        denied2 = call(s_edit, "peekit_hook", {**hook, "hook_event_name": "PreToolUse", "session_id": "s-edit",
+                                               "tool_name": "Edit", "tool_input": {"file_path": str(other_target)},
+                                               "tool_use_id": "c1"})
+        self.assertEqual(denied2["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(call(s_edit, "peekit_status", {})["verdict"]["code"], "REFRESH")
+        # Re-read source and update plan so edit succeeds; neither REFRESH nor the earlier draft REPLAN shows.
+        call(s_edit, "peekit_hook", {**hook, "session_id": "s-edit", "tool_input": {"file_path": str(src)},
+                                     "tool_response": {"type": "text", "file": {"content": '{"n": 2}', "startLine": 1,
+                                                                                "numLines": 1, "totalLines": 1}}})
+        call(s_edit, "peekit_save_plan", {"target": "y.md", "action": "update", "sources": ["cfg.json"],
+                                          "values": {"n": 2}, "request": "update y.md", "revision": 1, "session": "s-edit"})
+        self.assertEqual(call(s_edit, "peekit_hook", {**hook, "hook_event_name": "PreToolUse", "session_id": "s-edit",
+                                                      "tool_name": "Write", "tool_input": {"file_path": str(other_target)},
+                                                      "tool_use_id": "c2"}), {})
+        other_target.write_text("2", encoding="utf-8")
+        call(s_edit, "peekit_hook", {**hook, "hook_event_name": "PostToolUse", "session_id": "s-edit",
+                                     "tool_name": "Write", "tool_input": {"file_path": str(other_target)},
+                                     "tool_response": {"content": "2"}, "tool_use_id": "c2"})
+        self.assertIsNone(call(s_edit, "peekit_status", {})["verdict"])
+
+        # A check with nothing pending and no open draft clears an earlier draft verdict.
+        class Unsaved(Drafts):
+            def review(self, posting, *a, **k):
+                return {**super().review(posting), "revision": 0}
+
+        empty_root = Path(self.tmp.name) / "empty"
+        empty_root.mkdir()
+        other = create_server(Unsaved(empty_root), None, marks=SessionMarks(), session="s3")
+        call(other, "peekit_set_mode", {"on": True})
+        call(other, "peekit_check", {"posting": "공고.json"})
+        self.assertEqual(call(other, "peekit_status", {})["verdict"]["code"], "REPLAN")
+        self.assertEqual(call(other, "peekit_action", {"id": "check"})["message"], "이 폴더에 저장한 다음 행동이 없어요.")
+        self.assertIsNone(call(other, "peekit_status", {})["verdict"])
 
     def test_server_reports_the_package_version(self):
         from importlib import metadata

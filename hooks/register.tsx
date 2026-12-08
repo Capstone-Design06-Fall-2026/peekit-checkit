@@ -20,7 +20,7 @@ import type { Register } from 'claude-code'
 
 import { isCoreTool } from './contract'
 import { T } from './copy'
-import { activeNow, afterCoreTool, endSession, hintTail, runCommand, startSession } from './session'
+import { activeNow, afterCoreTool, continueSession, endSession, hintTail, runCommand, startSession } from './session'
 import { getUi, rt } from './state'
 import { band, pane, toolCard } from './surfaces'
 
@@ -34,10 +34,11 @@ export const register: Register = on => {
     return started
   })
 
-  // 세션이 끝나면 타이머를 멈추고 바탕화면 피킷의 짝을 내려놓는다.
-  // /clear와 /resume은 같은 프로세스가 새 세션 ID로 이어 가고 session.start가 다시 오지 않으므로 그대로 둔다
+  // 세션이 끝나면 타이머를 멈추고 바탕화면 창 파일을 지운다.
+  // /clear와 /resume은 같은 프로세스가 새 세션 ID로 이어 가고 session.start가 다시 오지 않으므로 이어 간다
   on('session.end', async ($, e, next) => {
     if (e.reason !== 'clear' && e.reason !== 'resume') await endSession($)
+    else await continueSession($)
     return next(e)
   })
 
