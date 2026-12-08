@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import subprocess
 import tempfile
 import time
 import unittest
@@ -15,8 +16,12 @@ from mcp.client.stdio import stdio_client
 from fake_llm import FakeLLM, condition, spec, value, watch
 from peekit_checkit import Workspace
 from peekit_checkit.core.evidence import OutsideWorkspace
+from peekit_checkit.core.llm import LLMError
 from peekit_checkit.runtime import host
+from peekit_checkit.runtime.drafts import DraftWorkspace
+from peekit_checkit.runtime.server import create_server
 from peekit_checkit.runtime.state import MARK_REFRESH, MARK_TTL, SessionMarks
+from peekit_checkit.runtime.workspace import SCHEMA, SchemaVersionError
 from plugin import hooks as plugin_hooks
 from plugin import manifest, server_params
 
@@ -492,6 +497,69 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(await invoke("PreToolUse", "Edit", write), {})
 
         asyncio.run(after_restart())
+
+    def test_hook_catches_unexpected_exceptions_as_fail_safe(self):
+        pre = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),
+               "tool_name": "Edit", "tool_input": {"file_path": str(self.target)}, "tool_use_id": "call-1"}
+        post = {"hook_event_name": "PostToolUse", "session_id": "s", "cwd": str(self.root),
+                "tool_name": "Read", "tool_input": {"file_path": str(self.target)}, "tool_response": {}}
+        for exc in (subprocess.TimeoutExpired(["gh"], 10), LLMError("model failed"), RuntimeError("unexpected")):
+            with patch.object(host, "handle", side_effect=exc):
+                denied = host.answer(self.work, pre)["hookSpecificOutput"]
+                self.assertEqual(denied["permissionDecision"], "deny")
+                self.assertIn("확인 필요", denied["permissionDecisionReason"])
+                noted = host.answer(self.work, post)["hookSpecificOutput"]
+                self.assertIn("확인 필요", noted["additionalContext"])
+        with patch.object(host, "handle", side_effect=OutsideWorkspace("outside")):
+            self.assertEqual(host.answer(self.work, pre), {})
+
+    def test_hooks_manifest_blocks_only_pre_tool_use_on_failure(self):
+        hooks = plugin_hooks()
+        pre_hook, = hooks["PreToolUse"][0]["hooks"]
+        self.assertEqual(pre_hook.get("onFailure"), "block")
+        for event in ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure"):
+            hook, = hooks[event][0]["hooks"]
+            self.assertNotIn("onFailure", hook)
+
+    def test_newer_schema_version_raises_schema_version_error_and_guides_restart(self):
+        self.work.set_enabled(True)
+        self.work.db_file.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.work.db_file)
+        try:
+            db.execute(f"PRAGMA user_version={SCHEMA + 1}")
+            db.commit()
+        finally:
+            db.close()
+        with self.assertRaises(SchemaVersionError) as raised:
+            self.work.resume()
+        self.assertIsInstance(raised.exception, ValueError)
+        self.assertEqual((raised.exception.found, raised.exception.supported), (SCHEMA + 1, SCHEMA))
+        self.assertIn("재시작", str(raised.exception))
+
+        pre = host.answer(self.work, {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),
+                                      "tool_name": "Edit", "tool_input": {"file_path": str(self.target)},
+                                      "tool_use_id": "call-1"})["hookSpecificOutput"]
+        self.assertEqual(pre["permissionDecision"], "deny")
+        self.assertIn("재시작", pre["permissionDecisionReason"])
+
+        prompt = host.answer(self.work, {"hook_event_name": "UserPromptSubmit", "session_id": "s",
+                                         "cwd": str(self.root), "prompt": "계속해 줘"})["hookSpecificOutput"]
+        self.assertIn("재시작", prompt["additionalContext"])
+
+        # Opt-out still works without opening the newer database.
+        self.work.set_enabled(False)
+        self.assertFalse(self.work.enabled())
+
+    def test_peekit_hook_denies_pre_tool_use_on_entry_error(self):
+        server = create_server(DraftWorkspace(self.root))
+        with patch.object(Workspace, "join", side_effect=RuntimeError("join boom")):
+            blocks = asyncio.run(server.call_tool("peekit_hook", {
+                "hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),
+                "tool_name": "Edit", "tool_input": {"file_path": str(self.target)}, "tool_use_id": "call-1",
+            }))
+        text = blocks[0].text if isinstance(blocks, list) else blocks.content[0].text
+        out = json.loads(text)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
 
 
 if __name__ == "__main__":

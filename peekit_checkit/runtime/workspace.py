@@ -20,7 +20,21 @@ from ..core.preprocess import PlanInput, preprocess
 from ..core.sources import SCHEME_RE, LocalFileSource, SourceRegistry, SourceSnapshot
 from .state import MARK_REFRESH, ProjectState, SessionMarks
 
+# Additive changes (new tables or columns with defaults that older versions can safely ignore) MUST NOT bump SCHEMA.
+# Bump SCHEMA only for breaking changes where older versions would fail or produce wrong judgments.
 SCHEMA = 6
+
+
+class SchemaVersionError(ValueError):
+    """Raised when workspace.sqlite3 was upgraded by a newer incompatible PeekIt version."""
+
+    def __init__(self, found: int, supported: int):
+        self.found = found
+        self.supported = supported
+        super().__init__(
+            "작업 기록이 더 새 버전의 피킷에서 저장됐습니다. "
+            "이 Claude Code 세션을 재시작해 주세요."
+        )
 TABLES = (
     "CREATE TABLE IF NOT EXISTS gaps (target TEXT PRIMARY KEY, label TEXT, reason TEXT)",
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -90,7 +104,7 @@ class Workspace:
         try:
             schema = db.execute("PRAGMA user_version").fetchone()[0]
             if schema > SCHEMA:
-                raise ValueError("작업 기록이 더 새 버전의 피킷에서 저장됐습니다.")
+                raise SchemaVersionError(schema, SCHEMA)
             if schema < SCHEMA:
                 self._upgrade(db)
             with db:

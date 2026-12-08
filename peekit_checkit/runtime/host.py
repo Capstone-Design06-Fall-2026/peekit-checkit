@@ -5,14 +5,13 @@ peekit_hook tool, which answers with answer() below. No separate interpreter sta
 """
 
 import json
-import sqlite3
 import sys
 from pathlib import Path
 
 from ..core.engine import STRENGTH
 from ..core.evidence import OutsideWorkspace, fingerprint
 from .drafts import DraftWorkspace
-from .workspace import Workspace
+from .workspace import SchemaVersionError, Workspace
 
 GUIDE = (
     "PeekIt is on. For a planned file edit, after reading its target (if it exists) and the sources it is based "
@@ -184,6 +183,9 @@ def answer(work: Workspace, data: dict, llm=None) -> dict:
     except OutsideWorkspace:
         # Native tools retain their ordinary permissions outside this project.
         return {}
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RecursionError):
+    except SchemaVersionError as err:
+        reason = f"PeekIt BLOCK. {err}"
+        return deny(reason) if event == "PreToolUse" else context(event, reason)
+    except Exception:
         reason = "PeekIt 확인 필요. " + LOOKUP
         return deny(reason) if event == "PreToolUse" else context(event, reason)
