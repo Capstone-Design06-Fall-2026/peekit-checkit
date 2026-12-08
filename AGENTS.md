@@ -3,29 +3,37 @@
 이 레포에서 일하는 코딩 에이전트(Claude Code, Codex, Antigravity 등)를 위한 작업 규칙이다.
 원칙의 원문은 [constitution](.specify/memory/constitution.md)이고, 이 파일과 어긋나면 constitution을 따른다.
 
-## 동작을 바꾸는 일은 spec부터 한다
+## 명세 주도 개발
 
-사용자가 보는 동작, MCP 도구의 입출력, 판정 결과가 바뀌는 일은 코드를 건드리기 전에 SpecKit 흐름을 밟는다.
+새로운 기능 개발 및 주요 변경(사용자가 보는 동작, MCP 도구의 입출력, 판정 결과가 바뀌는 일)에는 코드를 건드리기 전에 설치된 Spec Kit 스킬을 사용한다.
 사용자가 "만들어 줘", "고쳐 줘"처럼 구현을 바로 요청해도 같다.
 spec이 기준이어야 PR 검토와 다음 작업이 코드가 아닌 의도를 보고 판단할 수 있다.
 
 동작이 그대로인 일(오타, 리팩터링, 테스트 추가, 문서 다듬기)은 이 흐름 없이 해도 된다.
 그 과정에서 spec과 코드가 어긋난 곳을 찾으면 spec을 고친다.
 
-## 순서
+### 실행 순서와 규칙
 
-| 단계 | Claude Code | 만드는 것 |
+- 기본 실행 순서: `speckit-specify` → `speckit-plan` → `speckit-tasks` → `speckit-implement` → `speckit-converge`
+- 필요에 따라 `speckit-clarify`, `speckit-checklist`, `speckit-analyze`를 품질 검증 단계로 실행한다.
+- 각 단계는 에이전트가 자동으로 연결하여 수행하며, 사용자의 의사결정이 필요한 경우에만 중단한다.
+- 기존 명세와 작업 진행 상태를 확인하여 미완료 단계부터 재개한다.
+- 별도의 Spec Kit CLI 워크플로우 엔진이나 외부 에이전트 프로세스를 실행하지 않는다.
+- 각 스킬은 원래 동작대로 사용한다. 레포에 남은 예전 산출물의 모양을 근거로 단계를 덧붙이거나 건너뛰지 않는다.
+
+| 단계 | 스킬 | 만드는 것 / 역할 |
 |---|---|---|
-| 1. 무엇을, 왜 | `/speckit-specify` | `specs/NNN-이름/spec.md` |
-| 2. 설계 | `/speckit-plan` | 같은 폴더의 `plan.md` (constitution을 게이트로 확인) |
-| 3. 할 일 | `/speckit-tasks` | 같은 폴더의 `tasks.md` |
-| 4. 구현 | `/speckit-implement` | 코드와 테스트 |
+| 1. 무엇을, 왜 | `speckit-specify` | `specs/NNN-이름/spec.md` |
+| 2. 설계 | `speckit-plan` | 같은 폴더의 `plan.md` (constitution을 게이트로 확인) |
+| 3. 할 일 | `speckit-tasks` | 같은 폴더의 `tasks.md` |
+| 4. 구현 | `speckit-implement` | 코드와 테스트 |
+| 5. 수렴 | `speckit-converge` | 코드가 spec, plan, tasks에 못 미치면 남은 일을 `tasks.md`에 덧붙이고 보완 |
 
-- spec에 정할 것이 남아 있으면 2단계 전에 `/speckit-clarify`를 쓴다.
-- tasks를 만든 뒤 구현 전에 spec, plan, tasks가 서로 맞는지 보려면 `/speckit-analyze`를 쓴다.
-- 코드가 spec, plan, tasks에 못 미치면 `/speckit-converge`로 남은 일을 tasks에 덧붙인다.
-- Codex는 `/` 대신 `$`를 쓴다(`$speckit-specify`).
-- 각 명령은 그 명령의 원래 동작대로 쓴다. 레포에 남은 예전 산출물의 모양을 근거로 단계를 덧붙이거나 건너뛰지 않는다.
+- 품질 검증 스킬:
+  - `speckit-clarify`: spec에 정할 것이 남아 있으면 설계 전에 모호한 부분을 정리한다.
+  - `speckit-checklist`: 요구사항과 명세의 완성도를 점검할 체크리스트를 만든다.
+  - `speckit-analyze`: tasks를 만든 뒤 구현 전에 spec, plan, tasks가 서로 맞는지 검증한다.
+- 에이전트별 호출 표기: Claude Code는 `/`(`/speckit-specify`), Codex는 `$`(`$speckit-specify`)를 쓴다.
 
 ## 함께 고칠 것
 
