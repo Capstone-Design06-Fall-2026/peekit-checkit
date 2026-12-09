@@ -44,13 +44,32 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*",
+        "matcher": "Edit|Write|NotebookEdit",
         "hooks": [
           {
             "type": "mcp_tool",
             "server": "plugin:peekit:peekit",
             "tool": "peekit_hook",
             "onFailure": "block",
+            "input": {
+              "hook_event_name": "${hook_event_name}",
+              "session_id": "${session_id}",
+              "agent_id": "${agent_id}",
+              "cwd": "${cwd}",
+              "tool_name": "${tool_name}",
+              "tool_input": "${tool_input}",
+              "tool_use_id": "${tool_use_id}"
+            }
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|mcp__.*",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:peekit:peekit",
+            "tool": "peekit_hook",
             "input": {
               "hook_event_name": "${hook_event_name}",
               "session_id": "${session_id}",
