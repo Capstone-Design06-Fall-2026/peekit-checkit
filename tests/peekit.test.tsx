@@ -9,6 +9,12 @@ import { MOODS, raster, size } from '../hooks/sprite'
 // 테스트에서는 버튼이 할 일을 끝낼 때까지 기다려서 바로 다음 화면을 확인한다
 setAwaitPress(true)
 
+// 엔진은 C: 같은 윈도우 드라이브 경로를 윈도우가 아닌 호스트에서 테스트 훅에 닿기 전에 거부한다
+// ("takes plain names (host check)", 2.1.340 실측). 윈도우 호스트에서는 드라이브 경로를 그대로 쓰고,
+// 다른 호스트(리눅스, WSL, CI)에서는 드라이브 글자만 떼어 같은 모양의 폴더를 쓴다
+const WINDOWS_HOST = /^file:\/\/\/[A-Za-z]:/.test(import.meta.url)
+const LOCAL_APPDATA = `${WINDOWS_HOST ? 'C:' : ''}\\Users\\me\\AppData\\Local`
+
 const BAND = {
   plugin: 'peekit',
   component: 'AbovePrompt',
@@ -251,6 +257,7 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
   on('clock.every', () => new Promise(() => {}))
   on('clock.after', () => new Promise(() => {}))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
   setBandDrawn(false)
   const pane = await $.ui.mount(VS_PANE)
   await pane.press({ key: 'connect' })
@@ -270,12 +277,12 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
   // 시연용 절약 현황 화면: 메뉴 -> 절약 현황
   await pane.press({ key: 'menu' })
   await pane.press({ key: 'savings' })
-  // 금화 배지와 한도 게이지가 말풍선 그림 한 장 안에 들어 있다
+  // 금화 배지가 말풍선 그림 한 장 안에 들어 있고, 가짜 한도 게이지는 그리지 않는다 (013 US3)
   const pics: string[] = (await pane.findAll({ type: 'Svg' })).map((e: any) => e.props.alt)
-  const screen = pics.find(a => a.includes('이번 주 한도')) ?? ''
+  const screen = pics.find(a => a.includes('더 쓸 수 있어요')) ?? ''
   expect(screen).toContain('5,391 토큰을 절약했어요! · +$0.022')
   expect(screen).toContain('앞으로 5,391 토큰을 더 쓸 수 있어요')
-  expect(screen).toContain('이번 주 한도: 사용량, 절약량, 잔여량')
+  expect(screen).not.toContain('한도')
   expect(screen).not.toContain('만큼')
   expect(screen).not.toContain('칸 길이는 예시')
   expect(screen).not.toContain('모의 실험')
@@ -284,7 +291,7 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
 })
 
 test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 세션 모델로 답함', async ($, on) => {
-  const home = 'C:/Users/me/AppData/Local'
+  const home = LOCAL_APPDATA.split(String.fromCharCode(92)).join('/')
   const files: Record<string, string> = { [home + '/peekit/channels/sess-1.json']: JSON.stringify({ port: 4321, token: 'tok' }) }
   const fetched: { url: string; init?: any }[] = []
   const asked: any[] = []
@@ -293,7 +300,7 @@ test('세션 모델 중계: 자기 세션의 통로 파일로 일감을 받아 �
     { id: 'j1', request: { model: 'haiku', system: 's', prompt: 'p', schema: { type: 'object' }, maxTokens: 100 } },
   ]
   const clock = mock.clock(on)
-  mock.env(on, { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' })
+  mock.env(on, { LOCALAPPDATA: LOCAL_APPDATA })
   mock.store(on)
   on('ui.status', () => ({ value: undefined }))
   on('command.register', () => ({ value: { command: 'peekit' } }))
@@ -459,7 +466,7 @@ function fakeDesk(
   const clock = mock.clock(on)
   mock.store(on)
   mock.env(on, {
-    LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local',
+    LOCALAPPDATA: LOCAL_APPDATA,
     ...(opts.wslDistro ? { WSL_DISTRO_NAME: opts.wslDistro } : {}),
   })
   const surfaces = opts.surfaces ?? ['terminal']
@@ -771,7 +778,12 @@ test('바탕화면 피킷: 피킷 파일을 읽지 못한 틱에서는 띄우지
   expect(d.launches().length).toBe(1)
 })
 
-test('바탕화면 피킷: 띄웠는데 뜨지 않으면 1분 간격으로 세 번까지 시도함 (T035)', async ($, on) => {
+// 바탕화면 피킷 훅은 0.5초마다 박동을 쓰고 1초마다 창 파일을 본다. 가짜 시계로 몇 분을 돌리는 테스트는
+// 실제로도 몇 초가 걸려 기본 제한 5초를 넘길 수 있다(리눅스 실측: 재시도 테스트가 혼자 3.3~5.0초,
+// 3개를 동시에 돌리면 9회 모두 넘김)
+const LONG_CLOCK = { timeoutMs: 30000 }
+
+test('바탕화면 피킷: 띄웠는데 뜨지 않으면 1분 간격으로 세 번까지 시도함 (T035)', LONG_CLOCK, async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { platform: 'windows' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -786,7 +798,7 @@ test('바탕화면 피킷: 띄웠는데 뜨지 않으면 1분 간격으로 세 �
   expect(d.launches().length).toBe(3)
 })
 
-test('바탕화면 피킷: exit:closed는 이 세션만 닫고 다시 불러오기·/clear 뒤에도 유지, 사람이 띄우면 풀림 (T035)', async ($, on) => {
+test('바탕화면 피킷: exit:closed는 이 세션만 닫고 다시 불러오기·/clear 뒤에도 유지, 사람이 띄우면 풀림 (T035)', LONG_CLOCK, async ($, on) => {
   const files: Record<string, string> = {}
   const d = fakeDesk(on, files, { platform: 'windows' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
