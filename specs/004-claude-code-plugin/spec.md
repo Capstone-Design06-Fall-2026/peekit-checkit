@@ -164,7 +164,7 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 - **SC-001**: 설치한 매니페스트 그대로 띄운 서버에 훅 이벤트가 도달한다(`test_hooks_from_installed_manifest_reach_the_plugin_server`).
 - **SC-002**: 훅 처리 오류가 난 Edit/Write/NotebookEdit/Bash/PowerShell/외부 MCP 호출은 한 번도 통과하지 않는다. 검증 서버가 답하지 못할 때 Edit/Write/NotebookEdit은 통과하지 않고 Bash/PowerShell/외부 MCP 호출은 막히지 않는다(`test_hooks_manifest_blocks_only_file_edits_on_failure`).
-- **SC-003**: `tests/peekit.test.tsx`와 `tests/test_ui_core.py`가 통과한다.
+- **SC-003**: `tests/peekit.test.tsx`(`claude plugin test .`)와 `tests/test_ui_core.py`가 통과한다. 윈도우가 아닌 호스트(리눅스, WSL)에서도 같다.
 
 ## Assumptions
 
@@ -180,4 +180,4 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 - **모든 셸 명령과 MCP 호출에 훅이 실행됨**: PreToolUse와 PostToolUse 대상에 `Bash|PowerShell|mcp__.*`가 있어서, 사용하기가 꺼져 있거나 계약이 없어도 셸 명령과 MCP 호출마다 `peekit_hook`이 앞뒤로 한 번씩 불린다. 이때 내부 LLM은 부르지 않는다.
 - **`NotebookEdit` 뒤의 계획**: 훅은 `NotebookEdit`이 쓴 내용을 받지 않아 쓰기 기록을 남기지 못한다. 그 노트북에 작업과 연결된 계획이 있으면 수정 뒤 다음 수정이나 작업 완료로 닫히지 않고 BLOCK으로 남는다(002 Edge Cases). 계획을 다시 저장하거나 작업을 지우면 풀린다.
 - **훅 어댑터의 위치**: `runtime/host.py`는 Claude Code 전용인데 배포 패키지(`peekit_checkit/runtime/`) 안에 있다. 다른 에이전트용 어댑터를 더할 때 위치를 정해야 한다(constitution II).
-- **CLI 테스트 실행**: `tests/peekit.test.tsx`는 `claude-code/testing` 러너가 필요하고 `uv run pytest`나 CI에서는 돌지 않는다.
+- **CLI 테스트 실행**: `tests/peekit.test.tsx`는 `claude-code/testing` 러너(`claude plugin test .`)가 필요하고 `uv run pytest`나 CI에서는 돌지 않는다. 화면을 바꾸고 이 테스트를 맞추지 않아도 CI는 통과한다(0.7.4까지 리눅스 호스트에서 44개 중 12개 실패).
