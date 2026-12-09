@@ -45,6 +45,7 @@ Claude가 파일 수정 도구(`Edit`, `Write`, `NotebookEdit`)를 부르면 Pre
 5. **Given** 사용하기가 꺼짐, **When** 어떤 이벤트든, **Then** 빈 출력이다.
 6. **Given** 파일 수정(`Edit`, `Write`, `NotebookEdit`)이 끝남, **When** PostToolUse/PostToolUseFailure, **Then** 서버의 `finish_write`(002 US2)에 성공 여부와 쓴 내용을 넘기고 예약을 정리한다. 쓴 내용은 `Write`의 `content`나 `Edit`의 원본에 바꾼 글을 적용한 결과다. `NotebookEdit`과 사용자가 고친 수정은 내용을 넘기지 않는다. 연결된 작업이 없는 계획은 성공하면 닫힌다(002 FR-011).
 7. **Given** 셸 명령이나 외부 MCP 도구가 실행 직전 검사를 통과한 뒤 끝남, **When** PostToolUse, **Then** 서버의 `finish_action`에 성공을 넘겨 그 호출의 대상으로 고른 계약을 대기에서 해제한다(002 US7). `interrupted: true`인 셸 결과와 PostToolUseFailure는 실패로 넘겨 해제하지 않는다.
+8. **Given** 검증 서버가 답하지 못함(띄우지 못함, 종료, 연결 실패, 시간 초과), **When** PreToolUse, **Then** 파일 수정(`Edit`, `Write`, `NotebookEdit`)은 Claude Code가 막고(`onFailure: block`), 셸 명령과 외부 MCP 도구는 막지 않는다. 그동안 도구 계약은 검사하지 않는다.
 
 ---
 
@@ -137,10 +138,10 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 
 ### Functional Requirements
 
-- **FR-001**: 훅은 `mcp_tool` 훅으로 서버 `plugin:peekit:peekit`의 `peekit_hook`을 불러야 한다(Claude Code 2.1.118 이상). 이벤트마다 인터프리터를 띄우지 않는다.
+- **FR-001**: 훅은 `mcp_tool` 훅으로 서버 `plugin:peekit:peekit`의 `peekit_hook`을 불러야 한다(Claude Code 2.1.328 이상. FR-004의 `onFailure`가 이 버전부터 동작한다). 이벤트마다 인터프리터를 띄우지 않는다.
 - **FR-002**: `peekit_hook`은 UI visibility가 `["app"]`이라 모델에게 보이지 않아야 한다.
-- **FR-003**: 훅 대상은 UserPromptSubmit, PostToolUse(`Read|TaskCreate|TaskUpdate|Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*`), PreToolUse(`Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*`), PostToolUseFailure(`Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*`)다. `NotebookEdit`은 `notebook_path`를 수정 대상 경로로 쓴다.
-- **FR-004**: PreToolUse의 처리 실패는 수정이나 실행을 거부해야 한다(fail-safe). `host.answer()`와 `peekit_hook` 진입부는 `OutsideWorkspace` 외 모든 `Exception`을 거부로 변환하고, `hooks/hooks.json`의 `PreToolUse`에는 `"onFailure": "block"`을 두어 MCP 서버 미기동·종료·시간 초과 때도 Claude Code가 실행을 차단하게 한다. 비차단 이벤트에는 `"onFailure": "block"`을 두지 않는다.
+- **FR-003**: 훅 대상은 UserPromptSubmit, PostToolUse(`Read|TaskCreate|TaskUpdate|Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*`), PreToolUse(`Edit|Write|NotebookEdit` 묶음과 `Bash|PowerShell|mcp__.*` 묶음), PostToolUseFailure(`Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*`)다. `NotebookEdit`은 `notebook_path`를 수정 대상 경로로 쓴다.
+- **FR-004**: PreToolUse의 처리 실패는 수정이나 실행을 거부해야 한다(fail-safe). `host.answer()`와 `peekit_hook` 진입부는 `OutsideWorkspace` 외 모든 `Exception`을 거부로 변환한다. 검증 서버가 답하지 못할 때(띄우지 못함, 종료, 연결 실패, 시간 초과)는 파일 수정만 막는다. `hooks/hooks.json`의 PreToolUse는 두 묶음으로 나눠 `Edit|Write|NotebookEdit` 묶음에만 `"onFailure": "block"`을 두고 `Bash|PowerShell|mcp__.*` 묶음에는 두지 않는다. 셸과 다른 MCP 도구까지 막으면 피킷을 켜지 않은 세션도 일을 못 하고, Claude Code는 실패한 플러그인 서버에 15분 동안 새 세션도 연결하지 않기 때문이다. 그동안 도구 계약은 검사하지 않는다. 비차단 이벤트에는 `"onFailure"`를 두지 않는다.
 - **FR-005**: 훅이 모델에게 전달하는 맥락과 거부 사유는 판정 코드, 개수, 안내 글, 그리고 엔진이 정한 거부 문구(`WriteDeniedError`의 고정 문구와 한 줄 대상 경로, `SchemaVersionError`의 재시작 안내)만 포함하고 파일 내용, 외부 소스 값, 일반 예외 원문은 포함하지 않아야 한다.
 - **FR-006**: UI는 MCP 서버의 `peekit_status`, `peekit_set_mode`, `peekit_action`(연습은 `peekit_practice`)만 부르고, 판정 규칙을 갖지 않아야 한다.
 - **FR-007**: 연결할 때 서버의 UI 계약 번호가 `CONTRACT`(1)와 다르거나 `modeScope`가 `"session"`이 아니면, 상태를 그리지 않고(연결됨을 보이지 않고) 연결 오류로 표시하며 다시 시도하지 않아야 한다. 연결된 뒤 상태 읽기에서 그런 상태가 오면 상태 읽기를 멈추고 같게 한다.
@@ -161,16 +162,17 @@ MCP 서버는 사용자의 말과 세션의 읽기를 볼 수 없다. 훅이 그
 ### Measurable Outcomes
 
 - **SC-001**: 설치한 매니페스트 그대로 띄운 서버에 훅 이벤트가 도달한다(`test_hooks_from_installed_manifest_reach_the_plugin_server`).
-- **SC-002**: 훅 처리 오류가 난 Edit/Write/NotebookEdit/Bash/PowerShell/외부 MCP 호출은 한 번도 통과하지 않는다.
+- **SC-002**: 훅 처리 오류가 난 Edit/Write/NotebookEdit/Bash/PowerShell/외부 MCP 호출은 한 번도 통과하지 않는다. 검증 서버가 답하지 못할 때 Edit/Write/NotebookEdit은 통과하지 않고 Bash/PowerShell/외부 MCP 호출은 막히지 않는다(`test_hooks_manifest_blocks_only_file_edits_on_failure`).
 - **SC-003**: `tests/peekit.test.tsx`와 `tests/test_ui_core.py`가 통과한다.
 
 ## Assumptions
 
-- 사용자는 Claude Code 2.1.118 이상과 uv를 쓴다.
+- 사용자는 Claude Code 2.1.328 이상과 uv를 쓴다. 그보다 낮은 버전은 `onFailure`를 몰라서 검증 서버가 답하지 못할 때 파일 수정도 막지 않는다.
 - 훅의 `tool_response` 형식은 Claude Code가 정한다. MCP 도구의 PostToolUse 형식은 여러 모양을 받도록 방어한다.
 
 ## 알려진 불일치
 
+- **서버 장애 때 꺼진 세션**: 검증 서버가 답하지 못하면 피킷을 켜지 않은 세션의 파일 수정도 막힌다(US1 5번과 다름). `hooks.json`의 `onFailure`는 세션의 켬/끔을 모른다.
 - **없는 문서 참조**: `hooks/contract.ts`, `register.tsx`, `types/index.d.ts`, `fake_core.py`가 "CONTRACT.md"를 약속 원문으로 가리키지만 레포에 없다. 이 spec의 CoreStatus가 지금의 약속이다.
 - **연습 도구**: UI의 `TOOLS.practice`(`peekit_practice`)는 가짜 서버에만 있고 실제 서버(002)에는 없다. 실제 서버의 상태는 `practice: false`다.
 - **모든 셸 명령과 MCP 호출에 훅이 실행됨**: PreToolUse와 PostToolUse 대상에 `Bash|PowerShell|mcp__.*`가 있어서, 사용하기가 꺼져 있거나 계약이 없어도 셸 명령과 MCP 호출마다 `peekit_hook`이 앞뒤로 한 번씩 불린다. 이때 내부 LLM은 부르지 않는다.
