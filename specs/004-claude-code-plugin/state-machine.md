@@ -103,6 +103,7 @@ E2 때문에 끝난 M의 비동기 일이 다음 M과 겹칠 수 있다. 그래�
 | 아무 | 메시지 때 대기 항목이 있음(가장 강한 판정 r) | `SHOWN(r)` |
 | 아무 | `peekit_action("check")`에 대기 항목이 있음 | `SHOWN(가장 강한 판정)` |
 | `SHOWN(r)` | r의 대상 수정이 성공함 | `NONE` |
+| `SHOWN(r)` | 사용자가 r의 "이 행동 지우기"를 눌러 그 항목을 지움(002 FR-018) | `NONE` |
 | 아무 | 메시지 때 대기 항목이 없음 | `NONE` |
 | 아무 | `peekit_action("check")`에 대기 항목이 없음 | `NONE` |
 | 아무 | 세션 ID가 바뀜(2, `/clear`, `/resume`) | `NONE` |

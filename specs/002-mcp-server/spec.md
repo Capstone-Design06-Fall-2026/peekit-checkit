@@ -83,11 +83,11 @@ revision을 돌려준다.
 ### User Story 4 - 다음 세션에서 이어 받는다 (Priority: P2)
 
 계획과 상태는 작업 폴더 밖의 사용자 상태 폴더에 남는다. 새 세션의 첫 프롬프트나 `peekit_status(include_pending)`,
-`peekit_action("check")`로 대기 중인 수정과 그 판정을 다시 본다.
+`peekit_action("check")`로 대기 중인 수정과 그 판정을 다시 본다. 필요 없어진 항목은 사용자가 패널의 "이 행동 지우기"로 지운다(FR-018).
 
 **Why this priority**: 계획과 실행 사이에 세션이 바뀌는 것이 이 문제의 전형적인 상황이다.
 
-**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_plain_tasks_and_host_edits_without_field_metadata`, `test_native_completion_needs_matching_write_and_task`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_plain_tasks_and_host_edits_without_field_metadata`, `test_native_completion_needs_matching_write_and_task`, `test_user_drops_only_the_saved_action_the_panel_shows`
 
 **Acceptance Scenarios**:
 
@@ -96,6 +96,7 @@ revision을 돌려준다.
 3. **Given** 일반 작업(TaskCreate)과 연결된 계획, **When** 작업이 completed이고 그 revision의 기록된 쓰기 버전과 지금 파일이 같으면, **Then** 계획을 닫는다. 작업 상태만으로는 닫지 않는다.
 4. **Given** 근거가 아직 연결되지 않은 작업, **When** 이어 받으면, **Then** "근거가 아직 연결되지 않았습니다" BLOCK으로 보인다. 그 작업을 만든 세션의 마지막 활동 뒤 24시간(FR-017)이 지나면 세션 정리와 함께 지운다.
 5. **Given** 예전 형식(스키마 5 이전)의 대기 계획, **When** 열면, **Then** "peekit_save_plan으로 다시 등록해 주세요" BLOCK이다.
+6. **Given** 화면에 보인 대기 항목(파일 계획, 재등록 필요 대상, 도구 계약, 근거 미연결 작업), **When** 사용자가 패널의 "이 행동 지우기"를 누르면, **Then** 그 항목만 대기에서 빼고 표시 판정을 비운다. 누르는 사이 표시 판정이 바뀌었거나, 보인 뒤 revision이 바뀌었거나, 이미 끝난 항목이면 아무것도 지우지 않고 다시 확인하라고 알린다(FR-018).
 
 ---
 
@@ -115,7 +116,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세�
 3. **Given** 상태 DB를 읽을 수 없음, **When** `peekit_set_mode(false)`, **Then** 그래도 끌 수 있다.
 5. **Given** 켜진 세션, **When** 같은 세션 ID로 서버가 다시 뜨면(세션 도중 다시 연결, `/clear` 뒤, 하루 안의 `claude --resume`), **Then** 켜진 상태로 시작한다. 끈 세션이면 꺼진 상태로 시작한다.
 6. **Given** 꺼진 세션 A, **When** 같은 서버가 켜진 세션 B의 ID를 받아 켜지면, **Then** A에는 표시를 남기지 않는다.
-7. **Given** 켜지거나 꺼진 세션, **When** 모델이 `peekit_set_mode`나 `peekit_hook`을 부르면, **Then** PreToolUse 훅이 실행 전에 거부하고 사용하기는 그대로다. 피킷 UI의 호출은 같은 훅을 거치지만 통과한다(004 US1 9번).
+7. **Given** 켜지거나 꺼진 세션, **When** 모델이 `peekit_set_mode`, `peekit_action`, `peekit_hook`을 부르면, **Then** PreToolUse 훅이 실행 전에 거부하고 사용하기는 그대로다. 피킷 UI의 호출은 같은 훅을 거치지만 통과한다(004 US1 9번).
 
 ---
 
@@ -165,7 +166,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세�
 
 ### Functional Requirements
 
-- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 범용 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_save_contract`이고(`peekit_set_mode`는 피킷 UI가 부르는 사용자 스위치라 모델의 호출은 훅이 거부한다, US5), 서버 안내문(`instructions`)은 계획 저장과 계약 저장만 안내한다. 훅 전용 도구 `peekit_hook`은 모델에게 보이지 않는다(004).
+- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 범용 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_save_contract`이고(`peekit_set_mode`와 `peekit_action`은 피킷 UI가 부르는 사용자 조작이라 모델의 호출은 훅이 거부한다, US4·US5), 서버 안내문(`instructions`)은 계획 저장과 계약 저장만 안내한다. 훅 전용 도구 `peekit_hook`은 모델에게 보이지 않는다(004).
 - **FR-002**: `peekit_save_plan`은 근거를 읽어 전처리하고, 실패해도 계획을 저장해 그 대상의 수정을 BLOCK해야 한다. `sources`는 에이전트가 지정한 근거라서, 규칙이 하나도 없는 근거는 통째로 감시한다(001 FR-014). 그 경고는 `warnings`로 돌려준다.
 - **FR-003**: 수정 대상은 작업 폴더 안의 파일만 받고, 외부 주소는 거부해야 한다.
 - **FR-004**: 수정 직전 검사는 대상 파일의 기준선과 엔진 판정을 함께 보고, 가장 센 판정을 내야 한다.
@@ -175,13 +176,14 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세�
 - **FR-008**: Claude Code 세션마다 명시적으로 켜야 동작한다. 켜진 동안 서버는 받은 세션 ID와 켤 때의 세션 ID에 사용자 상태 폴더의 `sessions/<세션 ID>` 표시를 남기고(꺼진 동안 지나간 ID에는 남기지 않음), 같은 세션 ID로 다시 뜬 서버는 하루 안의 표시를 보고 켜진 상태로 시작한다. 끄면 그 서버가 남긴 표시를 모두 지운다. 끄기는 DB 없이도 되어야 한다. 세부 규칙은 [세션 사용하기 계약](contracts/session-mode.md)과 [상태 머신](../004-claude-code-plugin/state-machine.md) 2절에 있다.
 - **FR-009**: 작업 상태 DB는 스키마 버전(현재 6)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다. 새 테이블이나 기본값이 있는 열 추가 같은 하위 호환 변경은 스키마 버전을 올리지 않고, 이전 버전과 호환되지 않는 구조 변경일 때만 올린다. 현재 서버보다 높은 스키마를 만나면 `SchemaVersionError`로 세션 재시작을 안내한다.
 - **FR-010**: `include_pending` 없이 부른 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 하고, 사용하기가 세션 단위임을 `modeScope: "session"`으로 알린다. 부를 때마다 지금 세션 ID의 통로 파일이 없으면 다시 쓴다.
-- **FR-011**: 계획은 그 수정이 끝나면 대기에서 해제해야 한다. 끝남으로 보는 경우는 호출자가 완료를 알린 수정, 연결된 작업이 없는 계획의 성공한 수정, 연결된 작업이 completed이고 그 revision의 쓰기 기록과 지금 파일이 같은 경우, 연결된 작업이 deleted인 경우다. 도구 계약은 실행 직전 검사에서 그 대상으로 고른 호출이 성공으로 끝나거나(검사 때의 revision 그대로일 때만), 연결된 작업이 completed/deleted가 되면 해제해야 한다. 끝남을 확인할 수 없으면 해제하지 않는다.
+- **FR-011**: 계획은 그 수정이 끝나면 대기에서 해제해야 한다. 끝남으로 보는 경우는 호출자가 완료를 알린 수정, 연결된 작업이 없는 계획의 성공한 수정, 연결된 작업이 completed이고 그 revision의 쓰기 기록과 지금 파일이 같은 경우, 연결된 작업이 deleted인 경우다. 도구 계약은 실행 직전 검사에서 그 대상으로 고른 호출이 성공으로 끝나거나(검사 때의 revision 그대로일 때만), 연결된 작업이 completed/deleted가 되면 해제해야 한다. 끝남을 확인할 수 없으면 해제하지 않는다. 단, 사용자가 패널에서 지운 항목(US4 6번)은 바로 해제한다.
 - **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다.
 - **FR-017**: 세션별 읽기 기록(`reads`), 사용자 요청 기록(`settings`의 `request:<세션>`), 작업(`tasks`, 근거 미연결 작업 포함)은 서브에이전트를 포함해 마지막 활동 시각(`session_activity`)을 기록하고, 24시간(`SESSION_TTL`) 동안 활동이 없으면 자동으로 정리해야 한다(서버 시작 시와 세션 기록 시 1시간 간격). 작업 번호는 세션마다 따로라서 끝난 세션의 작업은 다른 세션이 끝내거나 지울 수 없다. 정리는 대기 계획, 도구 계약, 재등록 필요 대상을 삭제하지 않는다. 작업이 지워진 계획은 연결된 작업이 없는 계획처럼 다음 성공한 수정에서 닫히고(FR-011), 작업에 연결된 도구 계약은 대기로 남는다. 정리는 상태 DB가 없는 작업 폴더에 빈 DB를 새로 생성하지 않아야 한다. 기존 스키마 6 DB의 `prompt:*` 잔재는 즉시 삭제하고 미추적 기존 세션 기록(작업 포함)에는 정리 시점 기준의 보관 기한을 부여한다.
 - **FR-013**: `peekit_save_contract`는 행동 대상마다 계약 목록과 기준선을 저장하고, 대기 중인 계약은 대상마다 하나다.
 - **FR-014**: 셸 명령이나 외부 MCP 도구의 실행 직전 검사는 그 호출에 해당하는 대기 계약만 검사하고, 해당 여부를 정하지 못하면 모든 대기 계약을 검사해야 한다. 위반이 있으면 BLOCK이다.
-- **FR-015**: 화면에 보일 판정(`peekit_status`의 `verdict`)은 이 세션의 훅 거부, 메시지 때의 재판정, `peekit_action("check")`에서 나온 것만이다. 그 대상의 수정이 성공하거나, 메시지 때 대기 항목이 없거나, `check`에 대기 항목이 없거나, 훅의 세션 ID가 바뀌면(`/clear`, `/resume`) 지운다. 저장하지 않으므로 세션을 넘어 남지 않는다.
+- **FR-015**: 화면에 보일 판정(`peekit_status`의 `verdict`)은 이 세션의 훅 거부, 메시지 때의 재판정, `peekit_action("check")`에서 나온 것만이다. 그 대상의 수정이 성공하거나, 메시지 때 대기 항목이 없거나, `check`에 대기 항목이 없거나, 사용자가 보인 항목을 지우거나(FR-018), 훅의 세션 ID가 바뀌면(`/clear`, `/resume`) 지운다. 저장하지 않으므로 세션을 넘어 남지 않는다.
 - **FR-016**: 서버 정보의 버전은 설치된 패키지 버전이어야 한다.
+- **FR-018**: 켠 세션의 상태 `actions`는 `check`(작업 근거 확인)를 주고, 표시 판정이 있으면 그 판정의 표시 번호를 담은 `drop:<번호>`(이 행동 지우기)를 더한다. `drop`은 그 번호의 판정이 아직 표시 중이고 그 대상과 revision이 지금 대기 항목과 같을 때만 그 항목을 대기에서 빼고, 아니면 아무것도 지우지 않는다. 파일 계획은 재등록 필요 표시와 함께 빼고, 근거 미연결 작업은 그 작업을 만든 세션의 것만 지운다. 모델은 이 동작을 부를 수 없다(FR-001).
 
 ### Key Entities
 
