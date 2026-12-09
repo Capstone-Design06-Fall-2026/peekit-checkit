@@ -5,6 +5,7 @@ peekit_hook tool, which answers with answer() below. No separate interpreter sta
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -30,6 +31,15 @@ SERVERS = ("mcp__plugin_peekit_peekit__", "mcp__peekit__")
 READ_SOURCE_TOOLS = {server + "peekit_read_source" for server in SERVERS}
 SAVE_TOOLS = {server + name for server in SERVERS
               for name in ("peekit_save_plan", "peekit_save_contract")}
+# The person turns PeekIt on and off (/peekit, the panel, the desktop pet). A model call to these tools is never a way
+# past a verdict, whether PeekIt is on or off. The UI's own $.mcp.call passes the same hooks, so the call id tells
+# them apart: a model's call carries the API's tool-use id (toolu_01..., toolu_bdrk_01..., toolu_vrtx_01...), the UI's
+# carries toolu_plugin_... (Claude Code 2.1.340). Only the model's form is denied: an unknown id lets the call through
+# as before rather than locking the person out of their own switch.
+USER_ONLY_TOOLS = {server + name for server in SERVERS for name in ("peekit_set_mode", "peekit_hook")}
+MODEL_CALL = re.compile(r"toolu_(?:(?:bdrk|vrtx)_)?01")
+USER_ONLY = ("Only the user turns PeekIt on or off (/peekit on, /peekit off). Do not call peekit_set_mode or "
+             "peekit_hook; if PeekIt is in the way, tell the user why and let them decide.")
 LOOKUP = ("For saved targets and changed field locations, call peekit_status with include_pending=true. "
           "Read the relevant source with the normal Read tool (peekit_read_source for an external uri) before retrying.")
 
@@ -127,9 +137,12 @@ def written_text(tool, response):
 
 
 def handle(work: Workspace, data: dict, llm=None):
+    event = data["hook_event_name"]
+    if (event == "PreToolUse" and data.get("tool_name") in USER_ONLY_TOOLS
+            and MODEL_CALL.match(str(data.get("tool_use_id") or ""))):
+        return deny(USER_ONLY)
     if not work.enabled():
         return {}
-    event = data["hook_event_name"]
     session = data["session_id"]
     if data.get("agent_id"):
         session += "/" + data["agent_id"]

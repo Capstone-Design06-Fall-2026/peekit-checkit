@@ -170,7 +170,7 @@ def create_server(root: str | Path, channel: LocalChannel | None = None, *, llm:
 
     @tool
     def peekit_set_mode(on: bool) -> str:
-        """Enable or disable PeekIt for this session."""
+        """The user's on/off switch for PeekIt in this session (/peekit on, /peekit off). Do not call it; a model call is denied."""
         work.set_enabled(on)
         return status()
 
