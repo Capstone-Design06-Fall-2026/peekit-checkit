@@ -14,13 +14,15 @@ export function pushStatus($: any, core: CoreView): void {
   if (core.link === 'connecting') return $.ui.status(T.status.connecting)
   if (core.link === 'error') return $.ui.status(T.status.error)
   if (core.link !== 'on' || !s) return $.ui.status(T.status.off)
+  // 연습 데이터로 그리는 동안은 실제 감시나 실제 절약으로 읽히지 않게 앞에 연습을 붙인다 (spec 004 FR-012)
+  const lead = s.practice ? `${T.practice.tag}  ·  ` : ''
   if (s.verdict) {
     const saved = s.savings.tokens ? `  ·  ${T.save.short(comma(s.savings.tokens))}` : ''
-    return $.ui.status(`${s.verdict.code}  ${s.verdict.title}${saved}`)
+    return $.ui.status(`${lead}${s.verdict.code}  ${s.verdict.title}${saved}`)
   }
-  if (s.mode === 'checking') return $.ui.status(`${T.status.checking}`)
-  if (s.mode === 'watching') return $.ui.status(`${T.status.watching}`)
-  return $.ui.status(`${T.status.resting}`)
+  if (s.mode === 'checking') return $.ui.status(`${lead}${T.status.checking}`)
+  if (s.mode === 'watching') return $.ui.status(`${lead}${T.status.watching}`)
+  return $.ui.status(`${lead}${T.status.resting}`)
 }
 
 // ---------- 메뉴와 패널 ----------

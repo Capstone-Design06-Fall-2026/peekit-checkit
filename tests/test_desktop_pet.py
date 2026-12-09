@@ -13,9 +13,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parent.parent / "desktop" / "peekit_pet.pyw"
+SCRIPT =Path(__file__).resolve().parent.parent / "desktop" / "peekit_pet.pyw"
 
 
 def load():
@@ -479,6 +480,36 @@ class AnnounceAndRequestTest(unittest.TestCase):
         self.assertEqual(pet.request_next(req, {"handled": "r1"}, now + 1000), "drop")
         self.assertEqual(pet.request_next(req, {}, now + pet.REQUEST_MS), "drop")
         self.assertEqual(pet.request_next(None, {}, now), "keep")
+
+    def test_practice_savings_are_marked(self):
+        """미리 보기나 가짜 서버의 숫자(창 상태 practice 참)에만 (연습)을 붙인다(004 FR-012)."""
+        said = "5,391 토큰을 절약했어요!"
+        self.assertEqual(pet.savings_said(said, {"practice": True}), f"{said} (연습)")
+        for state in ({"practice": False}, {}, None, {"practice": "true"}):
+            self.assertEqual(pet.savings_said(said, state), said)
+
+        def view(state, bubble=None):
+            """창 없이 Pet의 말풍선 메서드만 쓰는 대역."""
+            v = SimpleNamespace(bubble=bubble, state=state, last_verdict="", last_tokens=0, last_usd=0.0,
+                                first_poll=False, said="", coin_text="", bubble_until=0)
+            for name in ("online", "watching", "saved_tokens", "saved_usd", "show"):
+                setattr(v, name, getattr(pet.Pet, name).__get__(v))
+            return v
+
+        # 판정 알림: 새 판정이 오면 아낀 토큰을 말한다
+        for practice, tail in ((True, " (연습)"), (False, "")):
+            v = view({"mode": "watching", "line": "그 부분만 다시 짤게요", "practice": practice,
+                      "verdict": {"code": "REPLAN", "title": "일부만 다시 짤게요"}, "savings": {"tokens": 5391, "usd": 0.021564}})
+            pet.Pet.after_poll(v)
+            self.assertEqual(v.said, f"REPLAN  일부만 다시 짤게요\n5,391 토큰을 절약했어요!{tail}")
+            self.assertEqual(v.coin_text, "+$0.022")
+        # 사용 중 말풍선(피킷을 누름): 대상 줄 아래의 절약 문장에 붙는다
+        v = view({"line": "사용 중이에요", "savings": {"tokens": 5391}, "practice": True}, bubble="on")
+        self.assertEqual(pet.Pet.text(v), "사용 중이에요\n지금까지 5,391 토큰을 절약했어요 (연습)")
+        v.state = {**v.state, "practice": False}
+        self.assertEqual(pet.Pet.text(v), "사용 중이에요\n지금까지 5,391 토큰을 절약했어요")
+        v.state = {"line": "사용 중이에요", "savings": {"tokens": 0}, "practice": True}
+        self.assertEqual(pet.Pet.text(v), "사용 중이에요")
 
 
 class CloseTest(unittest.TestCase):

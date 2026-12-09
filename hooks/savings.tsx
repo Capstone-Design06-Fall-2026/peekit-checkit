@@ -3,7 +3,7 @@
 import type { CoreView } from '../types'
 import { closeAll } from './actions'
 import { T } from './copy'
-import { comma, usdText } from './format'
+import { comma, markPractice, usdText } from './format'
 import { BADGE_BG, BADGE_FG, BLACK, COIN, GAUGE_SAVED, GAUGE_USED, PAPER_TONE } from './theme'
 import type { Tone } from './theme'
 import { bubble, m2, say } from './widgets'
@@ -14,7 +14,7 @@ export function savingsBlock(els: any, st: any, tone: Tone): any[] {
   const checks = sv.checks ?? 0
   if (!checks || sv.tokens === null) return [say(els, T.save.empty, { dimColor: true }, tone)]
   const rows: any[] = [
-    say(els, T.save.hero(comma(sv.tokens)), { bold: true, size: 'heading' }, tone),
+    say(els, markPractice(T.save.hero(comma(sv.tokens)), st.practice), { bold: true, size: 'heading' }, tone),
     say(els, T.save.more(comma(sv.tokens), sv.usd !== undefined ? usdText(sv.usd) : ''), {}, tone),
   ]
   const full = sv.full ?? 0
@@ -69,7 +69,7 @@ export function savingsBox(els: any, $: any, core: CoreView): any {
   const sv = st?.savings
   if (st && sv && sv.checks && sv.tokens !== null) {
     const avg = Math.round(sv.tokens / sv.checks)
-    rows.push(say(els, T.save.hero(comma(sv.tokens)), { bold: true }))
+    rows.push(say(els, markPractice(T.save.hero(comma(sv.tokens)), st.practice), { bold: true }))
     rows.push(say(els, T.save.more(comma(sv.tokens), sv.usd !== undefined ? usdText(sv.usd) : '')))
     if (sv.usd !== undefined) rows.splice(1, 0, coinLine(els, usdText(sv.usd)))
     if (sv.full) rows.push(gaugeText(els, sv.peek ?? 0, sv.tokens, PAPER_TONE))

@@ -268,8 +268,9 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
   await pane.press({ key: 'close' })
   const bubble = await said(pane)
   expect(bubble).toContain('그 부분만 다시 짤게요')
-  // 판정 한 번 = 확인 한 번: 전부 다시 읽기 5,489 대 피킷 98 (모의 실험 평균)
-  expect(bubble).toContain('5,391 토큰을 절약했어요!')
+  // 판정 한 번 = 확인 한 번: 전부 다시 읽기 5,489 대 피킷 98 (모의 실험 평균).
+  // 연습 데이터의 숫자라서 (연습)을 붙인다 (spec 004 FR-012)
+  expect(bubble).toContain('5,391 토큰을 절약했어요! (연습)')
   expect(bubble).toContain('+$0.022')
   // 근거 줄(모의 실험, 확인 횟수, 단가)은 화면에 그리지 않는다 (min: 실제 제품처럼)
   expect(bubble).not.toContain('모의 실험')
@@ -280,7 +281,7 @@ test('연결 실패를 표시하고 직접 선택한 경우에만 미리 보기�
   // 금화 배지가 말풍선 그림 한 장 안에 들어 있고, 가짜 한도 게이지는 그리지 않는다 (013 US3)
   const pics: string[] = (await pane.findAll({ type: 'Svg' })).map((e: any) => e.props.alt)
   const screen = pics.find(a => a.includes('더 쓸 수 있어요')) ?? ''
-  expect(screen).toContain('5,391 토큰을 절약했어요! · +$0.022')
+  expect(screen).toContain('5,391 토큰을 절약했어요! (연습) · +$0.022')
   expect(screen).toContain('앞으로 5,391 토큰을 더 쓸 수 있어요')
   expect(screen).not.toContain('한도')
   expect(screen).not.toContain('만큼')
@@ -347,17 +348,24 @@ function fakeLateServer(on: any, refuse: number, contract = CONTRACT, modeScope:
     return { value: seen.tries <= refuse ? { isConnected: false, reason: 'pending' } : { isConnected: true, server: 'plugin:peekit:peekit' } }
   })
   const calls: string[] = []
+  // 테스트가 서버 상태의 값을 바꿔 줄 때 쓴다 (예: 실제 서버처럼 practice: false)
+  const serve: Record<string, unknown> = {}
   on('mcp.call', (_: unknown, e: any) => {
     calls.push(e.tool)
     const body = modeScope === null ? { ...STATUS, contract, modeScope: undefined } : { ...STATUS, contract, modeScope }
-    return { value: { content: [{ type: 'text', text: JSON.stringify(body) }], isError: false } }
+    return { value: { content: [{ type: 'text', text: JSON.stringify({ ...body, ...serve }) }], isError: false } }
   })
-  on('ui.status', () => ({ value: undefined }))
+  // 상태 줄에 쓴 글을 차례로 남긴다
+  const statuses: (string | undefined)[] = []
+  on('ui.status', (_: unknown, e: any) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
   on('command.register', () => ({ value: { command: 'peekit' } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('session.surfaces', () => ({ value: [] }))
   on('session.id', () => ({ value: 'sess-late' }))
-  return { clock, seen, calls }
+  return { clock, seen, calls, serve, statuses }
 }
 
 test('연결 재시도: 서버가 늦게 떠도 연결 명령 없이 저절로 연결됨', async ($, on) => {
@@ -447,6 +455,179 @@ test('연결 재시도: 세션이 끝나면 다시 시도하지 않음', async (
   await d.clock.advance(120000)
   expect(d.seen.tries).toBe(2)
 })
+
+// 사람이 /peekit <인자>를 친 것처럼 부른다. origin과 presentation은 엔진이 찍으므로 테스트는 명령과 인자만 준다
+function command($: any, args: string): Promise<unknown> {
+  return $.command.run({ command: 'peekit', args })
+}
+
+// 연습(미리 보기): 재시도 타이머가 실제로 돌게 두고(mock.clock), 연습 화면이 남는지 본다 (spec 004 US5, 상태 머신 4절 PRACTICE)
+test('연습: 서버가 죽은 채 미리 보기를 열면 1분이 지나도 다시 연결하지 않고 고른 장면이 남음', async ($, on) => {
+  // 한 번 연결한 적이 있어 실패하면 2초 뒤 다시 연결하는 상태. 서버는 끝까지 뜨지 않는다
+  const d = fakeLateServer(on, 1000)
+  const tails: (string | undefined)[] = []
+  on('ui.render', { component: 'PromptHint' }, (_: unknown, e: any, next: any) => {
+    tails.push(e.props.tail)
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(d.seen.tries).toBe(1)
+  await command($, '연습')
+  await ui.press({ key: 'scene-block' })
+  await ui.press({ key: 'close' })
+  // 미리 보기 전에 걸린 2초 재시도도, 그 뒤 1분 동안의 재시도도 돌지 않는다
+  await d.clock.advance(60000)
+  expect(d.seen.tries).toBe(1)
+  expect(await ui.find({ type: 'Text', text: /멈췄어요/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '5,391 토큰을 절약했어요! (연습)' })).toBeTruthy()
+  // 상태 줄과 입력창 아래 힌트도 연습으로 읽힌다
+  expect(d.statuses.at(-1)).toBe('연습  ·  BLOCK  멈췄어요  ·  5,391 토큰 절약')
+  const hint = await $.ui.mount({ plugin: 'peekit', component: 'PromptHint', surface: 'terminal', props: { isDraft: false, isWorking: false, hint: '? for shortcuts' } } as any)
+  expect(tails.at(-1)).toBe('피킷 BLOCK (연습)')
+  await hint.unmount()
+  // 메뉴에는 실제 서버로 돌아가는 연습 끝내기가 있다
+  await ui.press({ key: 'menu' })
+  expect(await ui.find({ type: 'Button', key: 'endPractice' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('연습: 연습 끝내기는 연습 데이터를 버리고 실제 서버에 연결하고, 실패하면 다시 시도가 다시 돎', async ($, on) => {
+  // 세 번째 시도부터 서버가 뜬다: 세션 시작(1)과 연습 끝내기(2)는 실패하고, 그 뒤 재시도(3)에서 이어진다
+  const d = fakeLateServer(on, 2)
+  d.serve.practice = false
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await command($, '연습')
+  await ui.press({ key: 'scene-replan' })
+  await ui.press({ key: 'close' })
+  await ui.press({ key: 'menu' })
+  await ui.press({ key: 'endPractice' })
+  expect(d.seen.tries).toBe(2)
+  expect(d.statuses.at(-1)).toBe('연결 끊김')
+  expect(await ui.find({ type: 'Text', text: /\(연습\)/ })).toBeFalsy()
+  // 연습이 끝났으니 재시도가 다시 돌고, 서버가 뜨면 실제 상태로 이어진다
+  await d.clock.advance(2000)
+  expect(d.seen.tries).toBe(3)
+  expect(d.statuses.at(-1)).toBe('쉬는 중')
+  await ui.press({ key: 'close' })
+  expect(await ui.find({ type: 'Button', key: 'use' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'endPractice' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('연습: 미리 보기 중 사람이 연결을 누르면 연습 데이터를 버리고 연결함', async ($, on) => {
+  const d = fakeLateServer(on, 1)
+  d.serve.practice = false
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await command($, '연습')
+  await ui.press({ key: 'scene-keep' })
+  await ui.press({ key: 'close' })
+  await command($, '연결')
+  for (let i = 0; i < 50 && d.seen.tries < 2; i++) await settle()
+  await d.clock.settle()
+  expect(d.seen.tries).toBe(2)
+  expect(d.statuses.at(-1)).toBe('쉬는 중')
+  expect(await ui.find({ type: 'Text', text: /\(연습\)/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('연습: /clear로 화면 상태가 비어도 연습 화면을 바로 다시 그리고 다시 연결하지 않음 (상태 머신 4절)', async ($, on) => {
+  const d = fakeLateServer(on, 1000)
+  on('session.end', (_: unknown, e: any) => ({ sessionId: e.sessionId }))
+  // /clear 뒤 세션 상태가 빈 경우를 흉내 낸다: 고른 키는 피킷이 다시 쓰기 전까지 빈 값으로 읽힌다(버전은 그대로)
+  const emptied = new Set<string>()
+  on('state.get', async (_: unknown, e: any, next: any) => {
+    const got = await next(e)
+    return emptied.has(e.key) ? { value: { value: undefined, version: got.value?.version ?? 0 } } : got
+  })
+  on('state.set', (_: unknown, e: any, next: any) => {
+    emptied.delete(e.key)
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await command($, '연습')
+  await ui.press({ key: 'scene-block' })
+  await ui.press({ key: 'close' })
+  await ui.unmount()
+  for (const key of ['core', 'ui', 'cards']) emptied.add(key)
+  await $.session.end({ reason: 'clear', sessionId: 'sess-late', resume: { id: 'sess-late' } } as any)
+  // 새로 그린 띠에도 고른 장면이 남고, 1분이 지나도 다시 연결하지 않는다
+  await d.clock.advance(60000)
+  expect(d.seen.tries).toBe(1)
+  const next = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await next.find({ type: 'Text', text: /멈췄어요/ })).toBeTruthy()
+  expect(await next.find({ type: 'Text', text: '5,391 토큰을 절약했어요! (연습)' })).toBeTruthy()
+  await command($, '메뉴')
+  expect(await next.find({ type: 'Button', key: 'endPractice' })).toBeTruthy()
+  await next.unmount()
+})
+
+test('연습: 연습 중에 세션이 끝나도 다음 세션은 연습 없이 시작함 (상태 머신 4절 적재 행)', async ($, on) => {
+  // 한 번도 연결한 적이 없는 사람: 세션을 시작해도 연결하지 않으므로 OFF에 머문다
+  mock.clock(on)
+  mock.store(on, { settings: { v: 2, skin: 'bubble', tint: 'cream', layout: 'bubble', onboarded: false } })
+  on('mcp.connect', () => ({ value: { isConnected: false, reason: 'failed', message: 'the server failed to start' } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'peekit' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('session.end', (_: unknown, e: any) => ({ sessionId: e.sessionId }))
+  on('session.surfaces', () => ({ value: [] }))
+  on('session.id', () => ({ value: 'sess-next' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const first = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await command($, '연습')
+  await first.press({ key: 'close' })
+  await command($, '메뉴')
+  expect(await first.find({ type: 'Button', key: 'endPractice' })).toBeTruthy()
+  await first.unmount()
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sess-next', resume: { id: 'sess-next' } } as any)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const next = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await command($, '메뉴')
+  expect(await next.find({ type: 'Button', key: 'connect' })).toBeTruthy()
+  expect(await next.find({ type: 'Button', key: 'endPractice' })).toBeFalsy()
+  await next.unmount()
+})
+
+// 연습 표시: practice가 참인 상태(가짜 서버, 미리 보기)의 숫자와 상태 줄에만 붙는다 (spec 004 FR-012)
+for (const surface of ['terminal', 'vscode'] as const) {
+  for (const practice of [true, false]) {
+    test(`연습 표시 (${surface}, practice ${practice}): 절약 숫자와 상태 줄`, async ($, on) => {
+      // 사용하기를 누르면 watching이 된다 (fakeEngine)
+      const state = { status: { ...STATUS, practice, verdict: REPLAN, savings: { tokens: 5391, checks: 1, usd: 0.021564 } } as any }
+      fakeEngine(on, state)
+      const statuses: (string | undefined)[] = []
+      on('ui.status', (_: unknown, e: any) => {
+        statuses.push(e.text)
+        return { value: undefined }
+      })
+      on('ui.open', () => ({ value: { isPlaced: true } }))
+      const ui = await $.ui.mount({ ...BAND, surface })
+      await ui.press({ key: 'connect' })
+      await ui.press({ key: 'use' })
+      const shown = surface === 'terminal'
+        ? (await ui.findAll({ type: 'Text' })).map((e: any) => e.text).join('\n')
+        : (await ui.findAll({ type: 'Svg' })).map((e: any) => e.props.alt).join('\n')
+      expect(shown).toContain('5,391 토큰을 절약했어요!')
+      expect(shown.includes('5,391 토큰을 절약했어요! (연습)')).toBe(practice)
+      expect(statuses.at(-1)).toBe(`${practice ? '연습  ·  ' : ''}REPLAN  일부만 다시 짤게요  ·  5,391 토큰 절약`)
+      await ui.unmount()
+      const pane = await $.ui.mount({
+        plugin: 'peekit',
+        component: 'Pane',
+        requestId: 'peekit',
+        surface: 'terminal',
+        props: { title: '피킷', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+      })
+      const row = (await pane.find({ type: 'Text', text: /절약한 토큰:/ }))?.text
+      expect(row).toBe(`절약한 토큰: 5,391 ($0.022)${practice ? ' (연습)' : ''}`)
+      await pane.unmount()
+    })
+  }
+}
 
 // 바탕화면 피킷: 브리지 폴더(<LOCALAPPDATA>/peekit/desktop)의 파일과 띄우기 명령을 테스트가 대신 받는다.
 // runs에는 띄우기에 쓰는 명령만 남긴다 (브리지 폴더 찾기는 빼고)
@@ -895,6 +1076,23 @@ test('바탕화면 피킷: 이전 설계 정리 — 5초마다 표시를 쓰고,
   expect(mark.closed).toBe(true)
   expect(mark.legacy).toBe(true)
   expect(typeof mark.at).toBe('number')
+})
+
+test('바탕화면 피킷: 창 파일의 practice는 미리 보기 중에만 참 (004 FR-012)', async ($, on) => {
+  const files: Record<string, string> = {}
+  const d = fakeDesk(on, files, { platform: 'wsl' })
+  on('mcp.connect', () => ({ value: { isConnected: false, reason: 'failed', message: 'the server failed to start' } }))
+  await $.session.start({ cwd: '/home/me/proj-a', surface: 'terminal', isInteractive: true })
+  await d.clock.advance(1000)
+  expect(d.win()?.practice).toBe(false)
+  await command($, '연습')
+  await d.clock.advance(1000)
+  expect(d.win()?.practice).toBe(true)
+  // 사람이 연결을 누르면 연습 데이터를 버리고, 창 파일도 따라 바뀐다
+  await command($, '연결')
+  await d.clock.advance(1000)
+  expect(d.win()?.link).toBe('error')
+  expect(d.win()?.practice).toBe(false)
 })
 
 test('바탕화면 피킷 띄우기 명령: 윈도우 쪽 uvw(없으면 숨긴 uv)로, 인자를 안전하게 감쌈', async () => {

@@ -5,7 +5,7 @@ import { closeAll, openPane, setPanel } from './actions'
 import { isActive } from './contract'
 import { T } from './copy'
 import { openDesk } from './desk'
-import { connect, openPractice, toggleUse } from './link'
+import { connect, endPractice, openPractice, toggleUse } from './link'
 import { openModel } from './model'
 import { rt } from './state'
 
@@ -38,6 +38,8 @@ export function menuItems(core: CoreView, overlay: boolean): Item[] {
   items.push({ key: 'decorate', label: T.btn.decorate })
   items.push({ key: 'help', label: T.btn.help })
   if (!linked && !rt.deskAlive) items.push({ key: 'desk', label: T.btn.desk })
+  // 미리 보기(연습) 데이터로 그리는 동안은 연결 버튼이 없으므로 실제 서버로 돌아가는 길을 단다 (spec 004 US5)
+  if (rt.mock) items.push({ key: 'endPractice', label: T.btn.endPractice })
   const numbered: Item[] = items.map((it, i) => ({ ...it, hotkey: String(i + 1) }))
   if (overlay) numbered.push({ key: 'close', label: T.btn.close, hotkey: '0' })
   return numbered
@@ -52,6 +54,7 @@ export async function pressItem($: any, key: string): Promise<void> {
   else if (key === 'decorate') await setPanel($, 'decorate')
   else if (key === 'help') await setPanel($, 'help')
   else if (key === 'practice') await openPractice($)
+  else if (key === 'endPractice') await endPractice($)
   else if (key === 'savings') await setPanel($, 'savings')
   else if (key === 'desk') {
     await closeAll($)

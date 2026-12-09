@@ -101,15 +101,19 @@ async function refuse($: any, reason: string): Promise<void> {
   pushStatus($, await getCore($))
 }
 
-/** 한 번 연결한 적이 있으면 다시 시도한다. 처음 1분은 2초, 그 뒤로는 15초 간격 */
+/** 한 번 연결한 적이 있으면 다시 시도한다. 처음 1분은 2초, 그 뒤로는 15초 간격.
+ *  미리 보기(연습) 중에는 걸지 않는다. 사람이 연습을 끝내거나 연결을 누를 때까지 고른 장면을 바꾸지 않는다(상태 머신 4절 PRACTICE) */
 async function scheduleRetry($: any): Promise<void> {
-  if (rt.retry || !(await current($)) || !(await getSettings($)).onboarded) return
+  if (rt.retry || rt.mock) return
+  if (!(await current($)) || !(await getSettings($)).onboarded) return
   const now = await $.clock.now()
+  // 기다리는 사이 미리 보기가 열렸거나 다른 재시도가 걸렸으면 걸지 않는다
+  if (rt.retry || rt.mock) return
   if (!rt.retrySince) rt.retrySince = now
   const wait = now - rt.retrySince < RETRY_FAST_FOR_MS ? RETRY_FAST_MS : RETRY_SLOW_MS
   rt.retry = $.clock.after(wait, async () => {
     rt.retry = undefined
-    if (await current($)) void connect($, true, true)
+    if (!rt.mock && (await current($))) void connect($, true, true)
   })
 }
 
@@ -129,8 +133,10 @@ export function startPolling($: any): void {
 /** 연결 퀘스트: 검증 서버 찾기 -> 상태 받아 오기 -> 약속 확인하기.
  *  again은 재시도 타이머가 부른 것이다. 사람이 누른 연결은 재시도를 멈추고 이 연결을 진행한다.
  *  기다리는 동안 새 차례가 열렸거나(다시 연결, 처음부터, 연습 화면, 세션 끝) 다시 불러왔으면 아무것도 바꾸지 않고 끝난다.
- *  약속이 맞지 않으면 상태를 그리지 않아 연결됨이 한 번도 보이지 않는다 */
+ *  약속이 맞지 않으면 상태를 그리지 않아 연결됨이 한 번도 보이지 않는다.
+ *  미리 보기(연습) 중에는 재시도가 연결하지 않는다. 사람이 누른 연결은 연습 데이터를 버리고 진행한다 */
 export async function connect($: any, quiet = false, again = false): Promise<boolean> {
+  if (again && rt.mock) return false
   const gen = bumpLink()
   if (!again) cancelRetry()
   const steps: QuestStep[] = [
@@ -227,6 +233,8 @@ export async function openPractice($: any): Promise<string> {
   }
   if (core.link !== 'on') {
     bumpLink()
+    // 미리 보기 전에 걸린 재시도가 2초 뒤 연습 화면을 지우지 않게 멈춘다. 연습을 끝내거나 연결을 누르면 다시 걸린다
+    cancelRetry()
     mockReset()
     rt.mock = true
     rt.server = undefined
@@ -234,6 +242,21 @@ export async function openPractice($: any): Promise<string> {
   }
   await setPanel($, 'practice')
   return T.cmd.practice
+}
+
+/** /clear, /resume 뒤에 부른다. 미리 보기(연습) 중에는 상태 읽기도 재시도도 돌지 않으므로,
+ *  화면 상태가 비었으면 연습 화면을 바로 다시 그린다. 그러지 않으면 연결 전 화면에 멈춘 채 아무것도 다시 시도하지 않는다(상태 머신 4절) */
+export async function redrawPractice($: any): Promise<void> {
+  if (!rt.mock || (await getCore($)).link === 'on') return
+  await apply($, mockCall(TOOLS.status))
+}
+
+/** 연습 끝내기: 연습 데이터를 버리고 실제 검증 서버에 처음부터 연결한다. 실패하면 연결 실패를 보이고 재시도도 다시 돈다 */
+export async function endPractice($: any): Promise<boolean> {
+  rt.mock = false
+  mockReset()
+  rt.last = ''
+  return connect($)
 }
 
 export async function practice($: any, scene: string): Promise<void> {

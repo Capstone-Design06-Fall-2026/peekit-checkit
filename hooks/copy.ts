@@ -25,6 +25,7 @@ export const T = {
     decorate: '꾸미기',
     help: '도움말',
     practice: '연습하기',
+    endPractice: '연습 끝내기',
     close: '닫기',
     menu: '메뉴',
     done: '다 됐어요',
@@ -112,6 +113,8 @@ export const T = {
   practice: {
     title: '장면 미리 보기',
     note: '고른 디자인으로 판정 장면을 미리 봐요',
+    // 연습 데이터(미리 보기, 가짜 서버)로 그린 절약 숫자, 힌트, 상태 줄에 붙이는 표시 (spec 004 FR-012)
+    tag: '연습',
     scenes: [
       { scene: 'keep', label: 'KEEP' },
       { scene: 'refresh', label: 'REFRESH' },

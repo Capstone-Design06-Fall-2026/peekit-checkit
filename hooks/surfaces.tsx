@@ -2,7 +2,7 @@
 
 import { TONE, isActive, moodOf } from './contract'
 import { T } from './copy'
-import { comma, lineOf, usdText } from './format'
+import { comma, lineOf, markPractice, usdText } from './format'
 import { rightSideRemote } from './remote'
 import { compactStrip, rightSide } from './screens'
 import { skinById } from './skins'
@@ -93,7 +93,7 @@ export async function pane($: any, e: any): Promise<any> {
   if (st) {
     const sv = st.savings
     const saved = sv.checks && sv.tokens !== null
-      ? `${comma(sv.tokens)}${sv.usd !== undefined ? ` ($${usdText(sv.usd)})` : ''}`
+      ? markPractice(`${comma(sv.tokens)}${sv.usd !== undefined ? ` ($${usdText(sv.usd)})` : ''}`, st.practice)
       : T.save.none
     rows.push(<Text>{`${T.pane.savings}: ${saved}`}</Text>)
     if (st.history.length) {

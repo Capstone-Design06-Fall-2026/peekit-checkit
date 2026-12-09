@@ -5,8 +5,8 @@ import { autoPane, blinkTick, openMenu, openPane, pushStatus, setPanel, showPane
 import { isActive } from './contract'
 import { T } from './copy'
 import { openDesk, parseProcStatStart, setDeskOwner, startDesk, stopDesk } from './desk'
-import { pickSettings } from './format'
-import { bumpLink, cancelRetry, connect, openPractice, refresh, resetAll, toggleUse } from './link'
+import { markPractice, pickSettings } from './format'
+import { bumpLink, cancelRetry, connect, openPractice, redrawPractice, refresh, resetAll, toggleUse } from './link'
 import { openModel } from './model'
 import { startRelay, stopRelay } from './relay'
 import {
@@ -36,6 +36,9 @@ export async function startSession($: any): Promise<void> {
   rt.tick = $.clock.every(BLINK_MS, () => {
     void blinkTick($)
   })
+  // 세션은 미리 보기(연습) 없이 OFF나 CONNECTING에서 시작한다 (상태 머신 4절 적재 행).
+  // 지난 세션의 연습이 모듈 변수에 남아 있으면 연결 전 메뉴에 연습 끝내기가 붙는다
+  rt.mock = false
   await setCore($, () => ({ link: 'off', status: null } as CoreView))
   pushStatus($, await getCore($))
   if ((await getSettings($)).onboarded) void connect($, true)
@@ -77,7 +80,7 @@ async function loadSettings($: any): Promise<void> {
 }
 
 /** /clear, /resume: 같은 모듈이 새 세션 ID로 이어 간다. 세션 상태가 비었으면 수명 값과 설정을 다시 적고,
- *  다음 상태 읽기가 같은 글이라도 다시 그리게 한다 */
+ *  다음 상태 읽기가 같은 글이라도 다시 그리게 한다. 미리 보기(연습) 중이면 상태 읽기가 돌지 않으므로 연습 화면을 바로 다시 그린다 */
 export async function continueSession($: any): Promise<void> {
   rt.last = ''
   try {
@@ -85,6 +88,11 @@ export async function continueSession($: any): Promise<void> {
     await loadSettings($)
   } catch {
     // 다시 적지 못해도 다음 상태 읽기가 화면을 다시 그린다
+  }
+  try {
+    await redrawPractice($)
+  } catch {
+    // 연습 화면을 다시 그리지 못하면 메뉴의 연습 끝내기나 연결로 돌아간다
   }
 }
 
@@ -171,7 +179,7 @@ export async function hintTail($: any): Promise<string | undefined> {
   const core = await getCore($)
   if (!isActive(core)) return undefined
   const v = core.status?.verdict
-  return v ? `${T.name} ${v.code}` : T.hintTail
+  return markPractice(v ? `${T.name} ${v.code}` : T.hintTail, core.status?.practice)
 }
 
 export async function activeNow($: any): Promise<boolean> {

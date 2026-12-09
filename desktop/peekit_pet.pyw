@@ -849,6 +849,11 @@ def verdict_news(last: str, key: str, online: bool, quiet: bool) -> tuple[bool, 
     return bool(key) and not known and not quiet, key
 
 
+def savings_said(text: str, state: dict | None) -> str:
+    """절약 문장. 창 상태의 practice가 참이면(미리 보기나 가짜 서버의 숫자) 끝에 (연습)을 붙인다(spec 004 FR-012)."""
+    return f'{text} (연습)' if isinstance(state, dict) and state.get('practice') is True else text
+
+
 def request_next(req: dict | None, state: dict | None, now_mono_ms: float) -> str:
     """이 피킷이 쓴 부탁을 어떻게 할지: 'keep' 또는 'drop'(처리됐거나 피킷 시계로 2분이 지남)."""
     if not req:
@@ -1201,7 +1206,7 @@ class Pet:
         if announce:
             line = (self.state or {}).get('line') or ''
             got = max(0, tokens - self.last_tokens)
-            self.said = f"{v.get('code')}  {v.get('title')}\n" + (f'{got:,} 토큰을 절약했어요!' if got else line)
+            self.said = f"{v.get('code')}  {v.get('title')}\n" + (savings_said(f'{got:,} 토큰을 절약했어요!', self.state) if got else line)
             gained = max(0.0, usd - self.last_usd)
             self.coin_text = f'+${gained:.3f}' if 0 < gained < 1 else (f'+${gained:.2f}' if gained else '')
             self.show('said', 6)
@@ -1266,7 +1271,7 @@ class Pet:
         if self.bubble == 'on':
             line = (self.state or {}).get('line') or '사용 중이에요'
             tokens = self.saved_tokens()
-            return f'{line}\n지금까지 {tokens:,} 토큰을 절약했어요' if tokens else line
+            return f'{line}\n' + savings_said(f'지금까지 {tokens:,} 토큰을 절약했어요', self.state) if tokens else line
         if self.bubble == 'said':
             return self.said
         return LINES.get(self.bubble or '', '')
