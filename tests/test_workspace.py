@@ -383,6 +383,50 @@ class WorkspaceTests(unittest.TestCase):
         self.work.finish_write("retry", "call", True)
         self.assertEqual(self.work.resume(), [])
 
+    def test_same_session_takes_over_a_claim_left_by_a_denied_edit(self):
+        # Claude Code 2.1.340: an edit the user denies after PreToolUse sends neither PostToolUse nor
+        # PostToolUseFailure, so its claim stays. The same session's next call takes it over (002 FR-005).
+        self.work.set_enabled(True)
+
+        def edit(session, call, agent=None):
+            data = {"hook_event_name": "PreToolUse", "session_id": session, "cwd": str(self.root),
+                    "tool_name": "Edit", "tool_input": {"file_path": str(self.target)}, "tool_use_id": call}
+            if agent:
+                data["agent_id"] = agent
+            return host.answer(self.work, data).get("hookSpecificOutput", {})
+
+        self.read("s1", self.target)
+        self.assertEqual(edit("s1", "toolu_denied"), {})  # allowed here, then denied in the permission dialog
+        other = edit("s2", "toolu_other")
+        self.assertEqual(other["permissionDecision"], "deny")
+        self.assertIn("다른 세션이 이 파일을 수정 중입니다.", other["permissionDecisionReason"])
+        self.assertEqual(edit("s1", "toolu_sub", agent="a1")["permissionDecision"], "deny")  # a subagent is apart
+        self.assertEqual(edit("s1", "toolu_retry"), {})
+        self.work.finish_write("s1", "toolu_retry", True, complete=False)
+        self.assertEqual(edit("s2", "toolu_other2"), {})  # the taken-over claim ended with the retry
+        self.work.finish_write("s2", "toolu_other2", False)
+
+        # Saving a plan ignores the session's own leftover claim; another session still waits it out.
+        self.read("s1", self.target)
+        self.read("s1", self.config)
+        self.assertEqual(edit("s1", "toolu_denied2"), {})
+        self.assertEqual(self.save("s1"), 1)
+        with self.assertRaisesRegex(ValueError, "다른 수정이 진행 중입니다."):
+            self.save("s2", action="다른 세션의 다른 행동", revision=1)
+
+    def test_same_session_leftover_claim_does_not_hold_its_task_open(self):
+        self.read("s1", self.target)
+        self.read("s1", self.config)
+        self.save("s1", task_id="7")
+        self.assertIsNone(self.work.begin_write("s1", "c1", "README.md"))
+        written = "30초로 바꾼 안내\n"
+        self.target.write_text(written, encoding="utf-8")
+        self.work.finish_write("s1", "c1", True, complete=False, content=written)
+        self.assertEqual([p["target"] for p in self.work.resume()], ["README.md"])  # waits for task 7
+        self.assertIsNone(self.work.begin_write("s1", "c2", "README.md"))  # then denied: no PostToolUse
+        self.work.close_task("s1", "7", deleted=False)
+        self.assertEqual(self.work.resume(), [])
+
     def test_plain_tasks_and_host_edits_without_field_metadata(self):
         self.work.note_task("one", "1", "안내 문장 정리")
         unbound, = self.work.resume()
@@ -735,13 +779,16 @@ class WorkspaceTests(unittest.TestCase):
         self.work.add_request("active", "활성 세션 요청", now=t0)
 
         # Save pending work from the soon-to-expire session.
-        self.save("old")
-        self.work.save_contracts("git push", [{"type": "unchanged", "uri": "settings.json"}], session="old")
-        self.work.note_task("old", "unbound-1", "근거 없는 작업")
+        self.save("old", task_id="9")
+        self.work.save_contracts("git push", [{"type": "unchanged", "uri": "settings.json"}], session="old",
+                                 task_id="10")
+        self.work.note_task("old", "unbound-1", "근거 없는 작업", now=t0)
+        self.work.note_task("tasks-only", "1", "작업만 만든 세션", now=t0)
 
         # Refresh "active" before TTL expires.
         t_refresh = t0 + SESSION_TTL - 100
         self.work.add_request("active", "이어진 요청", now=t_refresh)
+        self.work.note_task("active", "1", "이어지는 작업", now=t_refresh)
 
         # Past TTL for "old" and "old/sub-1", but within TTL for "active".
         t_expire = t0 + SESSION_TTL + 10
@@ -757,9 +804,17 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(sessions, {"active"})
         self.assertEqual(activity, {"active"})
 
-        # Pending plan, contract, and unbound task are untouched by session cleanup.
+        # The expired sessions' tasks go with them; task numbers are per session, so no other session could
+        # finish them. The pending plan and contract stay, and the active session's task stays.
         targets = {item["target"] for item in self.work.resume()}
-        self.assertEqual(targets, {"README.md", "git push", "Task unbound-1"})
+        self.assertEqual(targets, {"README.md", "git push", "Task 1"})
+        with closing(sqlite3.connect(self.work.db_file)) as db:
+            self.assertEqual(db.execute("SELECT session, task_id FROM tasks").fetchall(), [("active", "1")])
+        # The plan lost its task, so like a plan without one it closes on its next successful edit.
+        self.assertIsNone(self.work.begin_write("later-edit", "c1", "README.md"))
+        self.work.finish_write("later-edit", "c1", True, complete=False,
+                               content=self.target.read_text(encoding="utf-8"))
+        self.assertEqual({item["target"] for item in self.work.resume()}, {"git push", "Task 1"})
 
         # Periodic lazy sweep triggers automatically during normal session writes after SWEEP_INTERVAL.
         self.work.observe("later", "README.md", self.target.read_text(encoding="utf-8"), now=t_expire)
@@ -795,6 +850,7 @@ class WorkspaceTests(unittest.TestCase):
                 db.execute("INSERT INTO reads VALUES ('legacy', 'README.md', 'v1')")
                 db.execute("INSERT INTO settings VALUES ('request:legacy', '[\"예전 요청\"]')")
                 db.execute("INSERT INTO settings VALUES ('prompt:legacy', '\"old-fingerprint\"')")
+                db.execute("INSERT INTO tasks VALUES ('legacy-task', '1', '예전 작업', NULL, NULL)")
                 db.execute(f"PRAGMA user_version={SCHEMA}")
 
         t0 = 1_700_000_000.0
@@ -806,6 +862,7 @@ class WorkspaceTests(unittest.TestCase):
                 # Untracked legacy rows are stamped at t0 instead of immediately wiped (safe for concurrent 0.5.1).
                 self.assertIsNotNone(db.execute("SELECT 1 FROM reads WHERE session='legacy'").fetchone())
                 self.assertIsNotNone(db.execute("SELECT 1 FROM settings WHERE key='request:legacy'").fetchone())
+                self.assertIsNotNone(db.execute("SELECT 1 FROM tasks WHERE session='legacy-task'").fetchone())
                 # Positional 0.5.1 INSERT statements remain compatible.
                 db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", ("v051", "settings.json", "v2"))
                 db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", ("request:v051", '["동시 실행"]'))
@@ -815,6 +872,7 @@ class WorkspaceTests(unittest.TestCase):
         with closing(sqlite3.connect(self.work.db_file)) as db:
             self.assertIsNone(db.execute("SELECT 1 FROM reads WHERE session='legacy'").fetchone())
             self.assertIsNone(db.execute("SELECT 1 FROM settings WHERE key='request:legacy'").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM tasks WHERE session='legacy-task'").fetchone())
 
     def test_prompt_omits_prior_reads_notice_when_nothing_is_pending(self):
         self.work.set_enabled(True)

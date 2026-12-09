@@ -240,6 +240,8 @@ class Workspace:
                       SELECT DISTINCT session, ? FROM reads""", (now,))
         db.execute("""INSERT OR IGNORE INTO session_activity(session, updated_at)
                       SELECT substr(key, 9), ? FROM settings WHERE key LIKE 'request:%'""", (now,))
+        db.execute("""INSERT OR IGNORE INTO session_activity(session, updated_at)
+                      SELECT DISTINCT session, ? FROM tasks""", (now,))
         cutoff = now - ttl
         db.execute("""DELETE FROM reads
                       WHERE session IN (SELECT session FROM session_activity WHERE updated_at <= ?)""", (cutoff,))
@@ -247,6 +249,10 @@ class Workspace:
                       WHERE key LIKE 'request:%'
                         AND substr(key, 9) IN (SELECT session FROM session_activity WHERE updated_at <= ?)""",
                    (cutoff,))
+        # Task numbers are per session: no other session can finish or delete an ended session's tasks. A plan
+        # that loses its task closes on its next successful edit like any plan without one; contracts stay.
+        db.execute("""DELETE FROM tasks
+                      WHERE session IN (SELECT session FROM session_activity WHERE updated_at <= ?)""", (cutoff,))
         db.execute("DELETE FROM session_activity WHERE updated_at <= ?", (cutoff,))
         self._last_sweep = now
 
@@ -258,7 +264,7 @@ class Workspace:
         db.execute("INSERT OR REPLACE INTO session_activity(session, updated_at) VALUES (?,?)", (session, now))
 
     def sweep_sessions(self, now: float | None = None, ttl: float = SESSION_TTL):
-        """Drop expired per-session reads and request histories while keeping pending work intact."""
+        """Drop expired per-session reads, request histories and tasks. Pending plans, contracts and gaps stay."""
         if not self.db_file.exists():
             return
         now = time.time() if now is None else now
@@ -304,9 +310,11 @@ class Workspace:
                                      GROUP BY path ORDER BY max(rowid) DESC LIMIT 5""", (session,))
             return [r["path"] for r in rows]
 
-    def note_task(self, session: str, task_id: str, label: str):
+    def note_task(self, session: str, task_id: str, label: str, *, now: float | None = None):
         """Keep an ordinary host task resumable even before it has any verified dependencies."""
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._touch_session(db, session, now)
             db.execute("""INSERT INTO tasks(session,task_id,label) VALUES (?,?,?)
                           ON CONFLICT(session,task_id) DO UPDATE SET label=excluded.label""", (session, task_id, label))
 
@@ -323,8 +331,8 @@ class Workspace:
                     db.execute("UPDATE contracts SET pending=0 WHERE target=? AND revision=?", tuple(row))
                     db.execute("DELETE FROM tasks WHERE session=? AND task_id=?", (session, task_id))
                     return
-                if db.execute("SELECT 1 FROM claims WHERE target=? AND expires>?",
-                              (row["target"], time.time())).fetchone():
+                if db.execute("SELECT 1 FROM claims WHERE target=? AND expires>? AND session IS NOT ?",
+                              (row["target"], time.time(), session)).fetchone():
                     return
                 if deleted:
                     finish = True
@@ -427,7 +435,8 @@ class Workspace:
                 allowed = {current} if row and row["pending"] else {0, current}
                 if revision not in allowed:
                     raise ValueError(f"작업 버전이 달라졌습니다: {target} (revision {current})")
-                if db.execute("SELECT 1 FROM claims WHERE target=? AND expires>?", (target, time.time())).fetchone():
+                if db.execute("SELECT 1 FROM claims WHERE target=? AND expires>? AND session IS NOT ?",
+                              (target, time.time(), session)).fetchone():
                     raise ValueError("다른 수정이 진행 중입니다.")
                 current += 1
                 db.execute("INSERT OR REPLACE INTO plans VALUES (?,?,?,?,?,1)",
@@ -639,8 +648,10 @@ class Workspace:
                 if seen is not None and seen != file_version(self.root / name):
                     raise WriteDeniedError(f"수정하기 전에 현재 파일을 다시 읽어 주세요: {_single_line(name)}")
             db.execute("DELETE FROM claims WHERE expires<=?", (time.time(),))
-            claim = db.execute("SELECT session,call_id FROM claims WHERE target=?", (name,)).fetchone()
-            if claim and tuple(claim) != (session, call_id):
+            # A session runs one edit at a time, so its own claim here is left by a call that ended without
+            # PostToolUse (a permission denial sends none): take it over. Only another session's claim conflicts.
+            claim = db.execute("SELECT session FROM claims WHERE target=?", (name,)).fetchone()
+            if claim and claim["session"] != session:
                 raise WriteDeniedError("다른 세션이 이 파일을 수정 중입니다.")
             db.execute("INSERT OR REPLACE INTO claims VALUES (?,?,?,?,?)",
                        (name, session, call_id, row["revision"] if row else 0, time.time() + 120))
