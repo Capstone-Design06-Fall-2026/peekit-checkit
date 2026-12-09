@@ -5,6 +5,10 @@ request, the agent's plan, and the sources the agent read (uri, version, content
 is given; the model creates the conditions, argument bindings, budget and contracts, and the engine checks
 them against the sources. A rejected answer goes back to the model once with the problems found. If it still
 fails, the registration blocks.
+
+When the sources are the ones the agent named as the plan's basis (declared, as peekit_save_plan's are), a basis no
+rule reads is pointed out to the model once more, and then watched whole: an answer that leaves out a rule must not
+let a change to that basis pass unseen.
 """
 from __future__ import annotations
 
@@ -20,6 +24,10 @@ from .spec import SCHEMA, SpecError, normalize
 
 MAX_SOURCE_CHARS = 20000
 MAX_LIST = 20
+WHOLE = "근거 전체"
+UNRULED = ("{uri}: 계획의 근거로 지정된 소스인데 이 소스를 읽는 규칙이 없음. 계획이 기대는 값이 있으면 그 자리를 "
+           "bindings, conditions, watches로 적을 것. 그대로 두면 이 소스 전체를 감시해 어디가 바뀌어도 다시 정하게 됨")
+WATCHED = "{uri}: 이 근거를 읽는 규칙이 없어 전체를 감시함. 바뀌면 다시 정함(REPLAN)"
 
 SYSTEM = """You are the preprocessing step of PeekIt CheckIt, a checker that runs before an AI agent executes a plan.
 
@@ -81,12 +89,14 @@ briefly, in the language of the request."""
 
 @dataclass
 class PlanInput:
-    """What the agent knew when it planned: the request, its plan, and the sources it read."""
+    """What the agent knew when it planned: the request, its plan, and the sources it read. declared says the
+    sources are the basis the agent named for this plan (every one matters), not everything it happened to read."""
     request: str
     plan: dict
     observed: Sequence[SourceSnapshot] = ()
     tools: Sequence[dict] = ()
     context: str = ""
+    declared: bool = False
 
 
 @dataclass
@@ -132,17 +142,58 @@ def prompt(inp: PlanInput) -> str:
 
 def _repair(raw: Any, problems: list[str]) -> str:
     listed = "\n".join(f"- {p}" for p in problems)
-    return (f"\n\n<previous_answer>\n{json.dumps(raw, ensure_ascii=False)}\n</previous_answer>\n\n"
+    return (f"\n\n<previous_answer>\n{json.dumps(raw, ensure_ascii=False, default=str)}\n</previous_answer>\n\n"
             f"<problems>\nChecking the previous answer against the sources found these problems. Answer again in "
             f"full, fixing them; keep the parts that were right.\n{listed}\n</problems>")
+
+
+def _unruled(spec: dict, inp: PlanInput, registry: SourceRegistry) -> list[str]:
+    """The declared sources that no rule names, choice collections included."""
+    if not inp.declared:
+        return []
+
+    def norm(uri: str) -> str:
+        try:
+            return registry.normalize(uri)
+        except (OSError, ValueError):
+            return uri
+
+    ruled = {norm(u) for u in engine.rule_sources(spec)}
+    out: list[str] = []
+    for snap in inp.observed:
+        uri = norm(snap.uri)
+        if uri not in ruled and uri not in out:
+            out.append(uri)
+    return out
+
+
+def _finish(best: tuple[dict, dict, list[str]], inp: PlanInput, registry: SourceRegistry,
+            today: str | None) -> tuple[dict, list[str], list[str]]:
+    """The last answer without errors, with every declared source no rule names watched whole."""
+    spec, registration, warnings = best
+    unruled = _unruled(spec, inp, registry)
+    if not unruled:
+        return registration, [], warnings
+    first = len(spec["watches"])
+    spec = {**spec, "watches": spec["watches"] + [{"source": u, "path": "", "reason": WHOLE} for u in unruled]}
+    try:
+        registration, errors, warnings = engine.register(spec, inp.plan, registry, inp.observed, today=today)
+    except Exception as exc:  # Registering the same answer again failed: block rather than drop the watches.
+        errors, warnings = [f"등록 중 오류: {exc}"], []
+    if errors:
+        return engine.invalid(inp.plan, errors), errors, []
+    # The added watches are PeekIt's, not the model's: drop the advice written for the model (a whole list watched).
+    added = {f"watches[{i}]" for i in range(first, len(spec["watches"]))}
+    warnings = [w for w in warnings if w.split(":", 1)[0] not in added] + [WATCHED.format(uri=u) for u in unruled]
+    registration["warnings"] = warnings
+    return registration, [], warnings
 
 
 def preprocess(inp: PlanInput, registry: SourceRegistry, llm, *, attempts: int = 2,
                today: str | None = None) -> Preprocessed:
     """Ask the model for the plan's rules and register them. Never raises for a bad answer: it blocks instead."""
     out = Preprocessed(registration=engine.invalid(inp.plan, ["전처리를 하지 않음"]))
-    best: dict | None = None
-    best_warnings: list[str] = []
+    best: tuple[dict, dict, list[str]] | None = None
     feedback = ""
     for n in range(1, attempts + 1):
         out.attempts = n
@@ -153,11 +204,18 @@ def preprocess(inp: PlanInput, registry: SourceRegistry, llm, *, attempts: int =
                 out.usage.append(exc.usage)
             out.errors = [f"내부 LLM 호출 실패: {exc}"]
             continue
+        except Exception as exc:  # A provider that fails some other way must still not let the plan through.
+            out.errors = [f"내부 LLM 호출 실패: {type(exc).__name__}: {exc}"]
+            continue
         out.usage.append(usage)
         try:
             spec = normalize(raw)
         except SpecError as exc:
             out.errors = [str(exc)]
+            feedback = _repair(raw, out.errors)
+            continue
+        except Exception as exc:  # A shape normalize() did not foresee is a wrong answer too, never a crash.
+            out.errors = [f"답을 읽을 수 없음: {type(exc).__name__}: {exc}"]
             feedback = _repair(raw, out.errors)
             continue
         try:
@@ -166,16 +224,17 @@ def preprocess(inp: PlanInput, registry: SourceRegistry, llm, *, attempts: int =
             out.errors = [f"등록 중 오류: {exc}"]
             feedback = _repair(raw, out.errors)
             continue
+        hints = [UNRULED.format(uri=u) for u in _unruled(spec, inp, registry)]
         if not errors:
-            best, best_warnings = registration, warnings
-            if not warnings:
+            best = (spec, registration, warnings)
+            if not warnings and not hints:
                 break
         out.errors = errors
-        feedback = _repair(raw, errors + warnings)
-    if best is not None:
-        out.registration, out.errors, out.warnings = best, [], best_warnings
-    else:
+        feedback = _repair(raw, errors + warnings + hints)
+    if best is None:
         out.registration = engine.invalid(inp.plan, out.errors or ["전처리 결과가 없음"])
+    else:
+        out.registration, out.errors, out.warnings = _finish(best, inp, registry, today)
     out.registration["preprocess"] = {"attempts": out.attempts, "usage": out.usage, "warnings": out.warnings,
                                       "errors": out.errors}
     return out

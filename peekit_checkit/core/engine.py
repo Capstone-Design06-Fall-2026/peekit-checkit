@@ -298,6 +298,15 @@ def _sources_of(spec: dict) -> list[str]:
     return out
 
 
+def rule_sources(spec: dict) -> list[str]:
+    """Every source any rule names, candidate collections included: a source not in it has no rule at all."""
+    out = _sources_of(spec)
+    for c in spec["choices"]:
+        if c["collection"]["source"] not in out:
+            out.append(c["collection"]["source"])
+    return out
+
+
 def _refs(spec: dict) -> list[dict]:
     refs = [b[k] for b in spec["bindings"] for k in ("ref", "max_len") if b.get(k)]
     refs += [t["ref"] for t in (spec["budget"] or {}).get("terms", [])]
