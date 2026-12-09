@@ -33,7 +33,7 @@ AI 에이전트가 파일을 수정하거나 되돌리기 어려운 명령을 �
 
 ### 요구 사항
 
-- Claude Code 2.1.118 이상
+- Claude Code 2.1.328 이상
 - `PATH`에 설치된 [uv](https://docs.astral.sh/uv/)
 - 계획에서 확인할 조건을 추출할 내부 모델. 설치한 뒤 피킷 패널의 `모델 설정`에서 고른다. Claude Code 세션 모델을 고르면 키가 필요 없고, API 제공자를 고르면 사용자 상태 폴더의 `.env`나 환경변수에 `ANTHROPIC_API_KEY` 또는 `OPENAI_API_KEY`를 둔다
 - GitHub 근거를 사용할 때만 로그인된 `gh` CLI
@@ -54,6 +54,8 @@ claude plugin install peekit --marketplace Capstone-Design06-Fall-2026/peekit-ch
 처음에는 `/peekit 모델`로 피킷이 계획을 읽을 때 쓸 내부 모델을 고른다. 기본값이 없어서, 고르기 전에는 피킷이 계획을 확인하지 못하고 작업을 멈춘다(`BLOCK`).
 
 Claude Code에서 `/peekit 켜기`를 입력한다. 피킷은 Claude Code 세션마다 꺼진 상태로 시작하며, 꺼져 있는 동안에는 개입하지 않는다. 한 세션에서 켜도 같은 폴더의 다른 세션에는 영향이 없다. `/clear` 뒤에도 켜진 채이고, 같은 세션을 하루 안에 `--resume`으로 이어 가면 켜진 채로 이어진다. 사용을 멈추려면 `/peekit 끄기`를 입력한다.
+
+검증 서버가 뜨지 않거나 연결이 끊기면, 피킷을 켜지 않은 세션에서도 파일 수정(`Edit`, `Write`, `NotebookEdit`)이 막힌다. 셸 명령과 다른 MCP 도구는 그대로 쓴다. `/mcp`에서 `plugin:peekit:peekit`을 다시 연결하거나, 원인을 고친 뒤 새 세션을 연다. Claude Code는 실패한 플러그인 서버에 15분 동안 새 세션도 연결하지 않는다.
 
 ### 작업 흐름
 

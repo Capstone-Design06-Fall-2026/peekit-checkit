@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -428,7 +429,8 @@ class WorkspaceTests(unittest.TestCase):
                 await client.initialize()
 
                 async def invoke(event, tool=None, args=None, response=None, session="one", call="id", prompt=None):
-                    hook, = hooks[event][0]["hooks"]
+                    group, = [g for g in hooks[event] if "matcher" not in g or re.fullmatch(g["matcher"], tool or "")]
+                    hook, = group["hooks"]
                     self.assertEqual((hook["type"], hook["server"]), ("mcp_tool", f"plugin:{plugin['name']}:{key}"))
                     data = dict(hook_event_name=event, cwd=str(self.root), session_id=session, tool_use_id=call,
                                 tool_name=tool, tool_input=args or {}, tool_response=response or {})
@@ -537,10 +539,21 @@ class WorkspaceTests(unittest.TestCase):
         with patch.object(host, "handle", side_effect=OutsideWorkspace("outside")):
             self.assertEqual(host.answer(self.work, pre), {})
 
-    def test_hooks_manifest_blocks_only_pre_tool_use_on_failure(self):
+    def test_hooks_manifest_blocks_only_file_edits_on_failure(self):
+        """A PeekIt server that is not running stops file edits but not the shell or other MCP tools (004 FR-004)."""
         hooks = plugin_hooks()
-        pre_hook, = hooks["PreToolUse"][0]["hooks"]
-        self.assertEqual(pre_hook.get("onFailure"), "block")
+        groups = {g["matcher"]: g["hooks"] for g in hooks["PreToolUse"]}
+        self.assertEqual(set(groups), {"Edit|Write|NotebookEdit", "Bash|PowerShell|mcp__.*"})
+        edit_hook, = groups["Edit|Write|NotebookEdit"]
+        other_hook, = groups["Bash|PowerShell|mcp__.*"]
+        self.assertEqual(edit_hook.get("onFailure"), "block")
+        self.assertNotIn("onFailure", other_hook)
+        self.assertEqual({k: v for k, v in edit_hook.items() if k != "onFailure"}, other_hook)
+        # Every tool checked before still reaches exactly one PreToolUse hook.
+        for tool in ("Edit", "Write", "NotebookEdit", "Bash", "PowerShell", "mcp__github__create_pull_request"):
+            self.assertEqual(sum(bool(re.fullmatch(m, tool)) for m in groups), 1, tool)
+        for tool in ("Read", "Grep", "TaskUpdate"):
+            self.assertFalse(any(re.fullmatch(m, tool) for m in groups), tool)
         for event in ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure"):
             hook, = hooks[event][0]["hooks"]
             self.assertNotIn("onFailure", hook)

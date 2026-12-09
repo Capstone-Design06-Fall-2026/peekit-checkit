@@ -53,7 +53,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 
 ## 플러그인 훅
 
-모든 훅은 `hooks/hooks.json`에 정의된 `mcp_tool` 훅이며(Claude Code 2.1.118 이상 필요), MCP 서버의 훅 전용 도구 `peekit_hook`을 호출한다. 이벤트마다 인터프리터를 새로 실행하지 않는다.
+모든 훅은 `hooks/hooks.json`에 정의된 `mcp_tool` 훅이며(Claude Code 2.1.328 이상 필요), MCP 서버의 훅 전용 도구 `peekit_hook`을 호출한다. 이벤트마다 인터프리터를 새로 실행하지 않는다.
 
 | 이벤트 | 대상 도구 | 동작 |
 | --- | --- | --- |
