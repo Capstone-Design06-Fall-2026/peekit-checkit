@@ -2,7 +2,7 @@
 
 002 US5와 FR-008, FR-015의 세부 약속이다.
 
-- `peekit_set_mode(on)`: 이 Claude Code 세션의 사용하기를 켜거나 끈다. 다른 세션과 DB의 기록은 바꾸지 않는다. 설명은 "Enable or disable PeekIt for this session."이다.
+- `peekit_set_mode(on)`: 이 Claude Code 세션의 사용하기를 켜거나 끈다. 다른 세션과 DB의 기록은 바꾸지 않는다. 설명은 "The user's on/off switch for PeekIt in this session (/peekit on, /peekit off). Do not call it; a model call is denied."이다. 사용자 조작용이다. 피킷 UI가 부르고, 모델이 부르면 PreToolUse 훅이 실행 전에 거부한다(004 US1 9번).
 - `peekit_status()`: `mode`는 이 세션의 사용하기다. `modeScope`는 언제나 `"session"`이다(플러그인은 이 값이 없는 서버와 연결하지 않는다). `verdict`는 이 세션의 표시 판정이다. 다른 세션이나 지난 대화(세션 ID가 바뀌기 전)의 판정은 보이지 않는다. 부를 때 지금 세션 ID의 통로 파일이 없으면 다시 쓴다.
 - 꺼진 세션: 훅은 빈 출력, `peekit_status`와 `peekit_set_mode` 외의 도구는 "피킷의 사용하기를 먼저 켜 주세요." 오류다.
 - 서버 정보의 `version`은 설치된 패키지 버전이다.

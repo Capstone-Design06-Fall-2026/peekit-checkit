@@ -458,6 +458,13 @@ class WorkspaceTests(unittest.TestCase):
                 # PeekIt is on for the server's own session, not for a Workspace another process opens.
                 self.work.set_enabled(True)
                 self.assertEqual(await invoke("PreToolUse", "Edit", {"file_path": str(self.target)}), {})
+                # The model's own call to the switch is denied before it runs (004 US1); the UI calls the server
+                # directly, which is not a hook event.
+                own = f"mcp__plugin_{plugin['name']}_{key}__"
+                for name, args in (("peekit_set_mode", {"on": True}), ("peekit_hook", {})):
+                    denied = await invoke("PreToolUse", own + name, args, call="toolu_01Wire")
+                    self.assertEqual(denied["permissionDecision"], "deny")
+                    self.assertEqual(await invoke("PreToolUse", own + name, args, call="toolu_plugin_ui"), {})
                 await client.call_tool("peekit_set_mode", {"on": True})
                 self.assertIn("peekit_save_plan", (await invoke("UserPromptSubmit", prompt=REQUEST))["additionalContext"])
                 self.assertEqual(await invoke("UserPromptSubmit", prompt="README도 같이 고쳐 줘."), {})
@@ -523,6 +530,33 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(await invoke("PreToolUse", "Edit", write), {})
 
         asyncio.run(after_restart())
+
+    def test_model_cannot_switch_peekit_or_call_the_hook_tool(self):
+        """Only the user turns PeekIt on or off (002 FR-001). The hook denies the model's call, on or off, and lets the
+        PeekIt UI's own call (toolu_plugin_ id) through."""
+        def pre(tool, call, args=None):
+            return host.answer(self.work, {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),
+                                           "tool_name": tool, "tool_input": args or {}, "tool_use_id": call})
+        model_calls = ("toolu_01T5UwVceTM4Gs5bMy2UY8uq", "toolu_bdrk_01Abc", "toolu_vrtx_01Abc")
+        ui_calls = ("toolu_plugin_b9301ebf2b9641f8800d9faa5da63786", "", "call-1")
+        for enabled in (True, False):
+            self.work.set_enabled(enabled)
+            for prefix in host.SERVERS:
+                for name in ("peekit_set_mode", "peekit_hook"):
+                    for call in model_calls:
+                        out = pre(prefix + name, call, {"on": not enabled})["hookSpecificOutput"]
+                        self.assertEqual(out["permissionDecision"], "deny")
+                        self.assertIn("Only the user turns PeekIt on or off", out["permissionDecisionReason"])
+                    for call in ui_calls:
+                        self.assertEqual(pre(prefix + name, call, {"on": not enabled}), {})
+                # The other PeekIt tools are not the switch.
+                self.assertEqual(pre(prefix + "peekit_status", model_calls[0]), {})
+            self.assertEqual(self.work.enabled(), enabled)
+            # Another server's tool of the same name is not PeekIt's.
+            self.assertEqual(pre("mcp__other__peekit_set_mode", model_calls[0]), {})
+            post = {"hook_event_name": "PostToolUse", "session_id": "s", "cwd": str(self.root),
+                    "tool_name": host.SERVERS[0] + "peekit_set_mode", "tool_input": {}, "tool_response": {}}
+            self.assertEqual(host.answer(self.work, post), {})
 
     def test_hook_catches_unexpected_exceptions_as_fail_safe(self):
         pre = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),

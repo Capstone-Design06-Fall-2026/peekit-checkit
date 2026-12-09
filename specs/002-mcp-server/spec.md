@@ -100,20 +100,21 @@ revision을 돌려준다.
 
 ### User Story 5 - 사용하기를 켜고 끈다 (Priority: P2)
 
-Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세션 사용하기 계약](contracts/session-mode.md)). 꺼져 있으면 `peekit_status()`(대기 목록 없이)와 `peekit_set_mode`만 동작하고, 나머지 도구는 오류를 내며 훅은 아무것도 하지 않는다. 새 세션은 꺼진 채 시작하고, `/clear` 뒤나 세션 도중 서버가 다시 떠도 그대로다(세션 ID마다 남긴 표시로 이어 감, FR-008). 같은 작업 폴더의 다른 세션에는 영향이 없다.
+Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세션 사용하기 계약](contracts/session-mode.md)). 켜고 끄는 것은 사용자 조작(`/peekit`, 패널, 바탕화면 피킷)뿐이다. 피킷 UI와 모델은 같은 `peekit_set_mode`를 부르고, 훅이 호출 ID로 모델의 호출만 실행 전에 거부한다(004 US1 9번). 꺼져 있으면 `peekit_status()`(대기 목록 없이)와 `peekit_set_mode`만 동작하고, 나머지 도구는 오류를 내며 훅은 아무것도 하지 않는다. 새 세션은 꺼진 채 시작하고, `/clear` 뒤나 세션 도중 서버가 다시 떠도 그대로다(세션 ID마다 남긴 표시로 이어 감, FR-008). 같은 작업 폴더의 다른 세션에는 영향이 없다.
 
 **Why this priority**: 받은 프로젝트를 여는 것만으로 PeekIt이 개입하면 안 된다.
 
-**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_opt_out_does_not_need_a_readable_database`, `test_mode_and_shown_verdict_belong_to_one_session`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_project_copy_starts_off_and_old_records_stay_in_place`, `test_opt_out_does_not_need_a_readable_database`, `test_mode_and_shown_verdict_belong_to_one_session`, `test_model_cannot_switch_peekit_or_call_the_hook_tool`
 
 **Acceptance Scenarios**:
 
-1. **Given** 새 세션(처음 여는 작업 폴더나 그 복사본도), **When** `peekit_status()`를 부르면, **Then** `mode: "off"` 상태를 돌려준다. `peekit_status(include_pending=true)`나 다른 8개 도구를 부르면 "사용하기를 먼저 켜 주세요" 오류다.
+1. **Given** 새 세션(처음 여는 작업 폴더나 그 복사본도), **When** `peekit_status()`를 부르면, **Then** `mode: "off"` 상태를 돌려준다. `peekit_status(include_pending=true)`나 다른 4개 도구(`peekit_read_source`, `peekit_save_plan`, `peekit_save_contract`, `peekit_action`)를 부르면 "사용하기를 먼저 켜 주세요" 오류다.
 2. **Given** `peekit_set_mode(true)`, **When** 켜면, **Then** 이 세션만 켜진다. DB의 수정 예약, 안내 기록은 지우지 않고, 다음 메시지 때 안내 글을 다시 준다. 예전 버전이 남긴 작업 폴더의 동의 파일(`enabled`)은 켜짐으로 보지 않는다.
 4. **Given** 두 세션이 같은 작업 폴더를 씀, **When** 한쪽이 켜고 끄거나 판정을 보이면, **Then** 다른 쪽의 사용하기와 표시 판정은 그대로다.
 3. **Given** 상태 DB를 읽을 수 없음, **When** `peekit_set_mode(false)`, **Then** 그래도 끌 수 있다.
 5. **Given** 켜진 세션, **When** 같은 세션 ID로 서버가 다시 뜨면(세션 도중 다시 연결, `/clear` 뒤, 하루 안의 `claude --resume`), **Then** 켜진 상태로 시작한다. 끈 세션이면 꺼진 상태로 시작한다.
 6. **Given** 꺼진 세션 A, **When** 같은 서버가 켜진 세션 B의 ID를 받아 켜지면, **Then** A에는 표시를 남기지 않는다.
+7. **Given** 켜지거나 꺼진 세션, **When** 모델이 `peekit_set_mode`나 `peekit_hook`을 부르면, **Then** PreToolUse 훅이 실행 전에 거부하고 사용하기는 그대로다. 피킷 UI의 호출은 같은 훅을 거치지만 통과한다(004 US1 9번).
 
 ---
 
@@ -163,7 +164,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세�
 
 ### Functional Requirements
 
-- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 범용 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_save_contract`이고, 서버 안내문(`instructions`)은 계획 저장과 계약 저장만 안내한다. 훅 전용 도구 `peekit_hook`은 모델에게 보이지 않는다(004).
+- **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 범용 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_save_contract`이고(`peekit_set_mode`는 피킷 UI가 부르는 사용자 스위치라 모델의 호출은 훅이 거부한다, US5), 서버 안내문(`instructions`)은 계획 저장과 계약 저장만 안내한다. 훅 전용 도구 `peekit_hook`은 모델에게 보이지 않는다(004).
 - **FR-002**: `peekit_save_plan`은 근거를 읽어 전처리하고, 실패해도 계획을 저장해 그 대상의 수정을 BLOCK해야 한다.
 - **FR-003**: 수정 대상은 작업 폴더 안의 파일만 받고, 외부 주소는 거부해야 한다.
 - **FR-004**: 수정 직전 검사는 대상 파일의 기준선과 엔진 판정을 함께 보고, 가장 센 판정을 내야 한다.
