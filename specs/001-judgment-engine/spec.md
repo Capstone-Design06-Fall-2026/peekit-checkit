@@ -114,11 +114,12 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 사람이 규칙을 쓰지 않는다. 사용자의 요청, 계획, 에이전트가 읽은 소스, 도구 인터페이스를 내부 LLM(사용자가 고른 제공자와
 모델, 기본값 없음)에 주면 구조화 출력으로 규칙을 받는다. 엔진이 소스에 맞춰 보고, 틀리면 문제를 알려 한 번 더 받는다. 끝내
-실패하면 그 계획은 등록되지만 검사에서 항상 BLOCK이다.
+실패하면 그 계획은 등록되지만 검사에서 항상 BLOCK이다. 에이전트가 근거로 지정한 소스에 규칙이 하나도 없으면, 그 소스를 통째로
+감시해 바뀌면 다시 정하게 한다. 내부 LLM이 규칙을 빠뜨려도 근거의 변화가 그냥 지나가지 않게 하려는 것이다.
 
 **Why this priority**: 규칙이 없으면 판정할 수 없다. 실패했을 때 통과시키지 않는 것이 fail-safe다.
 
-**Independent Test**: `tests/test_engine.py::test_preprocess_repairs_once_then_blocks`, `test_prompt_shows_request_plan_and_sources`
+**Independent Test**: `tests/test_engine.py::test_preprocess_repairs_once_then_blocks`, `test_prompt_shows_request_plan_and_sources`, `test_declared_source_without_rules_is_watched_whole`, `test_malformed_answer_or_provider_bug_never_raises`, `test_provider_or_normalizer_exceptions_block_instead_of_raising`, `test_change_to_an_unruled_declared_source_is_never_keep`, `tests/test_workspace.py::WorkspaceTests::test_empty_or_malformed_rules_still_block_changed_basis`
 
 **Acceptance Scenarios**:
 
@@ -126,6 +127,8 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 2. **Given** 두 번 다 실패하거나 LLM 호출이 실패함(키 없음 포함), **When** `preprocess()`, **Then** 예외 없이 `invalid` 등록을 돌려주고, 그 등록의 `check()`는 "전처리 실패" BLOCK이다. 등록 중 소스를 읽다 난 예외(예: 답이 가리킨 후보 목록 `collection` 파일이 없거나 해석할 수 없음)도 등록 오류로 보고 다시 묻는다.
 3. **Given** 경고만 있는 답, **When** 경고를 붙여 다시 묻고 그 답도 오류가 없으면, **Then** 경고 수와 상관없이 오류 없는 마지막 답을 경고와 함께 등록한다.
 4. **Given** 서로를 무력화하는 규칙(choice 조건을 계약으로 반복, 바인딩한 필드를 watch, == 조건, 계약으로 고정, choice의 후보 목록을 watch), **When** 등록하면, **Then** 오류로 거부해 다시 받는다.
+5. **Given** 에이전트가 계획의 근거로 지정한 소스(`PlanInput.declared`) 가운데 어떤 규칙도 읽지 않는 소스(빈 규칙 답 포함), **When** `preprocess()`, **Then** 그 소스를 짚어 한 번 더 묻고, 그래도 규칙이 없으면 그 소스 전체 watch(`path: ""`)를 더해 등록하고 경고로 알린다. 그 소스가 바뀌면 REPLAN, 사라지면 BLOCK이다. 근거가 없는 계획의 빈 규칙은 그대로 정상 등록이다.
+6. **Given** 스키마와 모양이 다른 답(목록 자리에 글, 객체 자리에 목록, 모르는 enum 값)이나 제공자가 낸 어떤 예외, **When** `preprocess()`, **Then** 예외를 내지 않고 실패한 시도로 센다. 끝내 실패하면 `invalid` 등록이다.
 
 ---
 
@@ -152,14 +155,15 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **FR-007**: 소스를 읽을 수 없거나, 전처리가 실패했거나, 검사 중 예외가 나면 BLOCK이어야 한다.
 - **FR-008**: 전처리 스키마는 모든 필드가 필수이고 union이 없어야 한다(구조화 출력 제약). "없음"은 빈 문자열, 값은 JSON 글, 예산 한도 0은 예산 없음이다.
 - **FR-009**: 참조는 `@슬롯/포인터`(고른 항목을 따라감)나 `소스URI#/포인터`, 자리는 `소스URI` 또는 `소스URI#/포인터` 글이어야 한다. 포인터는 JSON Pointer다.
-- **FR-010**: 전처리는 실패한 답에 문제 목록을 붙여 최대 `attempts`(기본 2)번 묻고, 끝내 실패하면 예외 대신 BLOCK되는 등록을 돌려줘야 한다.
+- **FR-010**: 전처리는 실패한 답에 문제 목록을 붙여 최대 `attempts`(기본 2)번 묻고, 끝내 실패하면 예외 대신 BLOCK되는 등록을 돌려줘야 한다. 답의 모양은 스키마의 타입과 enum으로 먼저 검사하고, 내부 LLM 호출, 정규화, 등록에서 난 모든 `Exception`을 실패한 시도로 센다.
 - **FR-011**: 엔진(`engine.py`)은 표준 라이브러리만 쓴다. 코어는 내부 LLM을 `structured(system, prompt, schema)` 인터페이스(`llm.py`의 `StructuredLLM`)와 `LLMError`로만 다루고, 어떤 제공자가 답하는지 모른다. 제공자 구현과 키는 코어 밖에 있다(007).
 - **FR-012**: 결과는 판정, 발견 목록(판정, 글, 소스, 포인터), Peek한 수, `reread`(버전이 바뀌었거나 사라졌거나 확인할 수 없던 등록 소스), BLOCK/REPLAN/REFRESH별 목록, 새 인자를 담아야 하고 `describe()`로 사람이 읽을 글을 만들 수 있어야 한다.
+- **FR-014**: 전처리 입력의 소스가 에이전트가 지정한 계획의 근거이면(`declared`, 런타임의 `peekit_save_plan`), 어떤 규칙도 읽지 않는 근거(choice 후보 목록 포함 어떤 자리에도 안 나오는 소스)마다 전체 watch를 더해 등록해야 한다. 더하기 전에 그 근거를 짚어 한 번 더 묻는다. 벤치처럼 읽은 소스를 모두 넘기는 입력(`declared=false`)에는 더하지 않는다.
 - **FR-013**: 문서 형식 처리는 계층 구조여야 한다. 모든 텍스트 파일의 기본 fallback은 histogram 기반 줄 범위 diff(`linediff.py`)로 감시 대상 줄 밖의 변경을 무시하고, 그 앞단에서 JSON 등 구조화 형식 파서가 먼저 적용되어 다른 형식도 같은 방식으로 확장할 수 있어야 한다. 코어는 외부 전용 검토 API에 의존하지 않고, 판정은 등록한 규칙의 발견만으로 정한다.
 
 ### Key Entities
 
-- **PlanInput**: 사용자의 요청, 계획(`steps`: action과 args, `choices`: 슬롯 → 고른 항목 URI), 읽은 소스 스냅숏, 도구 인터페이스, 추가 맥락.
+- **PlanInput**: 사용자의 요청, 계획(`steps`: action과 args, `choices`: 슬롯 → 고른 항목 URI), 읽은 소스 스냅숏, 도구 인터페이스, 추가 맥락, 소스가 에이전트가 지정한 근거인지(`declared`).
 - **Spec(전처리 결과)**: `choices`, `conditions`, `watches`, `bindings`, `budget`, `contracts`.
 - **Registration**: 형식 번호, 계획, 정규화된 spec, 소스별 버전, 기준선(값, 바인딩, 총액, watch digest, 계약 상태, 고른 항목 id), 경고. 실패하면 `invalid` 이유 목록.
 - **Check 결과**: 판정, 발견 목록, 다시 읽은 소스, 새 인자.
@@ -173,6 +177,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **SC-002**: `tests/test_engine.py`의 경우별 정답 시험(`test_cases_match_answers`)이 모두 통과한다.
 - **SC-003**: 전처리가 실패한 계획은 어떤 경우에도 KEEP, REFRESH, REPLAN을 받지 않는다.
 - **SC-004**: 엔진 모듈은 외부 패키지 없이 import된다.
+- **SC-005**: `declared` 입력으로 등록된 계획은, 어떤 규칙도 읽지 않던 근거가 바뀌면 KEEP을 받지 않는다(무작위 규칙 시험 `test_change_to_an_unruled_declared_source_is_never_keep`).
 
 ## Assumptions
 
@@ -188,4 +193,5 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - **fail-safe 2, 3번**: constitution III의 "고친 직후 재검증에서 같은 분기가 또 REPLAN이면 BLOCK"과 "compare-and-execute가 두 번 거부되면 BLOCK"을 세는 코드는 없다. 매 검사가 독립이다. 2번은 등록 검증이 대신 맡는다. 다시 저장한 계획이 고른 항목이 조건을 어기거나 조건이 저장 시점에 이미 깨져 있으면 등록 오류라 BLOCK이다. 저장 뒤 근거가 또 바뀌어 나는 REPLAN은 새 변화로 보고 따로 막지 않는다. 3번은 막는 것이 없다.
 - **compare-and-execute**: 정의에서는 KEEP일 때 검증한 버전을 함께 보내 실행한다. 지금 엔진은 판정만 내고, 실행 쪽 버전 대조는 런타임의 파일 기준선 확인(002)에만 있다.
 - **계약 구현이 둘이다**: `contracts.py`의 `ToolContract`/`capture`/`check`는 런타임의 `peekit_save_contract`와 Bash, 외부 MCP 실행 직전 검사(002 US7)만 쓰고 벤치는 쓰지 않는다. 계획(`peekit_save_plan`)의 판정은 전처리가 만든 `spec.contracts`로 한다.
+- **인자 값의 근거 추적**: 바인딩이 없는 인자의 값이 근거에서 온 것인지는 보지 않는다. 그 근거에 다른 규칙이 하나라도 있으면 통째 감시를 더하지 않으므로, 옮겨 쓴 값이 바뀌어도 KEEP일 수 있다. 값이 있는 자리를 규칙이 덮는지 보는 검사는 따로 다룬다.
 - **없는 문서 참조**: `contracts.py` docstring이 가리키는 "world.py"는 레포에 없다(예전 손으로 쓴 규칙 코드). 벤치 docstring의 "SPEC.md"는 006에 적었다.
