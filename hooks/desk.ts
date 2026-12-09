@@ -538,6 +538,8 @@ async function deskTick($: any): Promise<void> {
       verdict: v ? { code: v.code, title: v.title } : null,
       line: lineOf(core),
       savings: core.status ? { tokens: core.status.savings.tokens, usd: core.status.savings.usd ?? null, checks: core.status.savings.checks ?? 0 } : null,
+      // 미리 보기나 가짜 서버의 숫자면 피킷이 절약 문장에 (연습)을 붙인다 (bridge.md 창 상태)
+      practice: core.status?.practice === true,
       handled: deskHandled,
       plugin: { version: deskVersion, script: deskScript },
     })

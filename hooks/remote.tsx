@@ -7,7 +7,7 @@ import type { SvgRow } from './bubble-svg'
 import { TONE, isActive, moodOf } from './contract'
 import { T } from './copy'
 import { toggleDeskAuto } from './desk'
-import { comma, lineOf, usdText } from './format'
+import { comma, lineOf, markPractice, usdText } from './format'
 import { connect, openPractice, practice, runAction, toggleUse } from './link'
 import { menuItems, menuTitle, pressItem } from './menu'
 import { rightSide } from './screens'
@@ -91,7 +91,7 @@ function remotePanel($: any, ui: UiState, core: CoreView, s: Settings): { rows: 
   const rows: SvgRow[] = [{ k: 'chips', chips, title: head }, { k: 'text', text: lineOf(core) }]
   const sv = st.savings
   if (sv.checks && sv.tokens !== null) {
-    rows.push({ k: 'hero', text: T.save.hero(comma(sv.tokens)), amount: sv.usd !== undefined ? T.save.coin(usdText(sv.usd)) : undefined })
+    rows.push({ k: 'hero', text: markPractice(T.save.hero(comma(sv.tokens)), st.practice), amount: sv.usd !== undefined ? T.save.coin(usdText(sv.usd)) : undefined })
   } else rows.push({ k: 'text', text: T.save.empty, dim: true })
   const btns: RemoteBtn[] = st.actions.map((a, i) => ({ key: `act-${a.id}`, hotkey: String(i + 1), label: a.label, style: a.style, run: () => runAction($, a.id) }))
   if (sv.checks) btns.push({ key: 'savings', hotkey: String(btns.length + 1), label: T.btn.savings, style: 'plain', run: () => setPanel($, 'savings') })
@@ -107,7 +107,7 @@ function savingsRows(core: CoreView): { rows: SvgRow[]; ok: boolean } {
   return {
     ok: true,
     rows: [
-      { k: 'hero', text: T.save.hero(n), amount: sv.usd !== undefined ? T.save.coin(usdText(sv.usd)) : undefined },
+      { k: 'hero', text: markPractice(T.save.hero(n), core.status?.practice), amount: sv.usd !== undefined ? T.save.coin(usdText(sv.usd)) : undefined },
       { k: 'text', text: T.save.more(n, '') },
     ],
   }

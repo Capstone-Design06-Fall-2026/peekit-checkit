@@ -22,6 +22,12 @@ export function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** 연습 데이터(미리 보기, 가짜 서버)로 그린 숫자와 힌트 끝에 (연습)을 붙인다.
+ *  실제 서버의 상태(practice: false)에는 붙지 않는다 (spec 004 FR-012) */
+export function markPractice(text: string, practice: boolean | undefined): string {
+  return practice ? `${text} (${T.practice.tag})` : text
+}
+
 export function pickSettings(raw: unknown, base: Settings): Settings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   // 판 2 전에 저장한 설정은 디자인만 새 기본(하얀 말풍선)으로 바꾼다
