@@ -296,6 +296,29 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn('uri="settings.json"', prompt)
         self.assertIn("README.md", prompt)
 
+    def test_empty_or_malformed_rules_still_block_changed_basis(self):
+        """001 US5 5-6: a basis the model wrote no rule for is watched whole, and a malformed answer blocks."""
+        self.read("s", self.target)
+        self.read("s", self.config)
+        saved = self.work.save_plan(FakeLLM(spec()), session="s", target="README.md", action="기본값",
+                                    sources=["settings.json"], request=REQUEST, values={"timeout": 30})
+        self.assertTrue(saved["registered"])
+        self.assertEqual(len(saved["usage"]), 2)  # asked once more about the basis with no rule
+        self.assertEqual(saved["warnings"], ["settings.json: 이 근거를 읽는 규칙이 없어 전체를 감시함. 바뀌면 다시 정함(REPLAN)"])
+        self.assertEqual(self.work.resume()[0]["verdict"], "KEEP")
+        self.write_config(30, "dark")
+        self.assertEqual(self.work.resume()[0]["verdict"], "REPLAN")
+        self.assertEqual(self.work.begin_write("s", "edit", "README.md")["verdict"], "REPLAN")
+        # A malformed answer is stored as a failed plan, so the edit stays blocked.
+        self.read("s", self.config)
+        saved = self.work.save_plan(FakeLLM(spec(bindings=["timeout from settings"])), session="s",
+                                    target="README.md", action="기본값", sources=["settings.json"],
+                                    request=REQUEST, values={"timeout": 30}, revision=1)
+        self.assertFalse(saved["registered"])
+        self.assertIn("bindings[0]: 객체 형식이어야 함", saved["errors"][0])
+        self.assertEqual(self.work.resume()[0]["verdict"], "BLOCK")
+        self.assertEqual(self.work.begin_write("s", "edit-2", "README.md")["verdict"], "BLOCK")
+
     def test_old_records_become_gaps(self):
         self.work.set_enabled(True)
         self.work.db_file.parent.mkdir(parents=True)

@@ -374,3 +374,147 @@ def test_prompt_numbers_the_lines_of_text_sources(tmp_path):
     text = prompt(PlanInput(request="보고서 작성", plan={"steps": []},
                             observed=[reg_.read("guide.md"), reg_.read("post.json")]))
     assert "5\t- 파일 이름은 학번.pdf" in text and '{"status": "open"}' in text
+
+
+# A plan whose basis the agent named (peekit_save_plan's sources): a price list and a guide.
+EMPTY = {"choices": [], "conditions": [], "watches": [], "bindings": [], "budget": {"limit": 0, "terms": []},
+         "contracts": []}
+BASIS_PLAN = {"steps": [{"action": "write_note", "args": {"price": 28000}}]}
+PRICE = {"step": 0, "arg": "price", "kind": "value", "ref": "prices.json#/0/price", "times": 1, "max_len": ""}
+
+
+def write_prices(folder, price):
+    (folder / "prices.json").write_text(json.dumps([{"name": "A식당", "price": price}], ensure_ascii=False),
+                                        encoding="utf-8")
+
+
+def basis_registry(tmp_path):
+    from peekit_checkit.core.sources import LocalFileSource
+    write_prices(tmp_path, 28000)
+    (tmp_path / "guide.md").write_text(GUIDE, encoding="utf-8")
+    return SourceRegistry(default=LocalFileSource(tmp_path))
+
+
+def basis_input(reg_, *, declared=True, names=("prices.json", "guide.md")):
+    return PlanInput(request="3만 원 이하 식당의 가격을 메모에 적어 줘", plan=BASIS_PLAN,
+                     observed=[reg_.read(n) for n in names], declared=declared)
+
+
+def test_declared_source_without_rules_is_watched_whole(tmp_path):
+    reg_ = basis_registry(tmp_path)
+    llm = FakeLLM(EMPTY, EMPTY)
+    out = preprocess(basis_input(reg_), reg_, llm)
+    # Asked once more, naming each basis no rule reads; then each is watched whole.
+    assert out.ok and out.attempts == 2
+    assert "<problems>" in llm.prompts[1] and "prices.json: 계획의 근거로 지정된 소스인데" in llm.prompts[1]
+    assert [(w["source"], w["path"]) for w in out.registration["spec"]["watches"]] == [("prices.json", ""),
+                                                                                       ("guide.md", "")]
+    # PeekIt's own whole watch is announced, without the advice meant for a model that watched a whole list.
+    assert out.warnings == [f"{u}: 이 근거를 읽는 규칙이 없어 전체를 감시함. 바뀌면 다시 정함(REPLAN)"
+                            for u in ("prices.json", "guide.md")]
+    stored = json.loads(json.dumps(out.registration))
+    assert engine.check(stored, reg_)["verdict"] == "KEEP"
+    (tmp_path / "guide.md").write_text(GUIDE.replace("학번.pdf", "이름.pdf"), encoding="utf-8")
+    assert engine.check(stored, reg_)["verdict"] == "REPLAN"
+    (tmp_path / "guide.md").write_text(GUIDE, encoding="utf-8")
+    write_prices(tmp_path, 45000)
+    assert engine.check(stored, reg_)["verdict"] == "REPLAN"
+    (tmp_path / "prices.json").unlink()
+    assert engine.check(stored, reg_)["verdict"] == "BLOCK"
+
+    # A basis with a rule keeps it; only the other one is watched whole.
+    write_prices(tmp_path, 28000)
+    bound = dict(EMPTY, bindings=[PRICE])
+    out = preprocess(basis_input(reg_), reg_, FakeLLM(bound, bound))
+    assert out.ok and [(w["source"], w["path"]) for w in out.registration["spec"]["watches"]] == [("guide.md", "")]
+    write_prices(tmp_path, 29000)
+    assert engine.check(out.registration, reg_)["verdict"] == "REFRESH"
+
+    # Sources that are only what the agent read (the bench) get no watch they did not ask for.
+    out = preprocess(basis_input(reg_, declared=False), reg_, FakeLLM(EMPTY))
+    assert out.ok and out.attempts == 1 and out.registration["spec"]["watches"] == [] and out.warnings == []
+    # A plan with no basis is complete with no rules.
+    out = preprocess(PlanInput(request="메모를 적어 줘", plan=BASIS_PLAN, declared=True), reg_, FakeLLM(EMPTY))
+    assert out.ok and out.attempts == 1 and out.registration["spec"]["watches"] == []
+    assert engine.check(out.registration, reg_)["verdict"] == "KEEP"
+
+
+@pytest.mark.parametrize("bad, problem", [
+    (dict(EMPTY, bindings=["price from the list"]), "bindings[0]: 객체 형식이어야 함 (지금 글)"),
+    (dict(EMPTY, bindings="price"), "bindings: 목록 형식이어야 함 (지금 글)"),
+    (dict(EMPTY, budget=[]), "budget: 객체 형식이어야 함 (지금 목록)"),
+    (dict(EMPTY, watches=[{"source": "guide.md", "path": 5, "reason": ""}]), "watches[0].path: 글 형식이어야 함"),
+    (dict(EMPTY, bindings=[dict(PRICE, step="0", kind="copy")]), "bindings[0].step: 정수 형식이어야 함"),
+    (dict(EMPTY, conditions=[{"source": "prices.json", "path": "/0/price", "op": "<=", "value": 30000,
+                              "reason": ""}]), "conditions[0].value: 글 형식이어야 함 (지금 정수)"),
+    ([EMPTY], "객체가 아닙니다"),
+])
+def test_malformed_answer_or_provider_bug_never_raises(tmp_path, bad, problem):
+    reg_ = basis_registry(tmp_path)
+    llm = FakeLLM(bad, bad)
+    out = preprocess(basis_input(reg_), reg_, llm)
+    assert not out.ok and problem in out.errors[0]
+    assert "<problems>" in llm.prompts[1] and problem in llm.prompts[1]
+    assert engine.check(out.registration, reg_)["verdict"] == "BLOCK"
+
+
+def test_provider_or_normalizer_exceptions_block_instead_of_raising(tmp_path, monkeypatch):
+    module = sys.modules["peekit_checkit.core.preprocess"]  # the package exports the function by the same name
+    reg_ = basis_registry(tmp_path)
+    out = preprocess(basis_input(reg_), reg_, FakeLLM(ValueError("Expecting value"), KeyError("text")))
+    assert not out.ok and out.errors == ["내부 LLM 호출 실패: KeyError: 'text'"]
+    assert engine.check(out.registration, reg_)["verdict"] == "BLOCK"
+    bound = dict(EMPTY, bindings=[PRICE])
+    out = preprocess(basis_input(reg_), reg_, FakeLLM(TypeError("bad"), bound))
+    assert out.ok and out.attempts == 2
+
+    def broken(raw):
+        raise KeyError("rank")
+    monkeypatch.setattr(module, "normalize", broken)
+    llm = FakeLLM(bound, bound)
+    out = preprocess(basis_input(reg_), reg_, llm)
+    assert not out.ok and out.errors == ["답을 읽을 수 없음: KeyError: 'rank'"] and "<problems>" in llm.prompts[1]
+
+
+def test_change_to_an_unruled_declared_source_is_never_keep(tmp_path):
+    """SC-005: whatever the model leaves out (all, some or no rules), a change to a declared source no rule names
+    is never KEEP. Rules here are random watches; the sources are random JSON objects and a numbered text."""
+    import random
+    from peekit_checkit.core.sources import LocalFileSource
+    for seed in range(40):
+        rnd = random.Random(seed)
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        docs = {f"s{i}.json": {f"k{j}": rnd.randint(1, 9) for j in range(4)} for i in range(3)}
+        docs["notes.md"] = "\n".join(f"줄 {j} {rnd.randint(1, 9)}" for j in range(6)) + "\n"
+
+        def write(name, doc):
+            (folder / name).write_text(doc if isinstance(doc, str) else json.dumps(doc), encoding="utf-8")
+        for name, doc in docs.items():
+            write(name, doc)
+        reg_ = SourceRegistry(default=LocalFileSource(folder))
+        names = list(docs)
+        ruled = rnd.sample(names, rnd.randint(0, len(names)))
+        watches = [{"source": n, "path": f"L{rnd.randint(1, 6)}" if n.endswith(".md") else f"/k{rnd.randint(0, 3)}",
+                    "reason": "근거"} for n in ruled]
+        answer = dict(EMPTY, watches=watches)
+        inp = PlanInput(request="메모를 적어 줘", plan={"steps": [{"action": "write", "args": {}}]},
+                        observed=[reg_.read(n) for n in names], declared=True)
+        out = preprocess(inp, reg_, FakeLLM(answer, answer))
+        assert out.ok, (seed, out.errors)
+        stored = json.loads(json.dumps(out.registration))
+        assert engine.check(stored, reg_)["verdict"] == "KEEP"
+        for name in names:
+            if name in ruled:
+                continue
+            doc = docs[name]
+            if isinstance(doc, str):
+                lines = doc.split("\n")
+                k = rnd.randrange(len(lines) - 1)
+                changed = "\n".join(lines[:k] + [lines[k] + " 바뀜"] + lines[k + 1:])
+            else:
+                key = rnd.choice(list(doc))
+                changed = {**doc, key: doc[key] + 10}
+            write(name, changed)
+            assert engine.check(stored, reg_)["verdict"] != "KEEP", (seed, name)
+            write(name, doc)

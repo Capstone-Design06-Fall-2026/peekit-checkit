@@ -85,6 +85,40 @@ class SpecError(ValueError):
     pass
 
 
+_TYPES = {"object": "객체", "array": "목록", "string": "글", "integer": "정수", "number": "숫자"}
+
+
+def _kind(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "참/거짓"
+    return {dict: "객체", list: "목록", str: "글", int: "정수", float: "숫자"}.get(type(value), type(value).__name__)
+
+
+def shape(value: Any, node: dict = SCHEMA, where: str = "") -> list[str]:
+    """Where an answer breaks the schema's types and enums. Structured outputs keep them through the APIs, but a
+    CLI, the session model or an older model may not, and a wrong shape must be a SpecError, never a crash. A
+    missing field is left to normalize(), which reads it as absent."""
+    kind = node.get("type")
+    fits = {"object": isinstance(value, dict), "array": isinstance(value, list), "string": isinstance(value, str),
+            "integer": type(value) is int,
+            "number": isinstance(value, (int, float)) and not isinstance(value, bool)}.get(kind, True)
+    if not fits:
+        return [f"{where or '답'}: {_TYPES[kind]} 형식이어야 함 (지금 {_kind(value)})"]
+    if "enum" in node and value not in node["enum"]:
+        return [f"{where or '답'}: {', '.join(node['enum'])} 가운데 하나여야 함 (지금 {value!r})"]
+    problems: list[str] = []
+    if kind == "object":
+        for key, sub in node.get("properties", {}).items():
+            if key in value:
+                problems += shape(value[key], sub, f"{where}.{key}" if where else key)
+    elif kind == "array":
+        for i, item in enumerate(value):
+            problems += shape(item, node["items"], f"{where}[{i}]")
+    return problems
+
+
 def literal(text: Any, where: str) -> Any:
     """Decode a JSON-text value. "$today" stays a marker the engine resolves when it checks."""
     if not isinstance(text, str):
@@ -174,6 +208,10 @@ def normalize(raw: Any) -> dict:
     """Decode literals and drop "absent" placeholders. Raises SpecError for shapes the schema cannot rule out."""
     if not isinstance(raw, dict):
         raise SpecError("전처리 결과가 객체가 아닙니다.")
+    problems = shape(raw)
+    if problems:
+        more = f" (외 {len(problems) - 8}곳)" if len(problems) > 8 else ""
+        raise SpecError("답의 형식이 스키마와 다름: " + "; ".join(problems[:8]) + more)
     out: dict = {"choices": [], "conditions": [], "watches": [], "bindings": [], "budget": None, "contracts": []}
     slots = set()
     for i, c in enumerate(raw.get("choices") or []):

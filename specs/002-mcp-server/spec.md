@@ -36,7 +36,7 @@ revision을 돌려준다.
 **Acceptance Scenarios**:
 
 1. **Given** 사용하기가 켜짐, **When** target, action, sources, values, request로 저장하면, **Then** `{target, revision, registered, errors, warnings}`를 돌려주고 revision이 1 오른다.
-2. **Given** 전처리가 실패함, **When** 저장하면, **Then** 계획은 저장되고 `registered: false`이며, 다시 저장하거나 계획이 닫힐 때까지(FR-011, 연결된 작업 삭제 포함) 그 대상의 수정은 BLOCK이다.
+2. **Given** 전처리가 실패함(내부 LLM의 답이 형식에 안 맞거나 호출이 실패한 경우 포함), **When** 저장하면, **Then** 계획은 저장되고 `registered: false`이며, 다시 저장하거나 계획이 닫힐 때까지(FR-011, 연결된 작업 삭제 포함) 그 대상의 수정은 BLOCK이다.
 3. **Given** 대기 계획이 있음, **When** 다른 revision으로 저장하면, **Then** "작업 버전이 달라졌습니다" 오류다. 단 제목, 기준선, 등록이 모두 같은 저장(Edge Cases)이면 revision 검사 없이 기존 revision을 돌려준다.
 4. **Given** request가 비었거나 sources가 비었거나 target이 sources에 들어 있음, **When** 저장하면, **Then** 오류다.
 5. **Given** target이 외부 주소(`https://` 등), **When** 저장하면, **Then** 거부한다(constitution V).
@@ -165,7 +165,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세�
 ### Functional Requirements
 
 - **FR-001**: 서버는 stdio MCP 서버 `peekit`으로 떠야 하고, 모델에게 보이는 범용 도구는 `peekit_save_plan`, `peekit_read_source`, `peekit_status`, `peekit_set_mode`, `peekit_action`, `peekit_save_contract`이고(`peekit_set_mode`는 피킷 UI가 부르는 사용자 스위치라 모델의 호출은 훅이 거부한다, US5), 서버 안내문(`instructions`)은 계획 저장과 계약 저장만 안내한다. 훅 전용 도구 `peekit_hook`은 모델에게 보이지 않는다(004).
-- **FR-002**: `peekit_save_plan`은 근거를 읽어 전처리하고, 실패해도 계획을 저장해 그 대상의 수정을 BLOCK해야 한다.
+- **FR-002**: `peekit_save_plan`은 근거를 읽어 전처리하고, 실패해도 계획을 저장해 그 대상의 수정을 BLOCK해야 한다. `sources`는 에이전트가 지정한 근거라서, 규칙이 하나도 없는 근거는 통째로 감시한다(001 FR-014). 그 경고는 `warnings`로 돌려준다.
 - **FR-003**: 수정 대상은 작업 폴더 안의 파일만 받고, 외부 주소는 거부해야 한다.
 - **FR-004**: 수정 직전 검사는 대상 파일의 기준선과 엔진 판정을 함께 보고, 가장 센 판정을 내야 한다.
 - **FR-005**: 수정 예약은 대상마다 하나다. 120초가 지난 예약은 다른 `begin_write()`가 지우고 새로 잡을 수 있고, 계획 저장은 그 예약을 무시한다(지우지는 않음). 같은 세션과 호출 ID의 재시도는 허용한다. `finish_write()`는 만료 시각을 보지 않으므로, 회수되지 않은 예약이면 120초가 지나도 완료를 받아들인다.

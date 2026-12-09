@@ -454,7 +454,8 @@ class Workspace:
         plan = {"choices": {}, "steps": [{"action": action, "target": name, "args": dict(values or {})}]}
         context = (f"The plan edits the workspace file {name}. PeekIt separately blocks the edit when that file "
                    "changes, so do not write rules on it. args are the values the edit will write.")
-        out = preprocess(PlanInput(request=request, plan=plan, observed=snaps, context=context), self.registry, llm)
+        out = preprocess(PlanInput(request=request, plan=plan, observed=snaps, context=context, declared=True),
+                         self.registry, llm)
         saved = self.checkpoint(session, name, action, out.registration, revision, task_id=task_id)
         return {"target": name, "revision": saved, "registered": out.ok, "errors": out.errors,
                 "warnings": out.warnings, "usage": out.usage}
