@@ -94,6 +94,8 @@ def create_server(root: str | Path, channel: LocalChannel | None = None, *, llm:
                  "savings": {"tokens": None}, "actions": []}
         if enabled:
             state["actions"] = [{"id": "check", "label": "작업 근거 확인", "style": "primary"}]
+            if recent:  # The button names the verdict on screen: a click after it changed drops nothing (002 FR-018).
+                state["actions"].append({"id": f"drop:{recent['time']}", "label": "이 행동 지우기", "style": "secondary"})
         return text(state)
 
     # Only Claude Code's mcp_tool hooks (hooks/hooks.json) call this. A tool without "model" in its UI
@@ -174,10 +176,27 @@ def create_server(root: str | Path, channel: LocalChannel | None = None, *, llm:
         work.set_enabled(on)
         return status()
 
+    def drop(shown_time: str):
+        """Release the saved next action the panel showed when the user clicked its button (002 FR-018)."""
+        shown = work.shown
+        if not shown:
+            message = "지울 다음 행동이 없어요."
+        elif shown_time != str(shown["time"]) or not work.drop(shown["result"]):
+            message = "다음 행동이 바뀌었어요. 다시 확인해 주세요."
+        else:
+            if work.shown is shown:  # Tools run on worker threads: a verdict a hook showed meanwhile stays.
+                work.settle()
+            message = f"저장한 다음 행동을 지웠어요: {shown['result']['target']}"
+        state = json.loads(status())
+        state["message"] = message
+        return text(state)
+
     @tool
     def peekit_action(id: str) -> str:
-        """Run the selected UI action."""
+        """The user's PeekIt panel menu (check, drop). Do not call it; a model call is denied."""
         require_enabled()
+        if id.startswith("drop:"):
+            return drop(id.removeprefix("drop:"))
         if id != "check":
             raise ValueError("알 수 없는 메뉴입니다.")
         plans = work.resume()

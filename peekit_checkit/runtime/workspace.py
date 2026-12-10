@@ -616,16 +616,36 @@ class Workspace:
                 rows = db.execute("SELECT * FROM plans WHERE pending=1 ORDER BY target").fetchall()
                 gaps = db.execute("""SELECT g.*, coalesce(p.revision,0) AS revision FROM gaps g
                                       LEFT JOIN plans p ON p.target=g.target AND p.pending=1 ORDER BY g.target""").fetchall()
-                tasks = db.execute("SELECT task_id,label FROM tasks WHERE target IS NULL ORDER BY rowid").fetchall()
+                tasks = db.execute("SELECT session,task_id,label FROM tasks WHERE target IS NULL ORDER BY rowid").fetchall()
                 contract_rows = db.execute("SELECT * FROM contracts WHERE pending=1 ORDER BY target").fetchall()
         blocked = {g["target"] for g in gaps}
         result = [self._gap(g) for g in gaps] + [self._check(row) for row in rows if row["target"] not in blocked]
         result.extend(self._check_contract_row(row) for row in contract_rows)
         for task in tasks:
             result.append({"kind": "unbound", "target": f"Task {task['task_id']}", "revision": 0,
+                           "session": task["session"], "task_id": task["task_id"],
                            "action": task["label"], "verdict": "BLOCK", "changes": [
                                {"verdict": "BLOCK", "path": "", "reason": "이 행동에 쓰인 근거가 아직 연결되지 않았습니다."}]})
         return result
+
+    def drop(self, item: dict) -> bool:
+        """Release the pending item the user dropped from the panel (002 FR-018). False if it changed or ended."""
+        kind, target, revision = item.get("kind", "file"), item["target"], item["revision"]
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if kind == "contract":
+                return db.execute("UPDATE contracts SET pending=0 WHERE target=? AND revision=? AND pending=1",
+                                  (target, revision)).rowcount > 0
+            if kind == "unbound":
+                return db.execute("DELETE FROM tasks WHERE session=? AND task_id=? AND target IS NULL",
+                                  (item["session"], item["task_id"])).rowcount > 0
+            plan = db.execute("SELECT revision FROM plans WHERE target=? AND pending=1", (target,)).fetchone()
+            gap = db.execute("SELECT 1 FROM gaps WHERE target=?", (target,)).fetchone()
+            if (plan["revision"] if plan else 0 if gap else None) != revision:
+                return False
+            db.execute("UPDATE plans SET pending=0 WHERE target=? AND pending=1", (target,))
+            db.execute("DELETE FROM gaps WHERE target=?", (target,))
+            return True
 
     def begin_write(self, session: str, call_id: str, path: str) -> dict | None:
         """Check the current disk state at the native write boundary and reserve a matching edit."""

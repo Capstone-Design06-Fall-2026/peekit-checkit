@@ -599,8 +599,8 @@ class WorkspaceTests(unittest.TestCase):
         asyncio.run(after_restart())
 
     def test_model_cannot_switch_peekit_or_call_the_hook_tool(self):
-        """Only the user turns PeekIt on or off (002 FR-001). The hook denies the model's call, on or off, and lets the
-        PeekIt UI's own call (toolu_plugin_ id) through."""
+        """Only the user turns PeekIt on or off or runs its menu actions (002 FR-001, FR-018). The hook denies the
+        model's call, on or off, and lets the PeekIt UI's own call (toolu_plugin_ id) through."""
         def pre(tool, call, args=None):
             return host.answer(self.work, {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),
                                            "tool_name": tool, "tool_input": args or {}, "tool_use_id": call})
@@ -609,7 +609,7 @@ class WorkspaceTests(unittest.TestCase):
         for enabled in (True, False):
             self.work.set_enabled(enabled)
             for prefix in host.SERVERS:
-                for name in ("peekit_set_mode", "peekit_hook"):
+                for name in ("peekit_set_mode", "peekit_hook", "peekit_action"):
                     for call in model_calls:
                         out = pre(prefix + name, call, {"on": not enabled})["hookSpecificOutput"]
                         self.assertEqual(out["permissionDecision"], "deny")
@@ -624,6 +624,72 @@ class WorkspaceTests(unittest.TestCase):
             post = {"hook_event_name": "PostToolUse", "session_id": "s", "cwd": str(self.root),
                     "tool_name": host.SERVERS[0] + "peekit_set_mode", "tool_input": {}, "tool_response": {}}
             self.assertEqual(host.answer(self.work, post), {})
+
+    def test_user_drops_only_the_saved_action_the_panel_shows(self):
+        """A saved next action nobody will finish stays pending (002 FR-011): a leftover git push contract asks the
+        internal model on every shell call. The user drops the one the panel shows (US4 6, FR-018)."""
+        server = create_server(self.root, session="s")
+
+        def call(name, args=None):
+            out = asyncio.run(server.call_tool(name, args or {}))
+            return json.loads(out[0].text if isinstance(out, list) else out.content[0].text)
+
+        def buttons(state):
+            return [a["id"].split(":")[0] for a in state["actions"]]
+
+        def drop(state):
+            """Click the drop button the state offered."""
+            button, = (a for a in state["actions"] if a["id"].startswith("drop:"))
+            self.assertEqual((button["label"], button["style"]), ("이 행동 지우기", "secondary"))
+            return call("peekit_action", {"id": button["id"]})
+
+        call("peekit_set_mode", {"on": True})
+        self.assertEqual(buttons(call("peekit_status")), ["check"])
+        self.assertEqual(call("peekit_action", {"id": "drop:1"})["message"], "지울 다음 행동이 없어요.")
+
+        # A contract: check shows it, drop clears it and the shown verdict.
+        self.work.save_contracts("git push", [{"type": "unchanged", "uri": "settings.json"}], session="old")
+        shown = call("peekit_action", {"id": "check"})
+        self.assertEqual(shown["verdict"]["line"].split(" · ")[0], "git push")
+        self.assertEqual(buttons(shown), ["check", "drop"])
+        # A button from before the verdict on screen changed drops nothing.
+        again = call("peekit_action", {"id": "check"})
+        self.assertEqual(drop(shown)["message"], "다음 행동이 바뀌었어요. 다시 확인해 주세요.")
+        self.assertEqual([p["target"] for p in self.work.resume()], ["git push"])
+        dropped = drop(again)
+        self.assertEqual(dropped["message"], "저장한 다음 행동을 지웠어요: git push")
+        self.assertIsNone(dropped["verdict"])
+        self.assertEqual(buttons(dropped), ["check"])
+        self.assertEqual(self.work.resume(), [])
+
+        # Unbound tasks: only the shown session's task goes, not another session's task of the same number.
+        self.work.note_task("old", "3", "근거 없는 작업")
+        self.work.note_task("other", "3", "남의 작업")
+        self.assertEqual(drop(call("peekit_action", {"id": "check"}))["message"], "저장한 다음 행동을 지웠어요: Task 3")
+        with closing(sqlite3.connect(self.work.db_file)) as db:
+            self.assertEqual(db.execute("SELECT session FROM tasks").fetchall(), [("other",)])
+        self.work.close_task("other", "3", deleted=True)
+
+        # A plan saved again after the panel showed it drops nothing until checked again.
+        self.bind()
+        shown = call("peekit_action", {"id": "check"})
+        self.save("first", action="다시 정한 행동", revision=1)
+        self.assertEqual(drop(shown)["message"], "다음 행동이 바뀌었어요. 다시 확인해 주세요.")
+        self.assertEqual([p["revision"] for p in self.work.resume()], [2])
+        self.assertEqual(drop(call("peekit_action", {"id": "check"}))["message"], "저장한 다음 행동을 지웠어요: README.md")
+        self.assertEqual(self.work.resume(), [])
+
+        # A target to register again (left by an old-format plan) goes with its gap.
+        with closing(sqlite3.connect(self.work.db_file)) as db:
+            with db:
+                db.execute("INSERT INTO gaps VALUES ('old.md', '예전 계획', 'peekit_save_plan으로 다시 등록해 주세요')")
+        shown = call("peekit_action", {"id": "check"})
+        self.assertEqual(shown["verdict"]["line"], "old.md · 예전 계획")
+        drop(shown)
+        self.assertEqual(self.work.resume(), [])
+        # An unknown menu is still an error.
+        with self.assertRaisesRegex(Exception, "알 수 없는 메뉴입니다"):
+            asyncio.run(server.call_tool("peekit_action", {"id": "drop"}))
 
     def test_hook_catches_unexpected_exceptions_as_fail_safe(self):
         pre = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.root),

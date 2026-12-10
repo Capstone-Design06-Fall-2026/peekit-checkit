@@ -36,10 +36,11 @@ SAVE_TOOLS = {server + name for server in SERVERS
 # them apart: a model's call carries the API's tool-use id (toolu_01..., toolu_bdrk_01..., toolu_vrtx_01...), the UI's
 # carries toolu_plugin_... (Claude Code 2.1.340). Only the model's form is denied: an unknown id lets the call through
 # as before rather than locking the person out of their own switch.
-USER_ONLY_TOOLS = {server + name for server in SERVERS for name in ("peekit_set_mode", "peekit_hook")}
+USER_ONLY_TOOLS = {server + name for server in SERVERS for name in ("peekit_set_mode", "peekit_action", "peekit_hook")}
 MODEL_CALL = re.compile(r"toolu_(?:(?:bdrk|vrtx)_)?01")
-USER_ONLY = ("Only the user turns PeekIt on or off (/peekit on, /peekit off). Do not call peekit_set_mode or "
-             "peekit_hook; if PeekIt is in the way, tell the user why and let them decide.")
+USER_ONLY = ("Only the user turns PeekIt on or off (/peekit on, /peekit off) and uses its panel menu. Do not call "
+             "peekit_set_mode, peekit_action or peekit_hook; if PeekIt is in the way, tell the user why and let them "
+             "decide.")
 LOOKUP = ("For saved targets and changed field locations, call peekit_status with include_pending=true. "
           "Read the relevant source with the normal Read tool (peekit_read_source for an external uri) before retrying.")
 

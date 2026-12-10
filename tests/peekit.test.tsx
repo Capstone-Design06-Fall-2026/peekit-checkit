@@ -49,10 +49,11 @@ const REPLAN = {
   details: ['바뀐 정보 12개 중 계획에 쓰인 3개 확인', '다시 계획 일부'],
 }
 
-// 가짜 검증 서버 대신 테스트가 답하는 엔진 호출들
-function fakeEngine(on: any, state: { status: any }) {
+// 가짜 검증 서버 대신 테스트가 답하는 엔진 호출들. calls에 부른 도구와 인자가 쌓인다
+function fakeEngine(on: any, state: { status: any }, calls: { tool: string; args?: Record<string, unknown> }[] = []) {
   on('mcp.connect', () => ({ value: { isConnected: true, server: 'plugin:peekit:peekit' } }))
   on('mcp.call', (_: unknown, e: { tool: string; args?: Record<string, unknown> }) => {
+    calls.push({ tool: e.tool, args: e.args })
     if (e.tool === 'peekit_set_mode') state.status = { ...state.status, mode: e.args?.on ? 'watching' : 'off' }
     if (e.tool === 'peekit_practice') state.status = { ...state.status, mode: 'watching', verdict: REPLAN }
     return { value: { content: [{ type: 'text', text: JSON.stringify(state.status) }], isError: false } }
@@ -147,6 +148,33 @@ test('판정이 오면 띠에 판정 이름과 피킷 대사', async ($, on) => 
   await ui.press({ key: 'close' })
   expect(await ui.find({ type: 'Text', text: /REPLAN/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /그 부분만 다시 짤게요/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('서버가 준 액션 두 개를 띠의 버튼으로 보이고, 이 행동 지우기는 받은 ID 그대로 보냄 (002 FR-018)', async ($, on) => {
+  const check = { id: 'check', label: '작업 근거 확인', style: 'primary' }
+  const state = { status: { ...STATUS, practice: false, verdict: REPLAN, actions: [check, { id: 'drop:7', label: '이 행동 지우기', style: 'secondary' }] } as any }
+  const calls: { tool: string; args?: Record<string, unknown> }[] = []
+  const toasts: string[] = []
+  fakeEngine(on, state, calls)
+  on('ui.toast', (_: unknown, e: any) => {
+    toasts.push(String(e.text ?? e))
+    return { value: undefined }
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'connect' })
+  await ui.press({ key: 'use' })
+  expect((await ui.find({ type: 'Button', key: 'act-check' }))?.props.hotkey).toBe('1')
+  const drop = await ui.find({ type: 'Button', key: 'act-drop:7' })
+  expect([drop?.props.hotkey, drop?.props.label]).toEqual(['2', '이 행동 지우기'])
+  expect((await ui.find({ type: 'Button', key: 'menu' }))?.props.hotkey).toBe('3')
+  // 서버는 지운 뒤 판정과 지우기 버튼을 뺀 상태와 알림을 돌려준다
+  state.status = { ...state.status, verdict: null, actions: [check], message: '저장한 다음 행동을 지웠어요: README.md' }
+  await ui.press({ key: 'act-drop:7' })
+  expect(calls.at(-1)).toEqual({ tool: 'peekit_action', args: { id: 'drop:7' } })
+  expect(toasts).toContain('저장한 다음 행동을 지웠어요: README.md')
+  expect(await ui.find({ type: 'Button', key: 'act-drop:7' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'act-check' })).toBeTruthy()
   await ui.unmount()
 })
 
