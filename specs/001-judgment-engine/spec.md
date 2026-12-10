@@ -107,6 +107,8 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 2. **Given** equals 계약, **When** 값이 기대와 달라지면, **Then** BLOCK이다.
 3. **Given** unchanged 계약, **When** 계획 때의 값과 달라지면, **Then** BLOCK이다.
 4. **Given** 계약 소스의 버전이 그대로이고 계획 때 지켜졌음, **When** `check()`, **Then** 다시 읽지 않는다.
+5. **Given** JSON이 아닌 소스(HTML, 텍스트)에 pointer 없는 unchanged 계약, **When** 본문이 계획 때와 달라지면, **Then** BLOCK이고, 그대로면 KEEP이다.
+6. **Given** JSON이 아닌 소스에 equals, absent 계약이나 pointer가 있는 unchanged 계약, **When** `capture()`, **Then** 원시 해석 오류가 아니라 JSON 근거가 필요하다는 이유와 대안(pointer 없는 unchanged)을 담은 오류(`NonJSONSource`)로 거부한다. 계획 뒤 소스가 JSON이 아니게 되면 `check()`는 같은 이유로 BLOCK이다.
 
 ---
 
@@ -140,6 +142,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 - 검사 중 예외(Peek, 다시 읽기, 규칙 계산에서 난 모든 `Exception`): BLOCK. 도구 계약의 검사(`contracts.check`)도 같다.
 - 등록 시점에 이미 조건이 깨졌거나, 계획에 없는 단계나 인자를 가리키거나, 한 인자에 바인딩이 둘 이상: 등록 오류.
 - 소스 내용의 기본 fallback은 텍스트 줄 범위 diff(`linediff.py`)이며, 그 앞단에서 JSON 등 구조화 형식 파서가 먼저 처리된다. UTF-8이 아니면 내용의 digest로 다룬다.
+- 도구 계약의 pointer, equals, absent는 JSON 소스에만 쓴다. pointer 없는 unchanged는 JSON 소스면 해석한 값을, 아니면 본문 바이트 전체를 digest로 비교한다. 그래서 열 때마다 바뀌는 HTML(시각, 토큰 등)에 건 unchanged 계약은 늘 BLOCK이다.
 - LLM에 보이는 소스는 목록 20개, 글 20000자에서 자른다.
 
 ## Requirements *(mandatory)*

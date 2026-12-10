@@ -139,7 +139,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세�
 
 **Acceptance Scenarios**:
 
-1. **Given** 행동 대상(예: `git push`)과 계약 목록(`equals`, `unchanged`, `absent`), **When** `peekit_save_contract`, **Then** 각 계약의 소스를 읽어 기준선을 저장하고 `target`, `revision`, `captured`(계약 수), `held`(저장 시점에 모두 성립했는지)를 돌려준다.
+1. **Given** 행동 대상(예: `git push`)과 계약 목록(`equals`, `unchanged`, `absent`), **When** `peekit_save_contract`, **Then** 각 계약의 소스를 읽어 기준선을 저장하고 `target`, `revision`, `captured`(계약 수), `held`(저장 시점에 모두 성립했는지)를 돌려준다. JSON이 아닌 근거(HTML 등)는 pointer 없는 `unchanged`로만 걸 수 있고, 다른 조합은 그 이유와 대안을 담은 오류로 저장을 거부한다(001 US4).
 2. **Given** 같은 대상에 대기 중인 계약, **When** 다른 revision으로 저장하면, **Then** "계약 버전이 달라졌습니다" 오류다. 내용이 같으면 revision을 올리지 않는다.
 3. **Given** 대기 중인 계약이 있고 셸 명령이나 외부 MCP 도구의 호출, **When** 실행 직전 검사(`check_contracts`), **Then** 내부 LLM이 그 호출이 해당하는 계약 대상을 고르고, 고른 대상의 계약만 검사한다. 하나라도 위반하면 그 대상의 BLOCK 판정을 돌려준다.
 4. **Given** 대기 중인 계약이 없음, **When** 실행 직전 검사, **Then** 내부 LLM을 부르지 않고 통과한다.

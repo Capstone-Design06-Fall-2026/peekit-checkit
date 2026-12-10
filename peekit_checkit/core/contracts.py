@@ -5,6 +5,8 @@ The three kinds follow the benchmark contracts in world.py, applied to registere
   unchanged - the value at `pointer` must be what it was when the plan was made
   absent    - no element of the array at `pointer` may match `match` (e.g. no duplicate application)
 A violated contract, or a source that cannot be read, is BLOCK.
+A pointer needs a JSON source. An `unchanged` contract without a pointer also works on any other source (HTML, plain
+text): it compares the whole body. Other contracts on a non-JSON source fail with NonJSONSource, which tells the agent so.
 
 capture() records each source version at plan time. check() Peeks first: a contract that held at that
 version still holds while the version is the same, so only changed sources are read again.
@@ -46,23 +48,49 @@ class ToolContract:
                    value=data.get("value"), match=data.get("match") or {}, message=data.get("message", ""))
 
 
+class NonJSONSource(ValueError):
+    """The contract needs a JSON source but the source is not JSON. Saving the contract fails with this."""
+
+    def __init__(self, uri: str):
+        super().__init__(
+            f"계약 근거가 JSON이 아닙니다: {uri}. equals, absent 계약과 pointer는 JSON 근거에만 쓸 수 있습니다. "
+            "HTML이나 텍스트 근거는 pointer 없는 unchanged 계약으로 본문 전체가 그대로인지 확인하세요.")
+
+
 def _digest(value) -> str:
     return fingerprint(json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False).encode("utf-8"))
 
 
+def _document(contract: ToolContract, snap: SourceSnapshot):
+    try:
+        return json.loads(snap.data)
+    except ValueError:  # JSONDecodeError, or UnicodeDecodeError for a body that is not text
+        raise NonJSONSource(contract.uri) from None
+
+
+def _value(contract: ToolContract, snap: SourceSnapshot) -> str:
+    """What an `unchanged` contract compares: the JSON value at its pointer, or the whole body of a non-JSON source."""
+    if not contract.pointer:
+        try:
+            return _digest(json.loads(snap.data))
+        except ValueError:
+            return fingerprint(snap.data)
+    return _digest(locate(_document(contract, snap), contract.pointer))
+
+
 def _violation(contract: ToolContract, snap: SourceSnapshot, before: str | None) -> str | None:
     """Why the contract fails against this snapshot, or None when it holds."""
-    current = locate(json.loads(snap.data), contract.pointer)
     where = contract.pointer or "/"
+    if contract.type == "unchanged":
+        if before is None:
+            return "계획 시점의 기준값이 없습니다."
+        return f"{where} 값이 계획 이후 바뀌었습니다." if _value(contract, snap) != before else None
+    current = locate(_document(contract, snap), contract.pointer)
     if contract.type == "equals":
         if current != contract.value:
             shown = json.dumps(current, ensure_ascii=False)
             return f"{where} = {shown} (기대 {json.dumps(contract.value, ensure_ascii=False)})"
         return None
-    if contract.type == "unchanged":
-        if before is None:
-            return "계획 시점의 기준값이 없습니다."
-        return f"{where} 값이 계획 이후 바뀌었습니다." if _digest(current) != before else None
     if not isinstance(current, list):
         raise ValueError("absent 계약은 목록을 가리켜야 합니다.")
     for index, item in enumerate(current):
@@ -98,9 +126,11 @@ def capture(registry: SourceRegistry, contracts: Sequence[ToolContract]) -> list
     baselines = []
     for contract in contracts:
         snap = sources.read(contract.uri)
-        value = _digest(locate(json.loads(snap.data), contract.pointer)) if contract.type == "unchanged" else None
+        value = _value(contract, snap) if contract.type == "unchanged" else None
         try:
             held = _violation(contract, snap, value) is None
+        except NonJSONSource:
+            raise
         except (ValueError, RecursionError):
             held = False
         baselines.append({"version": snap.version, "held": held, "value": value})

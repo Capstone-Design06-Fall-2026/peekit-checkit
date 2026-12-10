@@ -87,6 +87,38 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             contracts.check(self.registry, rules, [None])
 
+    def test_unchanged_without_pointer_compares_the_whole_body_of_a_non_json_source(self):
+        notice = self.root / "notice.html"
+        notice.write_text("<h1>과제 공지</h1><p>파일명: 학번_이름.pdf</p>", encoding="utf-8")
+        rules = [ToolContract("unchanged", "notice.html")]
+        base = contracts.capture(self.registry, rules)
+        self.assertTrue(base[0]["held"])
+        self.assertEqual(contracts.check(self.registry, rules, base), {"verdict": "KEEP", "changes": []})
+
+        notice.write_text("<h1>과제 공지</h1><p>파일명: 과제1_학번_이름.pdf</p>", encoding="utf-8")
+        result = contracts.check(self.registry, rules, base)
+        self.assertEqual(result["verdict"], "BLOCK")
+        self.assertEqual(result["changes"][0]["contract"], "unchanged")
+
+    def test_a_contract_that_needs_json_explains_a_non_json_source(self):
+        (self.root / "notice.html").write_text("<h1>과제 공지</h1>", encoding="utf-8")
+        for rule in (ToolContract("equals", "notice.html", "/status", "모집 중"),
+                     ToolContract("unchanged", "notice.html", "/status"),
+                     ToolContract("absent", "notice.html", "", match={"a": 1})):
+            with self.assertRaises(contracts.NonJSONSource) as caught:
+                contracts.capture(self.registry, [rule])
+            self.assertIn("JSON이 아닙니다", str(caught.exception))
+            self.assertIn("pointer 없는 unchanged", str(caught.exception))
+
+    def test_a_source_that_stops_being_json_blocks_with_the_reason(self):
+        rules = [ToolContract("equals", "posting.json", "/status", "모집 중")]
+        base = contracts.capture(self.registry, rules)
+        (self.root / "posting.json").write_text("<h1>점검 중</h1>", encoding="utf-8")
+        result = contracts.check(self.registry, rules, base)
+        self.assertEqual(result["verdict"], "BLOCK")
+        self.assertIn("JSON이 아닙니다", result["changes"][0]["reason"])
+        self.assertNotIn("Expecting value", result["changes"][0]["reason"])
+
     def test_any_exception_while_checking_blocks(self):
         rule = ToolContract("equals", "posting.json", "/status", "모집 중")
         baseline = contracts.capture(self.registry, [rule])

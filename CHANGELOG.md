@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.2 - 2026-12-10
+
+### 수정
+
+- HTML이나 텍스트 같은 JSON이 아닌 근거에 도구 계약을 저장하면 원시 `JSONDecodeError`("Expecting value")로 실패하던 문제를 고쳤다(#49). `pointer` 없는 `unchanged` 계약은 이제 본문 전체를 비교해, 본문이 바뀌면 `BLOCK`, 그대로면 `KEEP`이다.
+- JSON 근거가 필요한 계약(`equals`, `absent`, `pointer`가 있는 `unchanged`)을 JSON이 아닌 근거에 걸면, 이유와 대안을 담은 오류로 저장을 거부한다. 저장 뒤 근거가 JSON이 아니게 되면 같은 이유로 `BLOCK`한다.
+
 ## 0.8.1 - 2026-12-09
 
 ### 문서
