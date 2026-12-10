@@ -164,7 +164,9 @@ def create_server(root: str | Path, channel: LocalChannel | None = None, *, llm:
         """Save tool contracts for an irreversible action (a Bash command like "git push" or "gh pr create",
         or an external MCP tool name). PeekIt captures each contract's baseline now and checks it right before
         the action runs. Each contract is {type: "equals"|"unchanged"|"absent", uri, pointer?, value?, match?,
-        message?}. Pass the returned revision when updating contracts for the same target. Leave session empty."""
+        message?}. pointer, equals and absent need a JSON source; an HTML or text source takes only unchanged
+        without a pointer, which compares the whole body. Pass the returned revision when updating contracts for the
+        same target. Leave session empty."""
         require_enabled()
         result = work.save_contracts(target, contracts, action=action, session=session or None,
                                      revision=revision, task_id=task_id or None)
