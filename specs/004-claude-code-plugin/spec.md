@@ -38,9 +38,9 @@ Claude가 파일 수정 도구(`Edit`, `Write`, `NotebookEdit`)를 부르면 Pre
 
 **Acceptance Scenarios**:
 
-1. **Given** 사용하기가 켜지고 대기 계획의 수정 직전 검사(002 US2)가 KEEP이 아님, **When** Edit의 PreToolUse, **Then** `permissionDecision: deny`와 "PeekIt <판정>. ..." 이유를 돌려준다. 근거 소스가 바뀌었어도 다시 평가해 KEEP이면 통과시킨다.
+1. **Given** 사용하기가 켜지고 대기 계획의 수정 직전 검사(002 US2)가 KEEP이 아님, **When** Edit의 PreToolUse, **Then** `permissionDecision: deny`와 판정마다 정해 둔 이유(`host.DENY`: REFRESH는 계획은 그대로이고 값이 바뀜, REPLAN은 계획 일부가 깨짐, BLOCK은 그대로는 실행할 수 없으니 다시 시도하기 전에 `peekit_status`를 봄)를 돌려준다. 이유에는 파일 이름이나 값을 넣지 않는다. 근거 소스가 바뀌었어도 다시 평가해 KEEP이면 통과시킨다.
 2. **Given** 훅 처리 중 예외(`OutsideWorkspace` 제외), 엔진 수정 거부(`WriteDeniedError`), 또는 상태 DB 스키마 버전 불일치(`SchemaVersionError`), **When** PreToolUse, **Then** 수정을 거부한다. `WriteDeniedError`(읽은 뒤 파일 변경, 동시 수정 충돌, 요청 ID 누락)와 `SchemaVersionError`(세션 재시작 안내)는 "PeekIt BLOCK. <엔진 사유>"로 구체적 이유를 전달하고, 그 외 일반 예외는 원문을 노출하지 않고 "PeekIt 확인 필요"로 거부한다. 다른 이벤트에서는 같은 안내를 맥락으로만 알린다.
-3. **Given** 사용하기가 켜지고 셸 명령(`Bash`, `PowerShell`)이나 외부 MCP 도구(PeekIt 도구가 아닌 `mcp__*`)의 PreToolUse, **When** 서버의 계약 실행 직전 검사(002 US7)가 BLOCK이면, **Then** `permissionDecision: deny`와 "PeekIt BLOCK. ..." 이유를 돌려준다. 대기 중인 계약이 없거나 모두 성립하면 빈 출력이다.
+3. **Given** 사용하기가 켜지고 셸 명령(`Bash`, `PowerShell`)이나 외부 MCP 도구(PeekIt 도구가 아닌 `mcp__*`)의 PreToolUse, **When** 서버의 계약 실행 직전 검사(002 US7)가 BLOCK이면, **Then** `permissionDecision: deny`와 계약 거부 이유(`host.CONTRACT_DENY`, 실행하지 말고 `peekit_status`를 봄)를 돌려준다. 대기 중인 계약이 없거나 모두 성립하면 빈 출력이다.
 4. **Given** 작업 폴더 밖 파일(절대 경로), **When** Edit, **Then** 관여하지 않는다(Claude Code의 원래 권한을 따른다). 작업 폴더 안의 심볼릭 링크가 밖을 가리키거나 경로가 `..`로 밖으로 나가면 2번처럼 거부한다(003 US1).
 5. **Given** 사용하기가 꺼짐, **When** 어떤 이벤트든, **Then** 빈 출력이다(9번의 사용자 스위치는 예외).
 6. **Given** 파일 수정(`Edit`, `Write`, `NotebookEdit`)이 끝남, **When** PostToolUse/PostToolUseFailure, **Then** 서버의 `finish_write`(002 US2)에 성공 여부와 쓴 내용을 넘기고 예약을 정리한다. 쓴 내용은 `Write`의 `content`나 `Edit`의 원본에 바꾼 글을 적용한 결과다. `NotebookEdit`과 사용자가 고친 수정은 내용을 넘기지 않는다. 연결된 작업이 없는 계획은 성공하면 닫힌다(002 FR-011). 권한 거절처럼 둘 다 오지 않으면 남은 예약은 같은 세션의 다음 수정이 넘겨받는다(002 FR-005).

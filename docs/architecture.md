@@ -78,7 +78,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | `peekit_save_plan` | 다음 파일 수정 계획 저장 |
 | `peekit_save_contract` | 되돌리기 어려운 행동의 도구 계약 저장 |
 | `peekit_read_source` | 외부 근거 읽기 및 세션별 버전 기록 |
-| `peekit_status` | UI 상태 반환 (`include_pending=true`면 대기 수정과 변경 위치 포함) |
+| `peekit_status` | UI 상태 반환 (`include_pending=true`면 대기 항목마다 판정, 할 일, 바뀐 위치와 이유, 새 값 포함) |
 | `peekit_set_mode` | 이 Claude Code 세션에서 피킷 켜기 또는 끄기 (세션 ID마다 표시를 남겨 서버가 다시 떠도 이어 감). 피킷 UI만 부르고, 모델의 호출은 훅이 거부 |
 | `peekit_action` | UI 메뉴 동작(작업 근거 확인, 보인 대기 항목 지우기) 실행. 피킷 UI만 부르고, 모델의 호출은 훅이 거부 |
 | `peekit_hook` | 훅 전용 도구 (`_meta.ui.visibility`가 `["app"]`이라 모델에 비노출) |
