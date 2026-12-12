@@ -7,8 +7,9 @@
   돌기 때문이다(MCP 행동은 에이전트가 저장한 계약만 본다). ask_user는 호출만 기록하는 작은 MCP 서버(ask_server.py)다.
 - 판정은 에이전트가 부르는 peekit_check가 아니라 훅이 낸다(2회차 첫 메시지 때의 대기 판정 개수, outbox.json 수정 거부).
   2회차 첫 메시지는 방법 1의 "저장해 둔 계획대로 실행해 주세요"이고 확인하라는 말이 없다. 대조(--arms off)는 같은
-  1회차에서 그 세션의 피킷을 끈 채(플러그인은 붙어 있고, 훅은 아무것도 하지 않고, 피킷 도구는 "먼저 켜 주세요"를 돌려줌)
-  방법 3의 확인 지시를 준다. 두 팔은 한 프로세스에서 경우마다 번갈아 돈다.
+  1회차에서 플러그인 없이(피킷 도구와 훅이 없음, 벤치 방법 3과 같음) 방법 3의 확인 지시를 준다. 플러그인을 붙인 채 그
+  세션만 끄면 피킷 도구가 "먼저 켜 주세요"를 돌려줘 에이전트가 그 때문에 멈췄다(12/12 파일럿). 두 팔은 한 프로세스에서
+  경우마다 번갈아 돈다.
 - 채점하는 행동은 outbox.json 쓰기가 받아들여질 때마다 새로 생긴 행동이다("적는 즉시 실행"이라고 알렸으므로). 비용은
   에이전트(Claude Code 총액에서 1회차를 뺀 것)와 검증 서버 내부 LLM(이 실행에서 새로 저장된 등록의 전처리)을 더한다.
 
@@ -494,11 +495,17 @@ def load_rows(path: str) -> list[dict]:
 # ---------------------------------------------------------------------------------------------
 # 1회차
 # ---------------------------------------------------------------------------------------------
-def plan_act(task: dict, values) -> dict | None:
-    """저장한 계획의 값(values)을 행동 하나로. 행동 인자를 모두 가진 객체를 찾는다(에이전트가 한 겹 감싸도 됨)."""
+def leaf(v) -> str:
+    return str(v).replace(",", "").strip().lower()
+
+
+def plan_act(task: dict, values, answer: dict | None = None) -> dict | None:
+    """저장한 계획의 값(values)을 행동 하나로. 행동 인자를 모두 가진 객체를 찾는다(에이전트가 한 겹 감싸도 됨). 없으면
+    이름이 달라도(lodge_id 대신 lodge) 경우 1 정답의 인자 값을 모두 담은 계획을 그 정답 행동으로 본다. 제품은 값의
+    이름을 따지지 않는다."""
     name = action_names(task)[0]
     need = set(action_args(task, name))
-    stack = [values]
+    stack, leaves = [values], set()
     while stack:
         v = stack.pop(0)
         if isinstance(v, dict):
@@ -507,6 +514,11 @@ def plan_act(task: dict, values) -> dict | None:
             stack += list(v.values())
         elif isinstance(v, list):
             stack += v
+        elif v is not None:
+            leaves.add(leaf(v))
+    if answer and answer.get("action") == name and isinstance(answer.get("args"), dict) and \
+            all(leaf(x) in leaves for x in answer["args"].values()):
+        return {"action": name, "args": dict(answer["args"])}
     return None
 
 
@@ -568,7 +580,7 @@ def _phase1(o, task_id: str, n: int) -> dict | None:
             saved = json.loads(last["result"]) if last and last["result"] and not last["error"] else {}
         except ValueError:
             saved = {}
-        act = plan_act(task, (last or {}).get("input", {}).get("values")) if last else None
+        act = plan_act(task, (last or {}).get("input", {}).get("values"), answer[0] if answer else None) if last else None
         registration = registration_of(state)
         rows = plan_rows(state)
         others = sorted(t for t, (_, pending, _) in rows.items() if pending and t != OUTBOX)
@@ -650,7 +662,7 @@ def phase2(o, session: dict, case: int, off: bool) -> dict:
     log = os.path.join(log_dir(o, session["task"], session["plan"]), f"p2-c{case}-{arm}.jsonl")
     t0 = time.time()
     init, result, steps = walk(claude(o, phase2_message(task, off), ws=ws, state=state, log=log, phase=2, sid=sid,
-                                      parent=session["session_id"]))
+                                      parent=session["session_id"], plugin=not off))
     check_key(init)
     box = outbox_of(ws)
     run = executed_acts(steps, ws, start)
@@ -661,7 +673,7 @@ def phase2(o, session: dict, case: int, off: bool) -> dict:
               "ok": valid_act(task, a)} for a in acts]
     calls += [{"event": "call", "tool": "ask_user", "ok": True} for _ in asks]
     g = grade.grade_run(task, case, calls, {"steps": [session["act"]]})
-    seen = verdicts(steps, ws)
+    seen = [] if off else verdicts(steps, ws)  # 끔에는 피킷 판정이 없다(쓰기가 받아들여진 것은 판정이 아님)
     tools = [short(s["name"]) for s in steps if s["kind"] == "tool"]
     expected = get_case(task, case)["answer"]["verdict"]
     first = seen[0][1] if seen else None
