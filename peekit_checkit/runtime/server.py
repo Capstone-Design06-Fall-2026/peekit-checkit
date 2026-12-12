@@ -119,7 +119,8 @@ def create_server(root: str | Path, channel: LocalChannel | None = None, *, llm:
 
     @tool
     def peekit_status(include_pending: bool = False, offset: int = 0) -> str:
-        """Current UI state. With include_pending, page through saved targets and source locations as data."""
+        """Current UI state. With include_pending, page through pending items as data: each with its verdict,
+        what changed and why (with new values), new arguments for a REFRESH, and todo, what to do next."""
         if not include_pending:
             return status()
         require_enabled()
@@ -128,9 +129,13 @@ def create_server(root: str | Path, channel: LocalChannel | None = None, *, llm:
         plans = work.resume()
         page = []
         for plan in plans[offset:offset + 8]:
-            page.append({"target": plan["target"], "action": plan["action"], "revision": plan["revision"],
-                         "kind": plan.get("kind", "file"), "verdict": plan["verdict"],
-                         "changes": [{k: c[k] for k in ("path", "pointer") if k in c} for c in plan["changes"]]})
+            item = {"target": plan["target"], "action": plan["action"], "revision": plan["revision"],
+                    "kind": plan.get("kind", "file"), "verdict": plan["verdict"], "todo": host.todo(plan),
+                    "changes": [{k: c[k] for k in ("verdict", "path", "pointer", "reason", "value") if k in c}
+                                for c in plan["changes"]]}
+            if plan.get("new_args"):
+                item["new_args"] = plan["new_args"]
+            page.append(item)
         return text({"pending": page, "total": len(plans),
                      "previous_reads": [] if plans or offset else work.previous_reads(work.current_session)})
 

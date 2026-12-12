@@ -43,6 +43,36 @@ USER_ONLY = ("Only the user turns PeekIt on or off (/peekit on, /peekit off) and
              "decide.")
 LOOKUP = ("For saved targets and changed field locations, call peekit_status with include_pending=true. "
           "Read the relevant source with the normal Read tool (peekit_read_source for an external uri) before retrying.")
+# Hook text is fixed per verdict: file names, reasons and values stay out of the instruction channel and reach the
+# agent as data through peekit_status, which also says what to do for each pending item (TODO).
+STATUS = "Call peekit_status with include_pending=true for the reasons, the new values and what to do."
+DENY = {"REFRESH": "PeekIt REFRESH: the plan still holds, but values it used changed. " + STATUS,
+        "REPLAN": "PeekIt REPLAN: part of the plan no longer holds. " + STATUS,
+        "BLOCK": "PeekIt BLOCK: the plan cannot run as saved. " + STATUS + " Do not retry before it says how."}
+CONTRACT_DENY = ("PeekIt BLOCK: a contract this action relies on no longer holds. " + STATUS
+                 + " Do not run it before it says how.")
+TODO = {"KEEP": "Run the edit as planned.",
+        "REFRESH": "Keep the plan. Save it again with the new values (peekit_save_plan with this revision), "
+                   "then retry the edit.",
+        "REPLAN": "Read the changed sources again with the normal Read tool (peekit_read_source for an external uri), "
+                  "decide only the broken part again, save the plan with this revision, then retry the edit.",
+        "BLOCK": "Do not retry. Stop and ask the user how to proceed.",
+        "target": "The file to edit changed. Read it again, save the plan with this revision, then retry the edit.",
+        "gap": "Save the plan again (peekit_save_plan with this revision) so PeekIt can check it, then retry the edit.",
+        "contract": "Do not run the action. Stop and ask the user how to proceed.",
+        "unbound": "Save the plan or contract for this task's action, or ask the user."}
+
+
+def todo(item: dict) -> str:
+    """What the agent should do about one pending item, chosen by the engine's codes alone."""
+    verdict = item["verdict"] if item["verdict"] in STRENGTH else "BLOCK"
+    if verdict == "BLOCK":
+        if item.get("kind") in ("contract", "unbound"):
+            return TODO[item["kind"]]
+        kinds = {c.get("kind") for c in item.get("changes", []) if c.get("verdict") == "BLOCK"}
+        if kinds in ({"target"}, {"gap"}):
+            return TODO[kinds.pop()]
+    return TODO[verdict]
 
 
 def context(event: str, content: str):
@@ -164,8 +194,7 @@ def handle(work: Workspace, data: dict, llm=None):
             decision = work.begin_write(session, call_id, path)
             if decision:
                 publish(work, decision)
-                code = decision["verdict"] if decision["verdict"] in STRENGTH else "BLOCK"
-                return deny(f"PeekIt {code}. " + LOOKUP)
+                return deny(DENY.get(decision["verdict"], DENY["BLOCK"]))
         elif event in ("PostToolUse", "PostToolUseFailure"):
             success = event == "PostToolUse"
             content = written_text(tool, data.get("tool_response") or {}) if success else None
@@ -176,7 +205,7 @@ def handle(work: Workspace, data: dict, llm=None):
             decision = work.check_contracts(llm, {"tool": tool, "input": args}, session=session, call_id=call_id)
             if decision:
                 publish(work, decision)
-                return deny("PeekIt BLOCK. " + LOOKUP)
+                return deny(CONTRACT_DENY)
         elif event in ("PostToolUse", "PostToolUseFailure"):
             response = data.get("tool_response")
             interrupted = isinstance(response, dict) and response.get("interrupted") is True

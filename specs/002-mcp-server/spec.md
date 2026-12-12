@@ -91,7 +91,7 @@ revision을 돌려준다.
 
 **Acceptance Scenarios**:
 
-1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 바뀐 위치를 데이터로 돌려준다. 대기 항목이 없을 때 반환하는 `previous_reads`는 보관 기한이 지난 세션과 현재 세션의 읽기를 제외한다.
+1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 할 일(`todo`), 바뀐 것(판정, 위치, 이유, 새 값), REFRESH의 새 인자(`new_args`)를 데이터로 돌려준다. 할 일은 판정 코드와 항목 종류로만 고른다: REFRESH는 새 값으로 계획을 다시 저장, REPLAN은 바뀐 근거를 다시 읽고 깨진 부분만 다시 정함, BLOCK은 멈추고 사용자에게 물음. 다만 BLOCK의 까닭이 수정할 파일이 바뀐 것뿐이면 그 파일을 다시 읽고 계획을 다시 저장하고, 예전 형식이라 다시 등록할 계획이면 다시 저장한다. 대기 항목이 없을 때 반환하는 `previous_reads`는 보관 기한이 지난 세션과 현재 세션의 읽기를 제외한다.
 2. **Given** 대기 계획, **When** `peekit_action("check")`, **Then** 가장 센 판정을 이 세션의 표시 판정으로 두고 상태에 보인다(FR-015).
 3. **Given** 일반 작업(TaskCreate)과 연결된 계획, **When** 작업이 completed이고 그 revision의 기록된 쓰기 버전과 지금 파일이 같으면, **Then** 계획을 닫는다. 작업 상태만으로는 닫지 않는다.
 4. **Given** 근거가 아직 연결되지 않은 작업, **When** 이어 받으면, **Then** "근거가 아직 연결되지 않았습니다" BLOCK으로 보인다. 그 작업을 만든 세션의 마지막 활동 뒤 24시간(FR-017)이 지나면 세션 정리와 함께 지운다.

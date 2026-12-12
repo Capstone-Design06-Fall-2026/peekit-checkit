@@ -161,7 +161,7 @@
 
 ## 알려진 불일치
 
-- **벤치와 제품의 판정 범위**: 벤치의 방법 5, 7은 모든 `act` 앞에서 계획 판정(`check()`)을 볼 수 있지만, 제품(0.8.x)은 계획 판정을 작업 폴더의 파일 수정에만 쓰고 Bash와 외부 MCP 행동은 도구 계약만 본다(`runtime/host.py`, 계약이 어긋나면 늘 "PeekIt BLOCK."). 그래서 경우 4, 5(바뀐 후보, 가격)를 외부 행동 앞에서 잡는 것은 아직 벤치에서만 잰 능력이다. 방법 7의 글은 제품이 파일 수정을 막을 때의 글(판정, 바뀐 위치, 다시 읽고 시도하라는 안내)을 따른다.
+- **벤치와 제품의 판정 범위**: 벤치의 방법 5, 7은 모든 `act` 앞에서 계획 판정(`check()`)을 볼 수 있지만, 제품(0.8.x)은 계획 판정을 작업 폴더의 파일 수정에만 쓰고 Bash와 외부 MCP 행동은 도구 계약만 본다(`runtime/host.py`, 계약이 어긋나면 늘 "PeekIt BLOCK."). 그래서 경우 4, 5(바뀐 후보, 가격)를 외부 행동 앞에서 잡는 것은 아직 벤치에서만 잰 능력이다. 방법 7의 글은 0.8.5까지 제품이 파일 수정을 막을 때의 글(판정, 바뀐 위치, 다시 읽고 시도하라는 안내)을 따른다. 0.8.6부터 제품은 방법 5처럼 이유, 새 값, 할 일을 `peekit_status`로 준다.
 
 - **travelplanner는 보관용 과거 실험(코어 미연동)**: `pilot_shift.py` 등은 TravelPlanner 규칙에 맞춘 자체 확인 코드를 쓰며 constitution VI의 예외다. `bench/travelplanner/change_rules.md`와 `design_v4.md`가 레포에 없어 `llmfree.py`는 현재 실행할 수 없고, `multiprocessing`의 `fork`를 써 Windows 네이티브에서 돌지 않으며 `pandas`/`tiktoken`도 `bench` 그룹에 없다. 현재는 초반 보조 실험 보관 용도로만 둔다.
 - **옛 경로 및 없는 문서 참조**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로를 적고, `grade.py`, `make_volume.py`, `analyze_volume.py`가 레포에 없는 "SPEC.md"를 가리킨다. `analyze.py` 사용법은 예전 이름(`analyze_reps.py`)과 예전 시나리오 수(72개; 현재 23개 × 6 = 138개)를 적는다.
