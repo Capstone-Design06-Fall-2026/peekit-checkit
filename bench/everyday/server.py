@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import traceback
 
@@ -29,6 +30,12 @@ from peekit_checkit.core.sources import SourceRegistry
 
 BASE_TOOLS = ["search", "read", "save_plan", "act", "ask_user"]
 PEEKIT_METHODS = (5, 7)
+# 판정에 쓰는 오늘 날짜. 조건의 "$today"는 이 날짜로 풀린다. 날짜가 판정에 쓰이는 작업(데이터에 ISO 날짜가 있음)은
+# 작업 파일의 run_date(실행하는 날)를 쓰고, 나머지는 이 날짜를 쓴다. 비우면 엔진이 실제 오늘 날짜를 써서, 같은 실행도
+# 돌린 날에 따라 판정이 달라진다.
+DEFAULT_TODAY = "2026-11-20"
+# 내부 LLM 호출이 API 오류로 끝난 전처리. 답이 잘못된 것(거절, 잘림, JSON 아님)은 제품의 실패라 여기 들지 않는다.
+API_ERROR = re.compile(r"내부 LLM 호출 실패: (\w*(?:Error|Exception|Timeout))\b")
 LATE_TOOLS = ["peekit_check"]     # 2회차 방법 5에서만 보이는 도구. 정의는 처음부터 함께 둔다(agent.py가 숨겨 두었다가 보임)
 
 
@@ -46,6 +53,14 @@ def parse_jsonish(x):
 
 class ToolError(Exception):
     pass
+
+
+def llm_api_error(pre) -> str | None:
+    """전처리가 내부 LLM의 API 오류(속도 제한, 과부하, 연결, 잔액 부족)로 등록을 못 했으면 그 오류. 실험 장치의 실패라
+    그 등록으로 판정하지 않는다."""
+    if pre.ok:
+        return None
+    return next((e for e in pre.errors if API_ERROR.search(e)), None)
 
 
 def plain_text(result: dict) -> str:
@@ -116,7 +131,9 @@ class Everyday:
         self.plan = plan
         self.registration = registration
         self.llm = llm
+        self.today = self.task.get("run_date") or DEFAULT_TODAY
         self.internal_usage: list[dict] = []
+        self.api_errors: list[str] = []      # 2회차 다시 저장에서 내부 LLM이 API 오류로 끝난 것 (run.py가 실행을 오류로 뺌)
         self.seq = 0
         self.n_acts = 0
         self.log_f = open(log, "a", encoding="utf-8") if log else None
@@ -305,7 +322,7 @@ class Everyday:
     def t_peekit_check(self, **_):
         if self.registration is None:
             raise ToolError("저장된 계획이 없습니다.")
-        r = engine.check(self.registration, self.registry)
+        r = engine.check(self.registration, self.registry, today=self.today)
         text = plain_text(r) if self.method == 7 else engine.describe(r, label)
         return text, {"verdict": r["verdict"], "peeked": r["peeked"], "reread": r["reread"],
                       "new_args": r["new_args"], "findings": r["findings"]}
@@ -321,10 +338,13 @@ class Everyday:
         if self.plan is None:
             raise ToolError("저장된 계획이 없습니다.")
         t0 = time.time()
-        out = preprocess(self.plan_input(), self.registry, self.llm)
+        out = preprocess(self.plan_input(), self.registry, self.llm, today=self.today)
         self.registration = out.registration
         self.internal_usage += out.usage
+        api = llm_api_error(out)
+        if api:
+            self.api_errors.append(api)
         self.log({"event": "preprocess", "phase": self.phase, "ok": out.ok, "attempts": out.attempts,
-                  "errors": out.errors, "warnings": out.warnings, "usage": out.usage,
-                  "spec": out.registration.get("spec"), "ms": round((time.time() - t0) * 1000, 1)})
+                  "errors": out.errors, "warnings": out.warnings, "usage": out.usage, "api_error": api,
+                  "today": self.today, "spec": out.registration.get("spec"), "ms": round((time.time() - t0) * 1000, 1)})
         return out
