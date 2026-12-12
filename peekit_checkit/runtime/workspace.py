@@ -141,6 +141,18 @@ def _no_sources(plan: dict, registry: SourceRegistry) -> Preprocessed:
     return Preprocessed(registration=registration, errors=errors, warnings=warnings)
 
 
+def _merge_request(saved: str | None, now: str) -> str:
+    """The request to preprocess a plan saved again with. A later session's words ("run the saved plan" the
+    next day) do not repeat the conditions the rules came from, so the request the plan was saved with comes
+    first. The same session's prompts already hold it."""
+    now = now.strip()
+    if not saved or saved in now:
+        return now
+    if now in saved:
+        return saved
+    return saved + "\n\n" + now
+
+
 class Workspace:
     def __init__(self, root: str | Path, *, registry: SourceRegistry | None = None, marks: SessionMarks | None = None):
         self.root = Path(root).resolve(strict=True)
@@ -530,6 +542,7 @@ class Workspace:
         if values is not None and not isinstance(values, dict):
             raise ValueError("values는 수정에 쓸 값의 객체여야 합니다.")
         name = _target_name(self.root, target)
+        request = _merge_request(self._pending_request(name, revision), request)
         snaps = self.read_sources(session, name, sources or [], revision)
         plan = {"choices": {}, "steps": [{"action": action, "target": name, "args": dict(values or {})}]}
         if snaps:
@@ -539,12 +552,25 @@ class Workspace:
                              self.registry, llm)
         else:
             out = _no_sources(plan, self.registry)
+        out.registration["request"] = request
         saved = self.checkpoint(session, name, action, out.registration, revision, task_id=task_id)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             self._asked(db, session, name, ask=False)
         return {"target": name, "revision": saved, "registered": out.ok, "errors": out.errors,
                 "warnings": out.warnings, "usage": out.usage}
+
+    def _pending_request(self, target: str, revision: int) -> str | None:
+        """The request the pending plan for target was saved with, when this save replaces it."""
+        if not self.db_file.exists():
+            return None
+        with self._db() as db:
+            row = db.execute("SELECT revision, registration FROM plans WHERE target=? AND pending=1",
+                             (target,)).fetchone()
+        if not row or row["revision"] != revision:
+            return None
+        request = json.loads(row["registration"]).get("request")
+        return request if isinstance(request, str) else None
 
     def pending(self, target: str) -> dict | None:
         target = _target_name(self.root, target)
@@ -571,9 +597,14 @@ class Workspace:
                                 "reason": "수정할 파일이 바뀌었습니다. 다시 읽어 주세요."})
         except (OSError, ValueError) as exc:
             changes.append({"verdict": "BLOCK", "path": target, "reason": str(exc)})
-        result = engine.check(json.loads(row["registration"]), self.registry)
+        registration = json.loads(row["registration"])
+        result = engine.check(registration, self.registry)
+        # A plan the internal model could not describe says nothing about the world: save it again, not ask.
+        unchecked = bool(registration.get("invalid") or not registration.get("spec"))
         for f in result["findings"]:
             change = {"verdict": f["verdict"], "path": f["source"], "reason": f["text"]}
+            if unchecked:
+                change["kind"] = "gap"
             if f["path"]:
                 change["pointer"] = f["path"]
             if f.get("changes"):

@@ -63,7 +63,7 @@ Markdown이나 코드 같은 비-JSON 텍스트 근거는 줄 범위(`watches`�
 | `PostToolUse` | `Read`, `TaskCreate`, `TaskUpdate`, `Edit`, `Write`, `NotebookEdit`, `peekit_read_source` | 세션별 읽은 파일과 근거 버전, 작업 제목, 수정 결과 기록 |
 | `PreToolUse` | `Edit`, `Write`, `NotebookEdit` | 대상 파일 계획 판정, `KEEP` 외 판정 시 수정 거부 |
 | `PreToolUse` | `Bash`, `PowerShell`, 피킷 외 MCP 도구 | 해당 호출의 도구 계약 검사, 위반 시 실행 거부 |
-| `PreToolUse` | `peekit_save_plan`, `peekit_save_contract` | 도구 입력에 세션 ID 주입 (`peekit_save_plan`에는 사용자 요청도 주입) |
+| `PreToolUse` | `peekit_save_plan`, `peekit_save_contract` | 도구 입력에 세션 ID 주입 (`peekit_save_plan`에는 사용자 요청도 주입. 대기 계획을 다시 저장하면 서버가 그 계획의 처음 요청을 앞에 이어 붙임) |
 | `PostToolUseFailure` | `Edit`, `Write`, `NotebookEdit`, `Bash`, `PowerShell`, 피킷 외 MCP 도구 | 실패한 수정의 예약 해제, 실패한 호출의 기록 정리(계약은 남김) |
 
 - 계획 없이 수정하더라도 현재 세션에서 읽은 뒤 파일이 변경되었다면 다시 읽도록 안내하며 거부한다.

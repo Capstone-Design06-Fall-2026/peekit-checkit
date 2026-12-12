@@ -31,15 +31,16 @@ revision을 돌려준다.
 
 **Why this priority**: 계획이 등록되어야 그 뒤의 모든 검사가 가능하다.
 
-**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_keeps_unrelated_field_and_refreshes_only_bound_field`, `test_preprocessing_failure_is_stored_and_blocks`
+**Independent Test**: `tests/test_workspace.py::WorkspaceTests::test_keeps_unrelated_field_and_refreshes_only_bound_field`, `test_preprocessing_failure_is_stored_and_blocks`, `test_saving_again_in_a_later_session_keeps_the_request_the_rules_came_from`
 
 **Acceptance Scenarios**:
 
 1. **Given** 사용하기가 켜짐, **When** target, action, sources, values, request로 저장하면, **Then** `{target, revision, registered, errors, warnings}`를 돌려주고 revision이 1 오른다.
-2. **Given** 전처리가 실패함(내부 LLM의 답이 형식에 안 맞거나 호출이 실패한 경우 포함), **When** 저장하면, **Then** 계획은 저장되고 `registered: false`이며, 다시 저장하거나 계획이 닫힐 때까지(FR-011, 연결된 작업 삭제 포함) 그 대상의 수정은 BLOCK이다.
+2. **Given** 전처리가 실패함(내부 LLM의 답이 형식에 안 맞거나 호출이 실패한 경우 포함), **When** 저장하면, **Then** 계획은 저장되고 `registered: false`이며, 다시 저장하거나 계획이 닫힐 때까지(FR-011, 연결된 작업 삭제 포함) 그 대상의 수정은 BLOCK이다. 이 BLOCK은 세상이 바뀐 것이 아니라 피킷이 규칙을 만들지 못한 것이라, 바뀐 것의 종류는 `gap`이고 할 일은 사용자에게 묻기가 아니라 다시 저장이다.
 3. **Given** 대기 계획이 있음, **When** 다른 revision으로 저장하면, **Then** "작업 버전이 달라졌습니다" 오류다. 단 제목, 기준선, 등록이 모두 같은 저장(Edge Cases)이면 revision 검사 없이 기존 revision을 돌려준다.
-4. **Given** request가 비었거나 sources가 비었거나 target이 sources에 들어 있음, **When** 저장하면, **Then** 오류다.
+4. **Given** request가 비었거나 target이 sources에 들어 있음, **When** 저장하면, **Then** 오류다. sources가 빈 저장은 FR-002를 따른다.
 5. **Given** target이 외부 주소(`https://` 등), **When** 저장하면, **Then** 거부한다(constitution V).
+6. **Given** 대기 계획이 있음, **When** 다른 세션이 그 revision으로 다시 저장하면(다음 날 "저장해 둔 계획대로 실행해 줘" 뒤의 REFRESH 등), **Then** 그 계획을 저장할 때의 요청을 앞에, 이번 세션의 요청을 뒤에 이어 전처리한다. 같은 세션의 요청에 이미 들어 있으면 되풀이하지 않는다.
 
 ---
 
@@ -92,7 +93,7 @@ revision을 돌려준다.
 
 **Acceptance Scenarios**:
 
-1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 할 일(`todo`), 바뀐 것(판정, 위치, 이유, 새 값), REFRESH의 새 인자(`new_args`)를 데이터로 돌려준다. 할 일은 판정 코드와 항목 종류로만 고른다: REFRESH는 새 값으로 계획을 다시 저장, REPLAN은 바뀐 근거를 다시 읽고 깨진 부분만 다시 정함, BLOCK은 멈추고 사용자에게 물음. 다만 BLOCK의 까닭이 수정할 파일이 바뀐 것뿐이면 그 파일을 다시 읽고 계획을 다시 저장하고, 예전 형식이라 다시 등록할 계획이면 다시 저장한다. 대기 항목이 없을 때 반환하는 `previous_reads`는 보관 기한이 지난 세션과 현재 세션의 읽기를 제외한다.
+1. **Given** 대기 계획들, **When** `peekit_status(include_pending=true, offset)`, **Then** 8개씩 대상, 제목, revision, 판정, 할 일(`todo`), 바뀐 것(판정, 위치, 이유, 새 값), REFRESH의 새 인자(`new_args`)를 데이터로 돌려준다. 할 일은 판정 코드와 항목 종류로만 고른다: REFRESH는 새 값으로 계획을 다시 저장, REPLAN은 바뀐 근거를 다시 읽고 깨진 부분만 다시 정함, BLOCK은 멈추고 사용자에게 물음. 다만 BLOCK의 까닭이 수정할 파일이 바뀐 것뿐이면 그 파일을 다시 읽고 계획을 다시 저장하고, 예전 형식이라 다시 등록할 계획이거나 전처리가 실패한 계획이면 다시 저장한다. 대기 항목이 없을 때 반환하는 `previous_reads`는 보관 기한이 지난 세션과 현재 세션의 읽기를 제외한다.
 2. **Given** 대기 계획, **When** `peekit_action("check")`, **Then** 가장 센 판정을 이 세션의 표시 판정으로 두고 상태에 보인다(FR-015).
 3. **Given** 일반 작업(TaskCreate)과 연결된 계획, **When** 작업이 completed이고 그 revision의 기록된 쓰기 버전과 지금 파일이 같으면, **Then** 계획을 닫는다. 작업 상태만으로는 닫지 않는다.
 4. **Given** 근거가 아직 연결되지 않은 작업, **When** 이어 받으면, **Then** "근거가 아직 연결되지 않았습니다" BLOCK으로 보인다. 그 작업을 만든 세션의 마지막 활동 뒤 24시간(FR-017)이 지나면 세션 정리와 함께 지운다.
@@ -178,7 +179,7 @@ Claude Code 세션마다 사용자가 명시적으로 켜야 동작한다([세�
 - **FR-009**: 작업 상태 DB는 스키마 버전(현재 6)을 갖고, 낮은 버전은 올리되 예전 대기 계획은 다시 등록할 때까지 BLOCK해야 한다. 새 테이블이나 기본값이 있는 열 추가 같은 하위 호환 변경은 스키마 버전을 올리지 않고, 이전 버전과 호환되지 않는 구조 변경일 때만 올린다. 현재 서버보다 높은 스키마를 만나면 `SchemaVersionError`로 세션 재시작을 안내한다.
 - **FR-010**: `include_pending` 없이 부른 상태(`peekit_status`)는 UI 계약 1번의 모양(`contract`, `mode`, `verdict`, `history`, `actions` 등, 004)을 따라야 하고, 사용하기가 세션 단위임을 `modeScope: "session"`으로 알린다. 부를 때마다 지금 세션 ID의 통로 파일이 없으면 다시 쓴다.
 - **FR-011**: 계획은 그 수정이 끝나면 대기에서 해제해야 한다. 끝남으로 보는 경우는 호출자가 완료를 알린 수정, 연결된 작업이 없는 계획의 성공한 수정, 연결된 작업이 completed이고 그 revision의 쓰기 기록과 지금 파일이 같은 경우, 연결된 작업이 deleted인 경우다. 도구 계약은 실행 직전 검사에서 그 대상으로 고른 호출이 성공으로 끝나거나(검사 때의 revision 그대로일 때만), 연결된 작업이 completed/deleted가 되면 해제해야 한다. 끝남을 확인할 수 없으면 해제하지 않는다. 단, 사용자가 패널에서 지운 항목(US4 6번)은 바로 해제한다.
-- **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다.
+- **FR-012**: 사용자의 요청은 세션마다 최근 8개를 모아 전처리에 넘긴다. 대기 계획을 그 revision으로 다시 저장하면 그 계획을 저장할 때의 요청(등록의 `request`)을 앞에 이어 붙인다. 규칙의 근거가 된 조건은 처음 요청에만 있고, 다음 날 세션의 요청("실행해 줘")에는 없기 때문이다.
 - **FR-017**: 세션별 읽기 기록(`reads`), 사용자 요청 기록(`settings`의 `request:<세션>`), 계획을 물은 파일(`ask:<세션>`), 작업(`tasks`, 근거 미연결 작업 포함)은 서브에이전트를 포함해 마지막 활동 시각(`session_activity`)을 기록하고, 24시간(`SESSION_TTL`) 동안 활동이 없으면 자동으로 정리해야 한다(서버 시작 시와 세션 기록 시 1시간 간격). 작업 번호는 세션마다 따로라서 끝난 세션의 작업은 다른 세션이 끝내거나 지울 수 없다. 정리는 대기 계획, 도구 계약, 재등록 필요 대상을 삭제하지 않는다. 작업이 지워진 계획은 연결된 작업이 없는 계획처럼 다음 성공한 수정에서 닫히고(FR-011), 작업에 연결된 도구 계약은 대기로 남는다. 정리는 상태 DB가 없는 작업 폴더에 빈 DB를 새로 생성하지 않아야 한다. 기존 스키마 6 DB의 `prompt:*` 잔재는 즉시 삭제하고 미추적 기존 세션 기록(작업 포함)에는 정리 시점 기준의 보관 기한을 부여한다.
 - **FR-013**: `peekit_save_contract`는 행동 대상마다 계약 목록과 기준선을 저장하고, 대기 중인 계약은 대상마다 하나다.
 - **FR-014**: 셸 명령이나 외부 MCP 도구의 실행 직전 검사는 그 호출에 해당하는 대기 계약만 검사하고, 해당 여부를 정하지 못하면 모든 대기 계약을 검사해야 한다. 위반이 있으면 BLOCK이다.
