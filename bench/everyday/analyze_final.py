@@ -17,9 +17,16 @@ import math
 import os
 import random
 import re
+import sys
 from collections import Counter, defaultdict
+from datetime import datetime
+from statistics import median
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from agent import price  # noqa: E402
+
+HYPOTHESES = ("H1-F2", "H2-F2", "H1-F1", "H2-F1", "H3", "H4-F2")  # 사전 등록한 확증 가설. Holm은 늘 6개로 보정함
 HIGH = ("claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2-sol", "gpt-6.1-terra")
 LOW = ("claude-haiku-5-5", "gpt-6-luna")
 SHORT = {"claude-opus-5-5": "opus", "claude-sonnet-5-5": "sonnet", "claude-haiku-5-5": "haiku",
@@ -68,21 +75,67 @@ def load(results: str) -> tuple[list[dict], list[dict], dict, list[dict]]:
         except (OSError, ValueError):
             sessions = {}
         invalid = {t for t, s in sessions.items() if (s.get("registration") or {}).get("invalid")}
+        reg_error = {t: "; ".join(((sessions[t].get("registration") or {}).get("preprocess") or {}).get("errors") or [])
+                     for t in invalid}
         n5 = Counter(r["task"] for r in last.values() if r.get("method") in (5, 7) and r.get("status") == "ok")
         for r in last.values():
             r = dict(r, exp=exp, model=r.get("model") or model, plan=plan, dir=name,
-                     reg_invalid=r.get("task") in invalid and r.get("method") in (5, 7))
-            if r.get("method") in (5, 7) and r.get("cost_usd") is not None:
-                # 1회차 전처리를 계획마다 한 번만 센 비용 (기본 cost_usd는 방법 5 실행마다 다시 셈)
-                c = pre.get(r["task"], 0.0)
-                r["cost_once"] = r["cost_usd"] - c + c / max(1, n5[r["task"]])
-            else:
-                r["cost_once"] = r.get("cost_usd")
+                     reg_invalid=r.get("task") in invalid and r.get("method") in (5, 7),
+                     reg_error=reg_error.get(r.get("task"), "") if r.get("method") in (5, 7) else "")
             r["lenient"] = bool(r.get("correct")) or r.get("outcome") == "stopped"
             (ok if r.get("status") == "ok" else bad).append(r)
+        prefix_fix([r for r in ok if r["dir"] == name])
+        for r in ok:
+            if r["dir"] != name:
+                continue
+            if r.get("method") in (5, 7) and r.get("cost_adj") is not None:
+                # 1회차 전처리를 계획마다 한 번만 센 비용 (기본 cost_usd는 방법 5 실행마다 다시 셈)
+                c = pre.get(r["task"], 0.0)
+                r["cost_once"] = r["cost_adj"] - c + c / max(1, n5[r["task"]])
+            else:
+                r["cost_once"] = r.get("cost_adj")
+        mixed = sorted(t for t, s in sessions.items()
+                       if ((s.get("registration") or {}).get("preprocess") or {}).get("attempts", 0)
+                       > len(s.get("preprocess_usages") or []))
+        meta = read_jsonl(os.path.join(d, "meta.jsonl"))
+        COMPLETE[name] = {"sessions": set(sessions), "mixed": mixed, "meta": meta, "phase1": p1,
+                          "runs": list(last.values())}
         for j in read_jsonl(os.path.join(d, "rejudge.jsonl")):
             rejudge.append(dict(j, exp=exp, model=model, plan=plan, dir=name))
     return ok, bad, phase1, rejudge
+
+
+COMPLETE: dict = {}
+
+
+def start_time(r: dict) -> float:
+    try:
+        return datetime.strptime(r["time"], "%Y-%m-%d %H:%M:%S").timestamp() - float(r.get("wall_s") or 0)
+    except (KeyError, TypeError, ValueError):
+        return math.inf
+
+
+def prefix_fix(runs: list[dict]) -> None:
+    """cost_adj: 1회차 공통 앞부분의 캐시 쓰기를 어느 방법에도 매기지 않은 비용 (바꾼 기록 12/12).
+    2회차 실행은 모두 같은 1회차 대화에서 갈라져 나와, (폴더, 과제, 방법, 반복)에서 가장 먼저 시작한 실행이 그 앞부분을
+    새로 쓴다(Anthropic은 캐시 쓰기, OpenAI는 캐시 없는 입력). 누가 내는지는 실행 순서와 시각이 정하므로, 그 실행이
+    나머지 실행의 중앙값보다 더 쓴 토큰을 캐시 읽기 값으로 다시 매긴다. 실행이 3개 미만인 묶음은 그대로 둔다."""
+    groups = defaultdict(list)
+    for r in runs:
+        r["prefix_tokens"], r["cost_adj"] = 0, r.get("cost_usd")
+        groups[(r["dir"], r["task"], r["method"], r["rep"])].append(r)
+    for g in groups.values():
+        if len(g) < 3:
+            continue
+        first, *rest = sorted(g, key=start_time)
+        openai = str(first.get("model", "")).startswith("gpt")
+        key = "input_tokens" if openai else "cache_creation_input_tokens"
+        x = lambda r: int((r.get("usage") or {}).get(key) or 0)  # noqa: E731
+        extra = max(0, x(first) - median(x(r) for r in rest))
+        p = price(str(first.get("model")), 0)
+        if extra and p and first.get("cost_usd") is not None:
+            first["prefix_tokens"] = extra
+            first["cost_adj"] = first["cost_usd"] - extra * ((p[0] if openai else p[1]) - p[2]) / 1e6
 
 
 # 통계 -----------------------------------------------------------------------------------------
@@ -150,7 +203,7 @@ def boot(pairs: list[tuple[dict, dict]], field: str, kind: str, seed: int = 0) -
     묶음마다 합을 먼저 내 두고 묶음을 다시 뽑는다."""
     agg: dict = defaultdict(lambda: [0.0, 0.0, 0])
     for a, b in pairs:
-        s = agg[(a["model"], a["task"], a["plan"])]
+        s = agg[(a["dir"], a["task"])]
         s[0] += num(a, field)
         s[1] += num(b, field)
         s[2] += 1
@@ -187,11 +240,11 @@ def p_beyond(vals: list[float], test) -> float:
 
 # 짝과 표 ----------------------------------------------------------------------------------------
 def pairs(runs: list[dict], a: int, b: int, keep=lambda r: True) -> list[tuple[dict, dict]]:
-    idx = {(r["model"], r["task"], r["case"], r["plan"], r["rep"], r["method"]): r for r in runs if keep(r)}
+    idx = {(r["dir"], r["task"], r["case"], r["rep"], r["method"]): r for r in runs if keep(r)}
     out = []
-    for (model, task, case, plan, rep, method), r in sorted(idx.items(), key=lambda kv: str(kv[0])):
-        if method == a and (model, task, case, plan, rep, b) in idx:
-            out.append((r, idx[(model, task, case, plan, rep, b)]))
+    for (d, task, case, rep, method), r in sorted(idx.items(), key=lambda kv: str(kv[0])):
+        if method == a and (d, task, case, rep, b) in idx:
+            out.append((r, idx[(d, task, case, rep, b)]))
     return out
 
 
@@ -241,7 +294,9 @@ def failure(r: dict) -> tuple[str, str]:
     """방법 5(또는 7) 오답 한 건의 원인 (큰 갈래, 세부)."""
     c = fv_class(r)
     if c == "등록 실패":
-        return "0 1회차 등록 실패", "모든 행동 BLOCK"
+        if "(조건 contains" in r.get("reg_error", ""):
+            return "0 1회차 등록 실패", "글자열에 contains (엔진이 목록만 봄, 제품 버그)"
+        return "0 1회차 등록 실패", "전처리가 낸 규칙 오류"
     if c == "안 부름":
         return "3 peekit_check 안 부름", r.get("outcome", "")
     if c != "맞음":
@@ -278,11 +333,14 @@ def basic(runs: list[dict], bad: list[dict], exp: str) -> list[str]:
             n = len(g)
             cost = sum(r.get("cost_usd") or 0 for r in g)
             k = sum(bool(r["correct"]) for r in g)
+            adj = sum(r.get("cost_adj") or 0 for r in g)
             rows.append([SHORT.get(model, model), method, n, f"{k} ({pct(k / n)})", sum(dangerous(r) for r in g),
                          sum(1 for r in g if r.get("unfinished")), f"${cost:.2f}", f"{1000 * cost / n:.2f}",
+                         f"{1000 * adj / k:.2f}" if k else "-",
                          f"{sum(r.get('main_processed_tokens') or 0 for r in g) / n:,.0f}",
                          f"{sum(r.get('n_read') or 0 for r in g) / n:.2f}", len({r['plan'] for r in g})])
-    L += table(["모델", "방법", "실행", "정답", "위험", "끝내지 못함", "비용", "1,000회당 $", "주 모델 토큰/회",
+    L += table(["모델", "방법", "실행", "정답", "위험", "끝내지 못함", "비용", "1,000회당 $", "정답 1,000개당 $(보정)",
+                "주 모델 토큰/회",
                 "읽은 항목/회", "계획"], rows)
     nb = Counter((SHORT.get(r.get("model"), r.get("model")), r.get("method")) for r in bad if r["exp"] == exp)
     if nb:
@@ -296,8 +354,9 @@ def confirm(runs: list[dict]) -> list[str]:
     for exp in ("f2", "f1"):
         ps = pairs(runs, 5, 2, high(exp))
         if ps:
-            c = boot(ps, "cost_usd", "ratio")
-            hyp.append((f"H1-{exp.upper()}", f"비용 5/2 = {ratio_ci(c)}", p_beyond(c["vals"], lambda v: v >= 1),
+            c, raw = boot(ps, "cost_adj", "ratio"), boot(ps, "cost_usd", "ratio")
+            hyp.append((f"H1-{exp.upper()}", f"비용 5/2 = {ratio_ci(c)} (보정 전 {ratio_ci(raw)})",
+                        p_beyond(c["vals"], lambda v: v >= 1),
                         f"짝 {c['n_pairs']}, 묶음 {c['n_clusters']}"))
             a, mc = boot(ps, "correct", "diff"), mc_of(ps)
             hyp.append((f"H2-{exp.upper()}", f"{acc_pair(ps)}, 차이 {ci(a)}, 한쪽만 맞힘 5:{mc['b']} 2:{mc['c']}",
@@ -313,12 +372,16 @@ def confirm(runs: list[dict]) -> list[str]:
         a, mc = boot(ps, "correct", "diff"), mc_of(ps)
         hyp.append(("H4-F2", f"{acc_pair(ps)}, 차이 {ci(a)}, 한쪽만 맞힘 5:{mc['b']} 3:{mc['c']}",
                     p_beyond(a["vals"], lambda v: v <= MARGIN), f"짝 {a['n_pairs']}, 묶음 {a['n_clusters']}"))
+    have = {h[0] for h in hyp}
+    hyp += [(name, "자료 없음", 1.0, "-") for name in HYPOTHESES if name not in have]
+    hyp.sort(key=lambda h: HYPOTHESES.index(h[0]))
     if hyp:
         adj = holm([h[2] for h in hyp])
         L += table(["가설", "결과 [95% 구간]", "단측 p", "Holm p", "판정", "n"],
                    [[h[0], h[1], f"{h[2]:.4f}", f"{q:.4f}", "지지" if q < 0.05 else "지지 안 됨", h[3]]
                     for h, q in zip(hyp, adj)])
-        L += [f"- 가설 {len(hyp)}개로 Holm 보정함(사전 등록은 6개). p는 bootstrap {B:,}번에서 기준(H1 비 >= 1, H2와 H4 차이 "
+        L += [f"- 사전 등록한 가설 {len(HYPOTHESES)}개로 Holm 보정함(자료가 없는 가설은 p=1). H1의 비용은 1회차 공통 앞부분의 "
+              f"캐시 쓰기를 뺀 값(cost_adj, 바꾼 기록 12/12)이고 괄호는 보정 전 cost_usd임. p는 bootstrap {B:,}번에서 기준(H1 비 >= 1, H2와 H4 차이 "
               "<= -5%p, H3 차이 <= 0)을 넘지 못한 비율((k+1)/(B+1))임.", ""]
     return L
 
@@ -330,14 +393,15 @@ def by_model(runs: list[dict], exp: str) -> list[str]:
             ps = pairs(runs, 5, other, lambda r, m=model: r["exp"] == exp and r["model"] == m and r["rep"] == 1)
             if not ps:
                 continue
-            c, t, a = boot(ps, "cost_usd", "ratio"), boot(ps, "main_processed_tokens", "ratio"), boot(ps, "correct", "diff")
-            once = boot(ps, "cost_once", "ratio")["est"]
-            rows.append([SHORT[model], f"5 대 {other}", len(ps), ratio_ci(c), f"{once:.3f}" if once else "-",
+            c, t, a = boot(ps, "cost_adj", "ratio"), boot(ps, "main_processed_tokens", "ratio"), boot(ps, "correct", "diff")
+            once, raw = boot(ps, "cost_once", "ratio")["est"], boot(ps, "cost_usd", "ratio")["est"]
+            rows.append([SHORT[model], f"5 대 {other}", len(ps), ratio_ci(c), f"{raw:.3f}" if raw else "-",
+                         f"{once:.3f}" if once else "-",
                          f"{t['est']:.3f}" if t["est"] else "-", ci(a)])
     if not rows:
         return []
     return [f"### {exp} 모델별 비교", ""] + table(
-        ["모델", "비교", "짝", "비용 비 [95%]", "전처리 한 번 비용 비", "주 모델 토큰 비", "정답 차이 [95%]"], rows)
+        ["모델", "비교", "짝", "비용 비 [95%]", "보정 전 비", "전처리 한 번 비용 비", "주 모델 토큰 비", "정답 차이 [95%]"], rows)
 
 
 def details(runs: list[dict], exp: str) -> list[str]:
@@ -457,7 +521,7 @@ def extensions(runs: list[dict]) -> list[str]:
             for other in (2, 3):
                 ps = pairs(runs, 5, other, lambda r, m=model, e=exp: r["exp"] == e and r["model"] == m)
                 if ps:
-                    rows.append([exp, SHORT[model], f"5 대 {other}", len(ps), ratio_ci(boot(ps, "cost_usd", "ratio")),
+                    rows.append([exp, SHORT[model], f"5 대 {other}", len(ps), ratio_ci(boot(ps, "cost_adj", "ratio")),
                                  ci(boot(ps, "correct", "diff"))])
     L += table(["확장", "모델", "비교", "짝", "비용 비 [95%]", "정답 차이 [95%]"], rows)
     rows = []
@@ -468,7 +532,7 @@ def extensions(runs: list[dict]) -> list[str]:
             keep = (lambda r, e=exp, x=ext, t=tier: r["exp"] in (e, x) and r["rep"] == 1 and r["model"] in t)
             ps = pairs(runs, 5, other, keep)
             if ps:
-                rows.append([f"{exp} + {ext}", f"5 대 {other}", len(ps), ratio_ci(boot(ps, "cost_usd", "ratio")),
+                rows.append([f"{exp} + {ext}", f"5 대 {other}", len(ps), ratio_ci(boot(ps, "cost_adj", "ratio")),
                              ci(boot(ps, "correct", "diff"))])
     if rows:
         L += ["확증 자료에 확장을 더했을 때 (민감도):", ""]
@@ -520,11 +584,47 @@ def phase1_table(phase1: dict) -> list[str]:
     return ["## 1회차", ""] + table(["폴더", "과제", "받아들임", "평균 시도", "세 번 실패", "등록 실패", "1회차 비용"], rows)
 
 
+def completeness() -> list[str]:
+    """폴더마다 해야 할 2회차 칸(meta.jsonl에 남은 인자 x 1회차를 받아들인 과제)과 실제로 남은 칸. 소리 없이 빠진 실행을 찾는다."""
+    rows, notes = [], []
+    for name, c in sorted(COMPLETE.items()):
+        want, tasks = set(), set()
+        for m in c["meta"]:
+            argv = m.get("argv") or []
+            if not argv or argv[0] not in ("all", "run"):
+                continue
+            opt = {argv[i]: argv[i + 1] for i in range(1, len(argv) - 1) if argv[i].startswith("--")}
+            ts = [t for t in (opt.get("--tasks") or "").split(",") if t]
+            cases = [int(x) for x in (opt.get("--cases") or "1,2,3,4,5,6").split(",")]
+            methods = [int(x) for x in (opt.get("--methods") or "1,2,3,4,5").split(",")]
+            tasks |= set(ts)
+            want |= {(t, k, mt, rp) for t in ts if t in c["sessions"] for k in cases for mt in methods
+                     for rp in range(1, int(opt.get("--reps") or 1) + 1)}
+        have = {(r.get("task"), r.get("case"), r.get("method"), r.get("rep")): r.get("status") for r in c["runs"]}
+        ok = sum(1 for k in want if have.get(k) == "ok")
+        err = sum(1 for k in want if k in have and have[k] != "ok")
+        failed3 = {t for t in tasks - c["sessions"]
+                   if sum(1 for p in c["phase1"] if p.get("task") == t and not p.get("infra_error")) >= 3}
+        dropped = sorted(tasks - c["sessions"] - failed3)
+        rows.append([name, len(tasks), len(c["sessions"] & tasks), len(failed3), len(dropped), len(want), ok, err,
+                     len(want) - ok - err, len(c["mixed"])])
+        if dropped:
+            notes.append(f"- {name}: 1회차가 API 오류나 중단으로 빠진 과제 {', '.join(dropped)} (다시 돌려야 함)")
+        if c["mixed"]:
+            notes.append(f"- {name}: 전처리 중 API 오류가 섞인 등록 {', '.join(c['mixed'])} (전처리를 다시 해야 함)")
+    if not rows:
+        return []
+    return ["## 완결 점검", ""] + table(
+        ["폴더", "과제", "1회차 받아들임", "세 번 실패", "API 오류로 빠짐", "해야 할 2회차", "ok", "오류", "없음",
+         "API 오류 섞인 등록"], rows) + notes + [""]
+
+
 def report(runs: list[dict], bad: list[dict], phase1: dict, rejudge: list[dict]) -> list[str]:
     exps = sorted({r["exp"] for r in runs})
     L = ["# 마지막 크레딧 실험 분석 (prereg/2026-12-12.md)", "",
          f"- 실행(ok) {len(runs)}개, 뺀 실행(API 오류) {len(bad)}개, 끝내지 못한 실행(채점에 넣음) "
          f"{sum(1 for r in runs if r.get('unfinished'))}개, 실험 {', '.join(exps)}", ""]
+    L += completeness()
     for exp in exps:
         L += basic(runs, bad, exp)
     L += confirm(runs)
@@ -551,7 +651,7 @@ def main() -> None:
     with open(o.out or os.path.join(o.results, "final_report.md"), "w", encoding="utf-8") as f:
         f.write(text + "\n")
     cols = ["exp", "model", "plan", "task", "domain", "case", "verdict", "method", "rep", "status", "correct", "outcome",
-            "unfinished", "peekit_verdicts", "reg_invalid", "cost_usd", "cost_once", "main_processed_tokens",
+            "unfinished", "peekit_verdicts", "reg_invalid", "reg_error", "cost_usd", "cost_adj", "prefix_tokens", "cost_once", "main_processed_tokens",
             "processed_tokens", "n_read", "n_search", "n_peekit", "wall_s", "api_calls", "dir", "run_dir"]
     with open(o.csv or os.path.join(o.results, "final_runs.csv"), "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
