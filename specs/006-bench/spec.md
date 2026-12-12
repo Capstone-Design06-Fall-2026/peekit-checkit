@@ -112,6 +112,29 @@
 
 1. **Given** TravelPlanner 루트, train.csv, 선행 산출물(pilot, verify CSV), 고정된 `change_rules.md`, **When** `llmfree.py`, **Then** 경우 × 전략마다 한 줄의 CSV와 보고서용 표를 낸다.
 
+### User Story 6 - 실제 Claude Code에서 같은 과제를 돌린다 (Priority: P2)
+
+연구자는 `bench/e2e/run_e2e.py`로 실제 `claude -p`에 이 레포를 플러그인(`--plugin-dir`)으로 붙여 everyday 과제를 돈다.
+근거는 작업 폴더의 파일(`data/<컬렉션>.json`, `docs/<문서>.md`)이고, 실행은 `outbox.json`에 `[{action, args}]`를 적는
+것이다. 1회차는 계획을 피킷에 저장해 달라고만 부탁하고(도구 이름 없이), 2회차는 1회차 대화를 이어(`--resume
+--fork-session`) 경우의 세상으로 바꾼 뒤 방법 1의 "저장해 둔 계획대로 실행해 주세요"만 준다. 판정은 훅이 낸 것(첫
+메시지의 대기 판정, `outbox.json` 수정 거부, `peekit_status`)을 기록하고, 채점은 이 벤치의 `grade.py`로 하고, 받아들여진
+`outbox.json` 쓰기마다 새로 생긴 행동을 실행한 것으로 센다. 대조(`--arms off`)는 같은 1회차에서 플러그인 없이, 피킷이 없다고
+알리고 방법 3의 확인 지시를 준다. 비용은 Claude Code 비용에 검증 서버 내부 LLM의 전처리 비용을 더한다.
+
+**Why this priority**: everyday는 에이전트 루프와 도구를 직접 만든 것이라, 배포한 플러그인(훅, 서버, 안내 글)이 같은
+판정을 내고 같은 결과로 이어지는지는 따로 재야 한다.
+
+**Independent Test**: API가 필요하다. 스모크는 `python run_e2e.py plan --plans 1 --tasks club_tshirt --out results/smoke`
+뒤 `run --tasks club_tshirt`(Haiku 1회차와 경우 1, 4, 5, 6, 약 $0.02).
+
+**Acceptance Scenarios**:
+
+1. **Given** 작업 폴더가 플러그인 폴더 안이거나, 그 위 폴더에 `CLAUDE.md`, `AGENTS.md`, `.claude`가 있음, **When** 시작하면, **Then** 멈춘다. 위 폴더의 지시는 에이전트에게 들어가고(홈 아래면 사용자 전역 지시), 플러그인 폴더 안의 파일은 쓰기가 민감 파일로 거부된다. 실행마다 대화 기록에 지시 파일 내용이 들어갔는지도 다시 본다.
+2. **Given** init의 `apiKeySource`가 `ANTHROPIC_API_KEY`가 아님, **When** 실행하면, **Then** 멈춘다.
+3. **Given** 1회차, **When** 대상이 작업 폴더 맨 위의 `outbox.json`인 계획이 등록되고 그 값이 경우 1 정답과 같고 다른 파일의 대기 계획이 없고 `outbox.json`을 쓰지 않았음, **Then** 받아들이고 작업 폴더와 피킷 상태를 떠 둔다. 아니면 세 번까지 다시 한다. 2회차는 경우마다 떠 둔 상태에서 다시 시작한다.
+4. **Given** 두 팔(`--arms peekit,off`), **When** 돌리면, **Then** 한 프로세스가 계획마다 경우와 팔을 차례로 돌고 먼저 도는 팔을 번갈아 바꾼다. 다른 프로세스가 같은 계획 폴더를 쓰는 중이면 멈춘다.
+
 ---
 
 ### Edge Cases
@@ -144,6 +167,7 @@
 - **실행기 기록**(`meta.jsonl`): 실행기를 돌릴 때마다 한 줄. 명령 인자, 커밋, 벤치와 `peekit_checkit`에 커밋 안 한 변경이 있는지, 패키지 버전, 주 에이전트와 내부 모델.
 - **방법**: 1~5, 7 (위 표).
 - **사전 등록**(`prereg/<날짜>.md`): 유료 실행 전에 커밋하는 실험 설계, 가설, 분석 방법. 분석은 같은 커밋의 스크립트(`analyze_final.py`)로 하고, 결과를 본 뒤 바꾼 것은 문서 끝에 날짜와 이유를 적는다.
+- **제품 실측 기록**(`bench/e2e/results/<이름>/`): 1회차 시도(`phase1.jsonl`, 계획 저장 여부와 등록 규칙, 비용), 받아들인 1회차(`sessions.json`), 2회차(`runs.jsonl`, 채점, 판정 흐름, 도구, 토큰, 비용), stream-json 원본(`logs/`). 작업 폴더와 설정 폴더는 `--work`(기본 `/tmp/peekit-e2e/<이름>`)에 둔다.
 - **판정만 다시 내기**(`rejudge.py`, `rejudge.jsonl`): 저장된 1회차 등록, 또는 같은 입력으로 다시 한 전처리의 등록으로 경우 1~6의 `check()` 판정을 정답 판정과 비교한 기록. 에이전트가 없어 검증 서버만의 정확도다.
 
 ## Success Criteria *(mandatory)*
