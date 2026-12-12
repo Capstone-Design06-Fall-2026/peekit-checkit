@@ -60,6 +60,17 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(result["changes"][2]["message"], "중복 지원")
         self.assertIn("/items/1", result["changes"][2]["reason"])
 
+    def test_absent_with_a_key_no_record_has_blocks_instead_of_passing(self):
+        # 빈 목록이면 확인할 기록이 없어 지켜짐. 기록이 생겼는데 match 키가 어느 기록에도 없으면 중복인지 볼 수 없으므로 BLOCK.
+        rules = [ToolContract("absent", "apps.json", "/items", match={"posting": "p1"}, message="중복 지원")]
+        base = contracts.capture(self.registry, rules)
+        self.assertEqual([b["held"] for b in base], [True])
+        self.write({"status": "모집 중", "q2_max_len": 1000}, [{"posting_id": "p1"}])
+        result = contracts.check(self.registry, rules, base)
+        self.assertEqual(result["verdict"], "BLOCK")
+        self.assertIn("'posting' 키가 없어", result["changes"][0]["reason"])
+        self.assertFalse(contracts.capture(self.registry, rules)[0]["held"])
+
     def test_same_version_skips_read_but_a_violation_at_plan_time_is_rechecked(self):
         rules = [ToolContract("equals", "posting.json", "/status", "모집 중")]
         base = contracts.capture(self.registry, rules)
