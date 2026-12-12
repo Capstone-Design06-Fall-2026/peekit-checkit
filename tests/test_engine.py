@@ -189,6 +189,13 @@ def test_absent_contract_path_on_empty_list_blocks_once_a_record_appears():
     assert r["verdict"] == "BLOCK" and any("/room_id가 없어" in f["text"] for f in r["findings"])
 
 
+def test_contains_reads_a_list_item_or_words_in_text():
+    assert engine.compare(["A", "B"], "contains", "B") and not engine.compare(["A"], "contains", "B")
+    text = "북한강이 보이는 2층 독채. 12월 19일 토요일 1박 비어 있음."
+    assert engine.compare(text, "contains", "12월 19일")
+    assert not engine.compare(text, "contains", "12월 20일") and not engine.compare(text, "contains", 19)
+
+
 def test_one_binding_per_argument():
     double = json.loads(json.dumps(SPEC))
     double["bindings"].append(dict(double["bindings"][1], ref=ref("room", "", "/fields/capacity"), times=1))
