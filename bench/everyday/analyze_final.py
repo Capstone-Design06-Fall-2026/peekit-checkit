@@ -140,7 +140,14 @@ def prefix_fix(runs: list[dict]) -> None:
 
 # 통계 -----------------------------------------------------------------------------------------
 def binom_cdf(k: int, n: int, p: float) -> float:
-    return sum(math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(0, k + 1))
+    """항을 로그로 더한다. math.comb(n, i)를 그대로 곱하면 n이 수천(F6 묶음)일 때 실수로 바꿀 수 없다."""
+    if p <= 0.0:
+        return 1.0 if k >= 0 else 0.0
+    if p >= 1.0:
+        return 1.0 if k >= n else 0.0
+    lp, lq, ln = math.log(p), math.log1p(-p), math.lgamma(n + 1)
+    return min(1.0, sum(math.exp(ln - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * lp + (n - i) * lq)
+                        for i in range(0, k + 1)))
 
 
 def bisect(f, lo=0.0, hi=1.0, it=80):
