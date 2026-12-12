@@ -257,7 +257,13 @@ class _View:
             for m in k["match"]:
                 want[m["path"]] = self.value(m["ref"], override) if m["ref"] else m["value"]
             coll = get(self.sources.doc(k["collection"]["source"]), k["collection"]["path"])
-            hits = [element_id(x) or key for key, x in elements(coll)
+            items = elements(coll)
+            for p in want:
+                # 어느 항목에도 없는 경로면 같은 일이 있는지 볼 수 없다. 맞는 항목이 없다고 넘기지 않고 지켜지지 않은 것으로 본다.
+                if items and all(get(x, p) is MISSING for _, x in items):
+                    return False, (f"{name(k['collection']['source'])}의 항목 {len(items)}개 모두 {p}가 없어 같은 일이 "
+                                   f"이미 있는지 확인할 수 없음 ({where_missing(items[0][1], p)})")
+            hits = [element_id(x) or key for key, x in items
                     if all(same(get(x, p), v) for p, v in want.items())]
             return (False, f"{name(k['collection']['source'])}에 {', '.join(map(str, hits))} 있음") if hits else (True, "")
         cur = self.value(k["subject"], override)
@@ -503,12 +509,6 @@ def register(spec: dict, plan: dict, registry: SourceRegistry, observed: Sequenc
             held, why = False, str(exc)
         if not held:
             errors.append(f"contracts[{i}] {k['type']}: 계획 시점에 이미 지켜지지 않음 ({why})")
-        if k["type"] == "absent":
-            records = [x for _, x in elements(get(sources.doc(k["collection"]["source"]), k["collection"]["path"]))]
-            for j, m in enumerate(k["match"]):
-                if records and all(get(x, m["path"]) is MISSING for x in records):
-                    warnings.append(f"contracts[{i}].match[{j}]: 목록의 어떤 항목에도 {m['path']}가 없음 "
-                                    f"(항목의 키: {', '.join(map(str, records[0])) if isinstance(records[0], dict) else '없음'})")
         contracts.append({"held": held, "value": value})
 
     e, w = _contradictions(spec, sources)

@@ -99,7 +99,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 
 **Why this priority**: 되돌릴 수 없는 행동의 안전 조건이다.
 
-**Independent Test**: `tests/test_engine.py::test_block_names_the_contract`, `tests/test_contracts.py`
+**Independent Test**: `tests/test_engine.py::test_block_names_the_contract`, `tests/test_engine.py::test_absent_contract_path_on_empty_list_blocks_once_a_record_appears`, `tests/test_contracts.py`
 
 **Acceptance Scenarios**:
 
@@ -109,6 +109,7 @@ AI 에이전트는 계획을 세운 뒤 나중에 실행한다. 그 사이에 �
 4. **Given** 계약 소스의 버전이 그대로이고 계획 때 지켜졌음, **When** `check()`, **Then** 다시 읽지 않는다.
 5. **Given** JSON이 아닌 소스(HTML, 텍스트)에 pointer 없는 unchanged 계약, **When** 본문이 계획 때와 달라지면, **Then** BLOCK이고, 그대로면 KEEP이다.
 6. **Given** JSON이 아닌 소스에 equals, absent 계약이나 pointer가 있는 unchanged 계약, **When** `capture()`, **Then** 원시 해석 오류가 아니라 JSON 근거가 필요하다는 이유와 대안(pointer 없는 unchanged)을 담은 오류(`NonJSONSource`)로 거부한다. 계획 뒤 소스가 JSON이 아니게 되면 `check()`는 같은 이유로 BLOCK이다.
+7. **Given** absent 계약, **When** 목록에 기록이 있는데 match의 경로(도구 계약은 키)가 어느 기록에도 없으면, **Then** 같은 일이 이미 있는지 확인할 수 없으므로 지켜지지 않은 것으로 본다. 계획 시점이면 등록 오류라 고침 단계로 넘기고, 계획 뒤면 BLOCK이다. 빈 목록은 확인할 기록이 없어 지켜진 것으로 본다.
 
 ---
 

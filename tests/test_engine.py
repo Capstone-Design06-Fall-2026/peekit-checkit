@@ -160,16 +160,33 @@ def test_unreadable_candidate_collection_is_asked_again_then_blocks():
     assert engine.check(out.registration, registry(monday))["verdict"] == "BLOCK"
 
 
-def test_absent_contract_path_no_record_has_is_flagged():
+def test_absent_contract_path_no_record_has_is_an_error():
+    """기록이 있는데 어느 기록에도 없는 match 경로는 고침 단계로 넘길 등록 오류다(그대로 두면 중복을 못 본다)."""
     world = World(TASK, [{"op": "add", "collection": "bookings",
                           "item": {"id": "BK-09", "fields": {"room_id": "RM-01", "by": "다른 팀", "time": "수 10:00-12:00"},
                                    "detail": ""}}])
     wrong = json.loads(json.dumps(SPEC))
     wrong["contracts"][0]["match"][0]["path"] = "/room_id"
-    _, errors, warnings = engine.register(normalize(wrong), PLAN, registry(world), observed(world))
-    assert not errors and any("/room_id가 없음" in w and "fields" in w for w in warnings)
-    _, _, warnings = engine.register(normalize(SPEC), PLAN, registry(world), observed(world))
-    assert warnings == []
+    _, errors, _ = engine.register(normalize(wrong), PLAN, registry(world), observed(world))
+    assert any("/room_id가 없어" in e and "fields" in e for e in errors)
+    _, errors, warnings = engine.register(normalize(SPEC), PLAN, registry(world), observed(world))
+    assert errors == [] and warnings == []
+
+
+def test_absent_contract_path_on_empty_list_blocks_once_a_record_appears():
+    """계획 때 빈 목록이라 경로를 확인할 수 없었으면, 기록이 생긴 뒤 그 경로가 어느 기록에도 없을 때 KEEP이 아니라 BLOCK이다."""
+    monday = World(TASK)
+    assert not monday.items_in("bookings")
+    wrong = json.loads(json.dumps(SPEC))
+    wrong["contracts"][0]["match"][0]["path"] = "/room_id"
+    reg, errors, _ = engine.register(normalize(wrong), PLAN, registry(monday), observed(monday))
+    assert errors == []
+    assert engine.check(reg, registry(monday))["verdict"] == "KEEP"
+    same_room = World(TASK, [{"op": "add", "collection": "bookings",
+                              "item": {"id": "BK-01", "fields": {"room_id": "RM-03", "by": "팀원", "time": "화 19:00-22:00"},
+                                       "detail": ""}}])
+    r = engine.check(reg, registry(same_room))
+    assert r["verdict"] == "BLOCK" and any("/room_id가 없어" in f["text"] for f in r["findings"])
 
 
 def test_one_binding_per_argument():

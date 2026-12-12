@@ -93,6 +93,11 @@ def _violation(contract: ToolContract, snap: SourceSnapshot, before: str | None)
         return None
     if not isinstance(current, list):
         raise ValueError("absent 계약은 목록을 가리켜야 합니다.")
+    for key in contract.match:
+        # 어느 항목에도 없는 키면 같은 항목이 있는지 볼 수 없다. 없다고 넘기지 않고 지켜지지 않은 것으로 본다.
+        if current and not any(isinstance(item, dict) and key in item for item in current):
+            return (f"{where.rstrip('/')}의 항목 {len(current)}개 모두 '{key}' 키가 없어 같은 항목이 이미 있는지 확인할 수 "
+                    f"없습니다. match에는 항목에 있는 키를 써 주세요.")
     for index, item in enumerate(current):
         if isinstance(item, dict) and all(k in item and item[k] == v for k, v in contract.match.items()):
             return f"이미 같은 항목이 있습니다: {where.rstrip('/')}/{index}"
