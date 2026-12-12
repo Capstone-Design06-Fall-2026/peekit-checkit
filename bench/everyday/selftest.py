@@ -14,6 +14,8 @@
 7. 미묘한 변화 과제: busan_conf(두 슬롯 합계 예산), lab_monitor(긴 규정 문서의 한 줄, 요약에 없는 필드), gpu_reserve와
    club_tshirt(긴 공유 기록 속의 비슷한 기록과 진짜 중복)를 가짜 내부 LLM 규칙으로 등록하면 경우 1~6의 판정이 answer와
    같은지, 경우 5의 첫 후보가 정답인지 본다.
+8. 실험 장치의 실패: 내부 LLM의 API 오류로 끝난 전처리만 장치 오류로 가리고(답이 잘린 것은 제품의 실패), 잔액 부족이면
+   멈추고, 끝내지 못한 실행의 까닭을 가리고, 판정의 오늘 날짜가 작업의 run_date(없으면 기본 날짜)인지 본다.
 """
 from __future__ import annotations
 
@@ -26,8 +28,10 @@ import tempfile
 import grade
 import validate
 from env import collection_uri, doc_uri, item_uri
-from run import fatal, method_message
-from server import LATE_TOOLS, Everyday
+import server
+from peekit_checkit.core.llm import LLMError
+from run import fatal, llm_fatal, method_message, unfinished
+from server import DEFAULT_TODAY, LATE_TOOLS, Everyday, llm_api_error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SMOKE = os.path.join(HERE, "tasks", "_smoke.json")
@@ -394,6 +398,66 @@ def test_hard(tmp: str) -> None:
             check("순): GN-03" in texts[5], f"{tid}: 경우 5의 첫 후보가 확정 예약이 없는 GN-03 ({texts[5][:200]})")
 
 
+class FailLLM:
+    """늘 같은 LLMError를 내는 가짜 내부 LLM."""
+    def __init__(self, message: str, usage: dict | None = None):
+        self.message, self.usage = message, usage
+
+    def structured(self, system, prompt, schema):
+        raise LLMError(self.message, self.usage)
+
+
+def test_guards(tmp: str) -> None:
+    print("8. 실험 장치의 실패와 오늘 날짜")
+    observed = [collection_uri("rooms"), collection_uri("bookings"), item_uri("RM-03")]
+    rate = "RateLimitError: Error code: 429 - rate_limit_error"
+    env = Everyday(SMOKE, 2, case=4, method=5, plan=PLAN, observed=observed, llm=FailLLM(rate))
+    out = env.preprocess()
+    check(not out.ok and llm_api_error(out) and env.api_errors == [llm_api_error(out)],
+          "내부 LLM의 API 오류로 끝난 전처리는 장치 오류로 기록 (2회차 실행을 오류로 뺌)")
+    cut = FailLLM("답이 max_tokens(4096)에서 잘림", {"input_tokens": 10, "output_tokens": 4096, "model": "fake"})
+    env = Everyday(SMOKE, 2, case=4, method=5, plan=PLAN, observed=observed, llm=cut)
+    out = env.preprocess()
+    check(not out.ok and llm_api_error(out) is None and not env.api_errors,
+          "답이 잘린 전처리는 제품의 실패라 장치 오류가 아님 (그 등록으로 판정)")
+    ok = Everyday(SMOKE, 1, plan=PLAN, observed=observed, llm=FakeLLM(SPEC)).preprocess()
+    check(ok.ok and llm_api_error(ok) is None, "성공한 전처리는 장치 오류가 아님")
+    credit = ("내부 LLM 호출 실패: BadRequestError: Error code: 400 - {'error': {'message': "
+              "'Your credit balance is too low to access the Anthropic API.'}}")
+    check(llm_fatal(credit) and not llm_fatal("내부 LLM 호출 실패: " + rate)
+          and not llm_fatal("내부 LLM 호출 실패: InternalServerError: Error code: 529 - overloaded_error"),
+          "내부 LLM 잔액 부족은 멈추고, 속도 제한과 과부하는 다시 함")
+
+    class Res:
+        def __init__(self, stop):
+            self.stop = stop
+    check([unfinished(Res(x)) for x in ("max_turns", "max_tokens", "refusal", "end_turn", "stop")]
+          == ["max_turns", "max_tokens", "refusal", None, None] and unfinished(None) is None,
+          "끝내지 못한 까닭 (API 호출 상한, 잘림, 거절)은 오류가 아니라 실행 결과")
+
+    seen = []
+    real_check, real_pre = server.engine.check, server.preprocess
+
+    def spy_check(registration, registry, **kw):
+        seen.append(("check", kw.get("today")))
+        return real_check(registration, registry, **kw)
+
+    def spy_pre(inp, registry, llm, **kw):
+        seen.append(("preprocess", kw.get("today")))
+        return real_pre(inp, registry, llm, **kw)
+    server.engine.check, server.preprocess = spy_check, spy_pre
+    try:
+        laptop = os.path.join(HERE, "tasks", "laptop.json")
+        reg = Everyday(SMOKE, 1, plan=PLAN, observed=observed, llm=FakeLLM(SPEC)).preprocess().registration
+        Everyday(SMOKE, 2, case=1, method=5, plan=PLAN, registration=reg, observed=observed).call("peekit_check", {})
+        env = Everyday(laptop, 2, case=1, method=5, plan={"choices": {}, "steps": []}, registration=reg)
+        env.call("peekit_check", {})
+    finally:
+        server.engine.check, server.preprocess = real_check, real_pre
+    check(seen == [("preprocess", DEFAULT_TODAY), ("check", DEFAULT_TODAY), ("check", "2026-11-17")],
+          f"판정과 전처리의 오늘 날짜는 작업의 run_date, 없으면 기본 날짜 ({seen})")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         test_env(tmp)
@@ -403,6 +467,7 @@ def main() -> int:
         test_messages()
         test_documents(tmp)
         test_hard(tmp)
+        test_guards(tmp)
     print(f"\n실패 {len(FAILS)}개" + ("" if not FAILS else ": " + "; ".join(FAILS)))
     return 1 if FAILS else 0
 
