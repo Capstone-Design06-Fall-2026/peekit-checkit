@@ -409,10 +409,69 @@ class WorkspaceTests(unittest.TestCase):
         # Saving a plan ignores the session's own leftover claim; another session still waits it out.
         self.read("s1", self.target)
         self.read("s1", self.config)
+        self.assertEqual(edit("s1", "toolu_ask")["permissionDecisionReason"], host.PLAN_FIRST)  # asked once
         self.assertEqual(edit("s1", "toolu_denied2"), {})
         self.assertEqual(self.save("s1"), 1)
         with self.assertRaisesRegex(ValueError, "다른 수정이 진행 중입니다."):
             self.save("s2", action="다른 세션의 다른 행동", revision=1)
+
+    def test_first_edit_without_a_plan_after_reading_other_sources_is_asked_once_per_file(self):
+        # G2: the edit may rest on what the session read, so PeekIt asks for a plan once; the agent decides.
+        self.work.set_enabled(True)
+        other = self.root / "NOTES.md"
+        other.write_text("메모\n", encoding="utf-8")
+
+        def edit(session, call, path=None):
+            data = {"hook_event_name": "PreToolUse", "session_id": session, "cwd": str(self.root),
+                    "tool_name": "Edit", "tool_input": {"file_path": str(path or self.target)}, "tool_use_id": call}
+            return host.answer(self.work, data).get("hookSpecificOutput", {})
+
+        def done(session, call):
+            self.work.finish_write(session, call, True, complete=False)
+
+        self.read("s1", self.target)
+        self.read("s1", self.config)
+        self.assertEqual(edit("s1", "c1")["permissionDecisionReason"], host.PLAN_FIRST)
+        self.assertEqual(edit("s1", "c2"), {})  # the agent may edit without a plan once asked
+        done("s1", "c2")
+        self.read("s1", self.target)
+        self.assertEqual(edit("s1", "c3"), {})
+        done("s1", "c3")
+        self.read("s1", other)
+        self.assertEqual(edit("s1", "c4", other)["permissionDecisionReason"], host.PLAN_FIRST)  # each file once
+        self.assertEqual(edit("s1", "c5", other), {})
+        done("s1", "c5")
+
+        self.read("only-target", self.target)
+        self.assertEqual(edit("only-target", "c6"), {})  # read nothing else: nothing to rest on
+        done("only-target", "c6")
+        self.assertEqual(edit("read-nothing", "c7"), {})
+        done("read-nothing", "c7")
+
+        # A session that saved a plan for the file is not asked, then or after the plan closes.
+        self.read("planned", self.target)
+        self.read("planned", self.config)
+        self.save("planned")
+        self.assertEqual(edit("planned", "c8"), {})
+        self.target.write_text("30초 안내\n", encoding="utf-8")
+        done("planned", "c8")
+        self.assertEqual(self.work.resume(), [])
+        self.read("planned", self.target)
+        self.assertEqual(edit("planned", "c9"), {})
+        done("planned", "c9")
+
+    def test_a_plan_that_read_nothing_is_saved_without_the_model(self):
+        self.llm = FakeLLM(RuntimeError("the internal model must not be called"))
+        self.read("s1", self.target)
+        saved = self.work.save_plan(self.llm, session="s1", target="README.md", action="오타 수정", sources=[],
+                                    request=REQUEST, values={"text": "30초"})
+        self.assertEqual((saved["registered"], saved["errors"], saved["usage"]), (True, [], []))
+        self.assertEqual(self.llm.prompts, [])
+        self.assertIsNone(self.work.begin_write("s1", "c1", "README.md"))  # nothing to check: KEEP
+        self.work.finish_write("s1", "c1", False)
+        self.target.write_text("다른 사람이 고친 안내\n", encoding="utf-8")
+        blocked = self.work.begin_write("s1", "c2", "README.md")  # the target itself still guards the edit
+        self.assertEqual(blocked["verdict"], "BLOCK")
 
     def test_same_session_leftover_claim_does_not_hold_its_task_open(self):
         self.read("s1", self.target)

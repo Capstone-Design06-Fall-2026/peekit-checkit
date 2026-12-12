@@ -152,7 +152,8 @@ def create_server(root: str | Path, channel: LocalChannel | None = None, *, llm:
     def peekit_save_plan(target: str, action: str, sources: list[str], revision: int = 0,
                          values: dict | None = None, request: str = "", task_id: str = "", session: str = "") -> str:
         """Save the plan for the next edit to a workspace file, after reading the target (if it exists) and
-        its sources. action is a short title; sources are the files or external uris you read for it; values
+        its sources. action is a short title; sources are the files or external uris you read for it (empty
+        when it uses none); values
         are what the edit will write, by name. request is the user's request in their words (the host fills it
         when PeekIt's hooks run). PeekIt works out what the plan relies on and checks it before the edit. Pass
         the returned revision when you save the plan again. Leave session empty."""
