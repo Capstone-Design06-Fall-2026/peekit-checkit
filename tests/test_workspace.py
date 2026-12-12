@@ -484,6 +484,48 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("REFRESH", out["hookSpecificOutput"]["permissionDecisionReason"])
 
+    def status_pending(self, session: str) -> list[dict]:
+        server = create_server(self.root, session=session)
+        asyncio.run(server.call_tool("peekit_set_mode", {"on": True}))
+        blocks = asyncio.run(server.call_tool("peekit_status", {"include_pending": True}))
+        return json.loads(blocks[0].text if isinstance(blocks, list) else blocks.content[0].text)["pending"]
+
+    def test_deny_text_is_fixed_per_verdict_and_status_gives_reason_value_and_todo(self):
+        self.work.set_enabled(True)
+        self.bind()
+        self.write_config(60)
+        edit = {"hook_event_name": "PreToolUse", "session_id": "first", "cwd": str(self.root),
+                "tool_name": "Edit", "tool_use_id": "g1", "tool_input": {"file_path": str(self.target)}}
+        reason = host.answer(self.work, edit)["hookSpecificOutput"]["permissionDecisionReason"]
+        # The hook text comes from the verdict code alone; names and values reach the agent only as data.
+        self.assertEqual(reason, host.DENY["REFRESH"])
+        self.assertEqual(len({host.DENY[code] for code in ("REFRESH", "REPLAN", "BLOCK")} | {host.CONTRACT_DENY}), 4)
+        (plan,) = self.status_pending("first")
+        self.assertEqual((plan["verdict"], plan["todo"]), ("REFRESH", host.TODO["REFRESH"]))
+        self.assertTrue(plan["changes"] and all(c["reason"] for c in plan["changes"]))
+        self.assertIn("60", json.dumps([plan["changes"], plan.get("new_args")], ensure_ascii=False))
+        # A changed edit target alone means read it again, not ask the user.
+        self.target.write_text("누가 먼저 고친 내용\n", encoding="utf-8")
+        (plan,) = self.status_pending("first")
+        self.assertEqual((plan["verdict"], plan["todo"]), ("BLOCK", host.TODO["target"]))
+        self.assertNotIn("new_args", plan)
+        self.assertEqual(host.answer(self.work, {**edit, "tool_use_id": "g2"})["hookSpecificOutput"]
+                         ["permissionDecisionReason"], host.DENY["BLOCK"])
+
+    def test_todo_follows_the_kind_of_block(self):
+        source = {"verdict": "BLOCK", "path": "settings.json", "reason": "조건이 깨짐"}
+        target = {"verdict": "BLOCK", "kind": "target", "path": "README.md", "reason": "바뀜"}
+        cases = [({"verdict": "BLOCK", "changes": [source]}, "BLOCK"),
+                 ({"verdict": "BLOCK", "changes": [target, source]}, "BLOCK"),
+                 ({"verdict": "BLOCK", "changes": [target, {**source, "verdict": "REFRESH"}]}, "target"),
+                 ({"verdict": "BLOCK", "changes": [{**target, "kind": "gap"}]}, "gap"),
+                 ({"kind": "contract", "verdict": "BLOCK", "changes": [source]}, "contract"),
+                 ({"kind": "unbound", "verdict": "BLOCK", "changes": [source]}, "unbound"),
+                 ({"verdict": "REPLAN", "changes": [{**source, "verdict": "REPLAN"}]}, "REPLAN"),
+                 ({"verdict": "?", "changes": []}, "BLOCK")]
+        for item, key in cases:
+            self.assertEqual(host.todo(item), host.TODO[key], item)
+
     def test_hooks_from_installed_manifest_reach_the_plugin_server(self):
         plugin = manifest()
         (key,) = plugin["mcpServers"]
