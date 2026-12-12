@@ -136,6 +136,8 @@ def compare(v: Any, op: str, target: Any) -> bool:
         if op == "in":
             return isinstance(target, list) and any(same(v, t) for t in target)
         if op == "contains":
+            if isinstance(v, str):  # 글: 그 말이 들어 있음 ("12월 19일"이 소개 글에 있음)
+                return isinstance(target, str) and target in v
             return isinstance(v, list) and any(same(x, target) for x in v)
         if op == "len<=":
             return len(v) <= target
