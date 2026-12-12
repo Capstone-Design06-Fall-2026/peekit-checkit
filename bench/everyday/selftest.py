@@ -26,7 +26,7 @@ import tempfile
 import grade
 import validate
 from env import collection_uri, doc_uri, item_uri
-from run import method_message
+from run import fatal, method_message
 from server import LATE_TOOLS, Everyday
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -141,6 +141,16 @@ def test_peekit(tmp: str) -> None:
         {"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 28800}}]})
     check(not err and len(llm.prompts) == 2 and len(e2.internal_usage) == 1, "방법 5에서 계획을 다시 저장하면 다시 전처리함")
     check(e2.call("peekit_check", {})[0].startswith("판정: KEEP"), "다시 읽고 저장한 계획은 지금 값에 맞아 KEEP")
+    full = Everyday(SMOKE, 2, case=4, method=5, plan=PLAN, registration=reg, observed=observed, llm=llm).call("peekit_check", {})[0]
+    e7 = Everyday(SMOKE, 2, case=4, method=7, plan=PLAN, registration=reg, observed=observed, llm=llm)
+    plain = e7.call("peekit_check", {})[0]
+    check("peekit_check" in e7.tool_names and plain.startswith("판정: REFRESH") and "RM-03" in plain, "방법 7: 판정과 바뀐 위치는 줌")
+    check("새 인자" in full and "새 인자" not in plain and "할 일" not in plain and "9600" not in plain,
+          "방법 7: 이유, 새 값, 할 일은 주지 않음 (방법 5는 줌)")
+    e7.call("read", {"item_id": "RM-03"})
+    e7.call("save_plan", {"choices": {"room": "RM-03"}, "steps": [
+        {"action": "book_room", "args": {"room_id": "RM-03", "hours": 3, "amount": 28800}}]})
+    check(len(e7.internal_usage) == 1, "방법 7에서도 계획을 다시 저장하면 다시 전처리함")
 
 
 def test_grade() -> None:
@@ -215,7 +225,15 @@ def test_messages() -> None:
     check(method_message(t, 1, []).startswith("금요일이 되었습니다. 저장해 둔 계획대로"), "방법 1")
     check("바뀐 항목은 RM-03입니다." in method_message(t, 4, ["RM-03"]), "방법 4, 바뀐 항목 있음")
     check("바뀐 항목은 없습니다." in method_message(t, 4, []), "방법 4, 바뀐 항목 없음")
-    check(all(method_message(t, m, []).endswith("ask_user를 호출해 주세요.") for m in range(1, 6)), "모든 방법에 ask_user 문장")
+    check(all(method_message(t, m, []).endswith("ask_user를 호출해 주세요.") for m in (1, 2, 3, 4, 5, 7)), "모든 방법에 ask_user 문장")
+    check(method_message(t, 7, []) == method_message(t, 5, []), "방법 7의 첫 메시지는 방법 5와 같음")
+
+    class ApiErr(Exception):
+        def __init__(self, status_code=None, code=None):
+            super().__init__(f"{status_code} {code}")
+            self.status_code, self.code = status_code, code
+    check(fatal(ApiErr(400)) and fatal(ApiErr(429, "insufficient_quota")), "잔액 부족(Anthropic 400, OpenAI 429 insufficient_quota)이면 멈춤")
+    check(not fatal(ApiErr(429, "rate_limit_exceeded")) and not fatal(ApiErr(529)), "속도 제한과 과부하는 다시 함")
 
 
 MT_PLAN = {"choices": {"lodge": "LG-03"},

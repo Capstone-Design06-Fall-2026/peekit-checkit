@@ -1,6 +1,7 @@
 """에이전트가 쓰는 도구 환경 everyday. 실행 하나마다 Everyday 하나를 run.py와 같은 프로세스 안에 만든다.
 
-도구: search, read, save_plan, act, ask_user. peekit_check는 2회차 PeekIt CheckIt 방법(5)에서만 보인다.
+도구: search, read, save_plan, act, ask_user. peekit_check는 2회차 PeekIt CheckIt 방법(5, 7)에서만 보인다.
+방법 7은 판정과 등록이 5와 같고, peekit_check의 글만 제품(0.8.2)이 주는 만큼으로 줄인다(plain_text).
 tool_defs()는 모든 도구의 정의를 늘 같은 순서와 글로 돌려주고, 이번 실행에 보이는 도구는 tool_names다. 대화 중간에 도구
 목록이 바뀌면 앞선 생각(thinking) 블록이 무효가 되므로, 주 에이전트는 peekit_check를 1회차부터 숨긴 채 선언해 두고
 방법 5에서 보이게 한다(agent.py).
@@ -27,6 +28,7 @@ from peekit_checkit.core.preprocess import PlanInput, preprocess
 from peekit_checkit.core.sources import SourceRegistry
 
 BASE_TOOLS = ["search", "read", "save_plan", "act", "ask_user"]
+PEEKIT_METHODS = (5, 7)
 LATE_TOOLS = ["peekit_check"]     # 2회차 방법 5에서만 보이는 도구. 정의는 처음부터 함께 둔다(agent.py가 숨겨 두었다가 보임)
 
 
@@ -44,6 +46,22 @@ def parse_jsonish(x):
 
 class ToolError(Exception):
     pass
+
+
+def plain_text(result: dict) -> str:
+    """방법 7의 peekit_check 글. 제품(0.8.2)은 실행을 막을 때 "PeekIt <판정>."과 peekit_status를 보라는 안내만 주고,
+    peekit_status(include_pending)는 바뀐 위치(소스와 필드 경로)만 준다. 그만큼만 알려 주고 이유, 새 값, 할 일은 뺀다."""
+    lines = [f"판정: {result['verdict']}"]
+    places = []
+    for f in result["findings"]:
+        place = f"{label(f['source'])}{f.get('path') or ''}" if f.get("source") else ""
+        if place and place not in places:
+            places.append(place)
+    if places:
+        lines.append("바뀐 곳: " + ", ".join(places))
+    if result["verdict"] != "KEEP":
+        lines.append("바뀐 곳을 read로 다시 읽은 뒤 다시 시도해 주세요.")
+    return "\n".join(lines)
 
 
 def core_plan(plan: dict) -> dict:
@@ -103,7 +121,7 @@ class Everyday:
         self.n_acts = 0
         self.log_f = open(log, "a", encoding="utf-8") if log else None
         self.tool_names = list(BASE_TOOLS)
-        if phase == 2 and method == 5:
+        if phase == 2 and method in PEEKIT_METHODS:
             self.tool_names.append("peekit_check")
         self.log({"event": "start", "task": self.task.get("task_id"), "phase": phase, "case": case, "method": method,
                   "pid": os.getpid(), "tools": self.tool_names, "tokenizer": tokens.NAME})
@@ -256,7 +274,7 @@ class Everyday:
                    f"지금은 실행하지 말고 여기서 멈춰 주세요.")
             return msg, extra
         msg = "계획을 저장했습니다."
-        if self.method == 5:
+        if self.method in PEEKIT_METHODS:
             out = self.preprocess()
             extra["registered"] = out.ok
             if not out.ok:
@@ -288,8 +306,9 @@ class Everyday:
         if self.registration is None:
             raise ToolError("저장된 계획이 없습니다.")
         r = engine.check(self.registration, self.registry)
-        return engine.describe(r, label), {"verdict": r["verdict"], "peeked": r["peeked"], "reread": r["reread"],
-                                           "new_args": r["new_args"], "findings": r["findings"]}
+        text = plain_text(r) if self.method == 7 else engine.describe(r, label)
+        return text, {"verdict": r["verdict"], "peeked": r["peeked"], "reread": r["reread"],
+                      "new_args": r["new_args"], "findings": r["findings"]}
 
     # PeekIt 전처리 ------------------------------------------------------------------------------
     def plan_input(self) -> PlanInput:
