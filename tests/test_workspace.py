@@ -285,6 +285,9 @@ class WorkspaceTests(unittest.TestCase):
         blocked, = self.work.resume()
         self.assertEqual(blocked["verdict"], "BLOCK")
         self.assertIn("전처리 실패", blocked["changes"][0]["reason"])
+        # PeekIt's own failure says nothing about the world: the agent saves again instead of asking the user.
+        self.assertEqual(blocked["changes"][0]["kind"], "gap")
+        self.assertEqual(host.todo(blocked), host.TODO["gap"])
         self.assertEqual(self.work.begin_write("s", "id", "README.md")["verdict"], "BLOCK")
         with self.assertRaisesRegex(ValueError, "요청"):
             self.work.save_plan(self.llm, session="s", target="README.md", action="기본값",
@@ -292,9 +295,35 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.save("s", revision=1), 2)
         self.assertEqual(self.work.resume()[0]["verdict"], "KEEP")
         prompt = self.llm.prompts[-1]
-        self.assertIn(REQUEST, prompt)
+        self.assertEqual(prompt.count(REQUEST), 1)  # the same session's request is not repeated
         self.assertIn('uri="settings.json"', prompt)
         self.assertIn("README.md", prompt)
+
+    def test_saving_again_in_a_later_session_keeps_the_request_the_rules_came_from(self):
+        """The next day's "run the saved plan" does not repeat the conditions: a REFRESH saved again from it
+        is preprocessed with the first request, then the new words."""
+        self.assertEqual(self.bind(), 1)
+        self.write_config(60)
+        self.assertEqual(self.work.resume()[0]["verdict"], "REFRESH")
+        later = "저장해 둔 계획대로 실행해 줘."
+        self.read("next", self.target)
+        self.read("next", self.config)
+        for revision in (1, 2):  # and once more from the same later session
+            self.work.save_plan(self.llm, session="next", target="README.md", action="기본 제한 시간 수정",
+                                sources=["settings.json"], request=later, values={"timeout": 60}, revision=revision)
+            prompt = self.llm.prompts[-1]
+            self.assertEqual((prompt.count(REQUEST), prompt.count(later)), (1, 1))
+            self.assertLess(prompt.index(REQUEST), prompt.index(later))
+        self.assertEqual(self.work.pending("README.md")["registration"]["request"], REQUEST + "\n\n" + later)
+        self.assertEqual(self.work.resume()[0]["verdict"], "KEEP")
+        # A new plan after the edit ran starts from its own request.
+        self.assertIsNone(self.work.begin_write("next", "c1", "README.md"))
+        self.target.write_text("60초\n", encoding="utf-8")
+        self.work.finish_write("next", "c1", True)
+        self.read("next", self.target)
+        self.work.save_plan(self.llm, session="next", target="README.md", action="다시", sources=["settings.json"],
+                            request=later, values={"timeout": 60})
+        self.assertNotIn(REQUEST, self.llm.prompts[-1])
 
     def test_empty_or_malformed_rules_still_block_changed_basis(self):
         """001 US5 5-6: a basis the model wrote no rule for is watched whole, and a malformed answer blocks."""
