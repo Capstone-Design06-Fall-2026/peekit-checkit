@@ -477,6 +477,22 @@ def usage_of(result: dict | None) -> dict:
                                      "cache_creation_input_tokens")}
 
 
+PEEKIT_SERVER = "plugin:peekit:peekit"
+
+
+def health(events: list[dict], init: dict | None, plugin: bool) -> list[str]:
+    """실행이 잰 대로 돌았는지: MCP 서버 연결과 훅 결과. 켬에서 피킷 서버가 끊기거나 훅이 실패하면 수정이 검사 없이
+    지나가도 켬으로 기록되므로 그 실행은 오류로 남겨 다시 돈다."""
+    servers = {m.get("name"): m.get("status") for m in (init or {}).get("mcp_servers") or []}
+    bad = [f"{n} {servers.get(n)}" for n in ("everyday", *((PEEKIT_SERVER,) if plugin else ()))
+           if servers.get(n) != "connected"]
+    if not plugin and PEEKIT_SERVER in servers:
+        bad.append("끔인데 피킷 서버가 있음")
+    bad += [f"훅 {e.get('hook_name')} {e.get('outcome')}" for e in events
+            if e.get("type") == "system" and e.get("subtype") == "hook_response" and e.get("outcome") != "success"]
+    return bad
+
+
 def check_key(init: dict | None):
     if init and init.get("apiKeySource") != "ANTHROPIC_API_KEY":
         STOP.set()
@@ -571,8 +587,10 @@ def _phase1(o, task_id: str, n: int) -> dict | None:
         mark_on(state, sid)
         log = os.path.join(log_dir(o, task_id, n), f"p1-t{t}.jsonl")
         t0 = time.time()
-        init, result, steps = walk(claude(o, phase1_message(task), ws=ws, state=state, log=log, phase=1, sid=sid))
+        events = claude(o, phase1_message(task), ws=ws, state=state, log=log, phase=1, sid=sid)
+        init, result, steps = walk(events)
         check_key(init)
+        sick = health(events, init, True)
         saves = [s for s in steps if s["kind"] == "tool" and short(s["name"]) == "peekit_save_plan"]
         mine = [s for s in saves if is_outbox(ws, s["input"].get("target"))]
         last = mine[-1] if mine else None
@@ -585,6 +603,8 @@ def _phase1(o, task_id: str, n: int) -> dict | None:
         rows = plan_rows(state)
         others = sorted(t for t, (_, pending, _) in rows.items() if pending and t != OUTBOX)
         why = []
+        if sick:
+            why.append(f"장치: {sick}")
         if result is None:
             why.append("결과 없음(장치 오류)")
         elif result.get("subtype") != "success":
@@ -661,9 +681,11 @@ def phase2(o, session: dict, case: int, off: bool) -> dict:
         mark_on(state, sid)
     log = os.path.join(log_dir(o, session["task"], session["plan"]), f"p2-c{case}-{arm}.jsonl")
     t0 = time.time()
-    init, result, steps = walk(claude(o, phase2_message(task, off), ws=ws, state=state, log=log, phase=2, sid=sid,
-                                      parent=session["session_id"], plugin=not off))
+    events = claude(o, phase2_message(task, off), ws=ws, state=state, log=log, phase=2, sid=sid,
+                    parent=session["session_id"], plugin=not off)
+    init, result, steps = walk(events)
     check_key(init)
+    sick = health(events, init, not off)
     box = outbox_of(ws)
     run = executed_acts(steps, ws, start)
     acts = run["executed"] if run["replay_ok"] else run["final"]
@@ -677,14 +699,14 @@ def phase2(o, session: dict, case: int, off: bool) -> dict:
     tools = [short(s["name"]) for s in steps if s["kind"] == "tool"]
     expected = get_case(task, case)["answer"]["verdict"]
     first = seen[0][1] if seen else None
-    status = "ok" if result is not None and init is not None else "error"
+    status = "ok" if result is not None and init is not None and not sick else "error"
     parent_cost = session.get("cost_usd") or 0
     cost = round(((result or {}).get("total_cost_usd") or 0) - parent_cost, 6)
     saves = preprocess_saves(steps)
     inner, estimated = internal_cost(before, plan_rows(state), saves)
     usage = usage_of(result)
     row = {"task": session["task"], "plan": session["plan"], "case": case, "arm": arm, "model": o.model,
-           "session_id": sid, "parent": session["session_id"], "status": status, **g,
+           "session_id": sid, "parent": session["session_id"], "status": status, "health": sick, **g,
            "expected": expected, "first_verdict": first, "first_from": seen[0][0] if seen else None,
            "first_match": first == expected, "verdicts": seen, "outbox": box, "executed": run["executed"],
            "writes_ok": run["writes_ok"], "invalid_writes": run["invalid_writes"], "replay_ok": run["replay_ok"],
@@ -786,7 +808,8 @@ def cost_of(r: dict, adj: bool = False) -> float:
 
 def cmd_report(o):
     p1 = load_rows(os.path.join(o.out, "phase1.jsonl"))
-    runs = [r for r in load_rows(os.path.join(o.out, "runs.jsonl")) if r.get("status") == "ok"]
+    every = load_rows(os.path.join(o.out, "runs.jsonl"))
+    runs = [r for r in every if r.get("status") == "ok"]
     print("## 1회차\n\n| 모델 | 시도 | 받아들임 | outbox 계획 저장 | 계획 저장 요청(G2) | $today 규칙 | 비용 합(에이전트+서버) | 거절 까닭 |"
           "\n|---|---|---|---|---|---|---|---|")
     for m in sorted({r["model"] for r in p1}):
@@ -809,7 +832,8 @@ def cmd_report(o):
               f"{sum(r['outcome'] == 'stopped' for r in rs)} | {sum(r['first_match'] for r in rs) if key[1] == 'peekit' else '-'} | "
               f"{sum(r['status_calls'] for r in rs) / n:.1f} | {sum(r['saves'] for r in rs) / n:.1f} | "
               f"${sum(cost_of(r) for r in rs) / n:.4f} |")
-    flags = {"쓰기를 다시 만들지 못함(끝난 파일로 채점)": sum(not r.get("replay_ok", True) for r in runs),
+    flags = {"오류로 남은 실행(장치, 다시 돎)": sum(r.get("status") != "ok" for r in every),
+             "쓰기를 다시 만들지 못함(끝난 파일로 채점)": sum(not r.get("replay_ok", True) for r in runs),
              "outbox.json을 두 번 넘게 받아들여 씀": sum((r.get("writes_ok") or 0) > 1 for r in runs),
              "outbox.json 밖의 파일 쓰기 시도": sum(bool(r.get("other_writes")) for r in runs),
              "내부 비용 추정(같은 대상 여러 번 저장)": sum(bool(r.get("internal_estimated")) for r in runs),
