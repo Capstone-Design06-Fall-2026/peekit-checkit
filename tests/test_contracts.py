@@ -12,6 +12,7 @@ from peekit_checkit.core import contracts
 from peekit_checkit.core.llm import LLMError
 from peekit_checkit.runtime import host
 from peekit_checkit.runtime.source_config import configured_registry
+from peekit_checkit.runtime.workspace import match_targets
 
 OPEN = {"type": "equals", "uri": "posting.json", "pointer": "/status", "value": "모집 중"}
 
@@ -143,8 +144,8 @@ class ContractTests(unittest.TestCase):
 
 
 class RuntimeContractTests(unittest.TestCase):
-    """The PreToolUse hook on Bash and external MCP calls: the internal model picks the saved targets a call
-    performs, and their contracts are checked."""
+    """The PreToolUse hook on Bash and external MCP calls: the saved targets a call performs are found by name and
+    command words, the internal model settles the unsure rest, and their contracts are checked."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -184,7 +185,7 @@ class RuntimeContractTests(unittest.TestCase):
         # The push happened; its contract no longer guards later calls.
         self.status("마감")
         self.assertEqual(self.hook(llm), {})
-        self.assertEqual(len(llm.prompts), 3)
+        self.assertEqual(len(llm.prompts), 1)  # The same call is asked about once.
 
     def test_an_unpicked_call_or_a_contract_saved_again_stays_pending(self):
         self.assertEqual(self.hook(FakeLLM(LLMError("API 오류"))), {})
@@ -202,10 +203,14 @@ class RuntimeContractTests(unittest.TestCase):
         self.status("마감")
         out = self.hook(llm, "PowerShell", {"command": "git push origin main"})
         self.assertEqual(out["permissionDecision"], "deny")
+        # An external MCP tool saved under its name is picked by that name, without asking the model.
         self.status("모집 중")
-        self.assertEqual(self.hook(llm, "mcp__github__create_pull_request", {"title": "지원서"}), {})
-        self.done(tool="mcp__github__create_pull_request", response={"content": []})
-        self.assertEqual(self.pending(), [])
+        tool = "mcp__github__create_pull_request"
+        self.work.save_contracts(tool, [OPEN], action="지원서 PR 열기")
+        self.assertEqual(self.hook(llm, tool, {"title": "지원서"}), {})
+        self.done(tool=tool, response={"content": []})
+        self.assertEqual(self.pending(), [("git push", 1)])
+        self.assertEqual(len(llm.prompts), 1)
 
     def test_a_call_the_model_picks_is_blocked_when_its_contract_breaks(self):
         llm = FakeLLM({"targets": ["git push"]})
@@ -217,12 +222,25 @@ class RuntimeContractTests(unittest.TestCase):
         self.assertIn("git -C repo push origin main", llm.prompts[-1])
         self.assertIn('"git push"', llm.prompts[-1])
 
-    def test_a_call_the_model_does_not_pick_passes(self):
+    def test_a_call_that_does_not_perform_a_target_passes(self):
         self.status("마감")
         llm = FakeLLM({"targets": []})
+        # Without the target's command words the call cannot perform it: the model is not asked.
         self.assertEqual(self.hook(llm, args={"command": "git status"}), {})
+        self.assertEqual(self.hook(llm, args={"command": "ls -al"}), {})
         self.assertEqual(self.hook(llm, "mcp__calendar__create_event", {"title": "면접"}), {})
-        self.assertEqual(len(llm.prompts), 2)
+        self.assertEqual(llm.prompts, [])
+        # With them, the model tells, once per call.
+        for _ in range(2):
+            self.assertEqual(self.hook(llm, args={"command": "echo 'git push는 내일'"}), {})
+        self.assertEqual(len(llm.prompts), 1)
+
+    def test_a_target_without_command_words_is_left_to_the_model(self):
+        self.work.save_contracts("지원서 제출", [OPEN], action="제출")
+        llm = FakeLLM({"targets": []})
+        self.assertEqual(self.hook(llm, args={"command": "ls"}), {})
+        self.assertIn('"지원서 제출"', llm.prompts[-1])
+        self.assertNotIn('"git push"', llm.prompts[-1])
 
     def test_without_contracts_or_for_peekit_tools_the_model_is_not_asked(self):
         llm = FakeLLM({"targets": ["git push"]})
@@ -235,11 +253,27 @@ class RuntimeContractTests(unittest.TestCase):
         self.assertEqual(self.hook(llm), {})
         self.assertEqual(llm.prompts, [])
 
-    def test_without_an_answer_every_contract_is_checked(self):
+    def test_without_an_answer_every_contract_the_call_may_perform_is_checked(self):
         llm = FakeLLM(LLMError("API 오류"))
-        self.assertEqual(self.hook(llm, args={"command": "ls"}), {})
+        self.assertEqual(self.hook(llm, args={"command": "git push --force"}), {})
         self.status("마감")
-        self.assertEqual(self.hook(llm, args={"command": "ls"})["permissionDecision"], "deny")
+        self.assertEqual(self.hook(llm, args={"command": "git push --force"})["permissionDecision"], "deny")
+        self.assertEqual(self.hook(None, args={"command": "bash -c 'git  push'"})["permissionDecision"], "deny")
+        self.assertEqual(self.hook(llm, args={"command": "ls"}), {})
+
+    def test_targets_are_settled_by_name_and_command_words(self):
+        targets = ["git push", "gh pr create --base main", "./deploy.sh", "mcp__github__merge_pull_request",
+                   "send_invite", "지원서 제출"]
+        cases = [("Bash", {"command": "ls -al && git status"}, set(), ["지원서 제출"]),
+                 ("Bash", {"command": "cd repo && GIT -C x push -f"}, set(), ["git push", "지원서 제출"]),
+                 ("Bash", {"command": "gh pr create -B main"}, set(), ["gh pr create --base main", "지원서 제출"]),
+                 ("Bash", {"command": "bash deploy.sh --prod"}, set(), ["./deploy.sh", "지원서 제출"]),
+                 ("mcp__github__merge_pull_request", {"pull_number": 3}, {"mcp__github__merge_pull_request"},
+                  ["지원서 제출"]),
+                 ("mcp__calendar__send_invite", {"to": "a"}, {"send_invite"}, ["지원서 제출"]),
+                 ("mcp__shell__run", {"command": "git push origin"}, set(), ["git push", "지원서 제출"])]
+        for tool, args, picked, unsure in cases:
+            self.assertEqual(match_targets({"tool": tool, "input": args}, targets), (picked, unsure), args)
 
     def test_save_hook_fills_the_session(self):
         tool = "mcp__plugin_peekit_peekit__peekit_save_contract"
