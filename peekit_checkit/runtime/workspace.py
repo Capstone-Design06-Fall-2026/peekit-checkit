@@ -481,7 +481,7 @@ class Workspace:
     @staticmethod
     def _gap(row):
         return {"target": row["target"], "revision": row["revision"], "action": row["label"], "verdict": "BLOCK",
-                "changes": [{"verdict": "BLOCK", "path": row["target"], "reason": row["reason"]}]}
+                "changes": [{"verdict": "BLOCK", "kind": "gap", "path": row["target"], "reason": row["reason"]}]}
 
     def _check(self, row):
         """The edit target must be as the plan saw it. The plan's own dependencies go through the core engine."""
@@ -490,7 +490,8 @@ class Workspace:
         try:
             name = file_name(self.root, target)
             if file_version(self.root / name) != row["baseline"]:
-                changes.append({"verdict": "BLOCK", "path": target, "reason": "수정할 파일이 바뀌었습니다. 다시 읽어 주세요."})
+                changes.append({"verdict": "BLOCK", "kind": "target", "path": target,
+                                "reason": "수정할 파일이 바뀌었습니다. 다시 읽어 주세요."})
         except (OSError, ValueError) as exc:
             changes.append({"verdict": "BLOCK", "path": target, "reason": str(exc)})
         result = engine.check(json.loads(row["registration"]), self.registry)
@@ -503,7 +504,7 @@ class Workspace:
             changes.append(change)
         verdict = max((c["verdict"] for c in changes), key=STRENGTH.get, default="KEEP")
         return {"target": target, "revision": row["revision"], "action": row["label"], "verdict": verdict,
-                "changes": changes}
+                "changes": changes, "new_args": result["new_args"] if verdict != "BLOCK" else []}
 
     def save_contracts(self, target: str, items: Sequence[ToolContract | dict], *, action: str = "",
                        session: str | None = None, revision: int = 0, task_id: str | None = None) -> dict:
