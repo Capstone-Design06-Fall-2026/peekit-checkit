@@ -17,7 +17,8 @@ from ..core.contracts import ToolContract
 from ..core.engine import STRENGTH
 from ..core.evidence import file_name, file_version, observed_version
 from ..core.llm import LLMError
-from ..core.preprocess import PlanInput, preprocess
+from ..core.preprocess import PlanInput, Preprocessed, preprocess
+from ..core.spec import normalize
 from ..core.sources import SCHEME_RE, LocalFileSource, SourceRegistry, SourceSnapshot
 from .state import MARK_REFRESH, ProjectState, SessionMarks
 
@@ -44,6 +45,10 @@ class SchemaVersionError(ValueError):
 
 class WriteDeniedError(ValueError):
     """Raised when begin_write denies an edit with an engine-defined reason safe for the hook boundary."""
+
+
+class PlanFirst(WriteDeniedError):
+    """The first edit of a file with no plan, in a session that read other sources: asked once per file."""
 
 
 def _single_line(text: str) -> str:
@@ -120,6 +125,20 @@ def _target_name(root: Path, target: str) -> str:
     if SCHEME_RE.match(target):
         raise ValueError("수정 대상은 작업 폴더 안의 파일만 지정할 수 있습니다. 외부 소스는 sources에 넣어 주세요.")
     return file_name(root, target)
+
+
+EMPTY_SPEC = {"choices": [], "conditions": [], "watches": [], "bindings": [], "budget": {"limit": 0, "terms": []},
+              "contracts": []}
+
+
+def _no_sources(plan: dict, registry: SourceRegistry) -> Preprocessed:
+    """A plan that read nothing has nothing to rule on: register it without the internal model. The edit is
+    still blocked when its target changes."""
+    registration, errors, warnings = engine.register(normalize(EMPTY_SPEC), plan, registry, [])
+    if errors:
+        registration = engine.invalid(plan, errors)
+    registration["preprocess"] = {"attempts": 0, "usage": [], "warnings": warnings, "errors": errors}
+    return Preprocessed(registration=registration, errors=errors, warnings=warnings)
 
 
 class Workspace:
@@ -273,12 +292,18 @@ class Workspace:
                       SELECT substr(key, 9), ? FROM settings WHERE key LIKE 'request:%'""", (now,))
         db.execute("""INSERT OR IGNORE INTO session_activity(session, updated_at)
                       SELECT DISTINCT session, ? FROM tasks""", (now,))
+        db.execute("""INSERT OR IGNORE INTO session_activity(session, updated_at)
+                      SELECT substr(key, 5), ? FROM settings WHERE key LIKE 'ask:%'""", (now,))
         cutoff = now - ttl
         db.execute("""DELETE FROM reads
                       WHERE session IN (SELECT session FROM session_activity WHERE updated_at <= ?)""", (cutoff,))
         db.execute("""DELETE FROM settings
                       WHERE key LIKE 'request:%'
                         AND substr(key, 9) IN (SELECT session FROM session_activity WHERE updated_at <= ?)""",
+                   (cutoff,))
+        db.execute("""DELETE FROM settings
+                      WHERE key LIKE 'ask:%'
+                        AND substr(key, 5) IN (SELECT session FROM session_activity WHERE updated_at <= ?)""",
                    (cutoff,))
         # Task numbers are per session: no other session can finish or delete an ended session's tasks. A plan
         # that loses its task closes on its next successful edit like any plan without one; contracts stay.
@@ -408,6 +433,23 @@ class Workspace:
             self._touch_session(db, session, now)
             db.execute("INSERT OR REPLACE INTO reads VALUES (?,?,?)", (session, name, version))
 
+    def _asked(self, db, session: str | None, name: str, *, ask: bool) -> bool:
+        """Files this session was already asked to plan, or saved a plan for. With ask, a first plan-less edit of
+        name after reading another source is recorded and True is returned: the edit may rest on what was read."""
+        if not session:
+            return False
+        key = "ask:" + session
+        row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        asked = json.loads(row[0]) if row else []
+        if name in asked:
+            return False
+        if ask and not db.execute("SELECT 1 FROM reads WHERE session=? AND path!=? AND version IS NOT NULL LIMIT 1",
+                                  (session, name)).fetchone():
+            return False
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                   (key, json.dumps((asked + [name])[-256:], ensure_ascii=False)))
+        return ask
+
     @staticmethod
     def _read_version(db, session: str, name: str):
         row = db.execute("SELECT version FROM reads WHERE session=? AND path=?", (session, name)).fetchone()
@@ -417,8 +459,6 @@ class Workspace:
         """Snapshots of the sources a plan is based on. In a host session each one must be the version that
         session read, unless it is unchanged from the pending plan being revised."""
         target = _target_name(self.root, target)
-        if not uris:
-            raise ValueError("실제로 읽은 근거가 필요합니다.")
         snaps: dict[str, SourceSnapshot] = {}
         for uri in uris:
             name = self.registry.normalize(uri)
@@ -490,13 +530,19 @@ class Workspace:
         if values is not None and not isinstance(values, dict):
             raise ValueError("values는 수정에 쓸 값의 객체여야 합니다.")
         name = _target_name(self.root, target)
-        snaps = self.read_sources(session, name, sources, revision)
+        snaps = self.read_sources(session, name, sources or [], revision)
         plan = {"choices": {}, "steps": [{"action": action, "target": name, "args": dict(values or {})}]}
-        context = (f"The plan edits the workspace file {name}. PeekIt separately blocks the edit when that file "
-                   "changes, so do not write rules on it. args are the values the edit will write.")
-        out = preprocess(PlanInput(request=request, plan=plan, observed=snaps, context=context, declared=True),
-                         self.registry, llm)
+        if snaps:
+            context = (f"The plan edits the workspace file {name}. PeekIt separately blocks the edit when that file "
+                       "changes, so do not write rules on it. args are the values the edit will write.")
+            out = preprocess(PlanInput(request=request, plan=plan, observed=snaps, context=context, declared=True),
+                             self.registry, llm)
+        else:
+            out = _no_sources(plan, self.registry)
         saved = self.checkpoint(session, name, action, out.registration, revision, task_id=task_id)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._asked(db, session, name, ask=False)
         return {"target": name, "revision": saved, "registered": out.ok, "errors": out.errors,
                 "warnings": out.warnings, "usage": out.usage}
 
@@ -689,6 +735,7 @@ class Workspace:
         name = file_name(self.root, path)
         if not call_id:
             raise WriteDeniedError("수정 요청 ID가 없습니다.")
+        ask = ""
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM plans WHERE target=? AND pending=1", (name,)).fetchone()
@@ -704,14 +751,20 @@ class Workspace:
                 seen = self._read_version(db, session, name)
                 if seen is not None and seen != file_version(self.root / name):
                     raise WriteDeniedError(f"수정하기 전에 현재 파일을 다시 읽어 주세요: {_single_line(name)}")
-            db.execute("DELETE FROM claims WHERE expires<=?", (time.time(),))
-            # A session runs one edit at a time, so its own claim here is left by a call that ended without
-            # PostToolUse (a permission denial sends none): take it over. Only another session's claim conflicts.
-            claim = db.execute("SELECT session FROM claims WHERE target=?", (name,)).fetchone()
-            if claim and claim["session"] != session:
-                raise WriteDeniedError("다른 세션이 이 파일을 수정 중입니다.")
-            db.execute("INSERT OR REPLACE INTO claims VALUES (?,?,?,?,?)",
-                       (name, session, call_id, row["revision"] if row else 0, time.time() + 120))
+                if self._asked(db, session, name, ask=True):
+                    ask = name  # Denied after the ask is committed: an exception here would roll it back.
+            if not ask:
+                db.execute("DELETE FROM claims WHERE expires<=?", (time.time(),))
+                # A session runs one edit at a time, so its own claim here is left by a call that ended without
+                # PostToolUse (a permission denial sends none): take it over. Only another session's claim
+                # conflicts.
+                claim = db.execute("SELECT session FROM claims WHERE target=?", (name,)).fetchone()
+                if claim and claim["session"] != session:
+                    raise WriteDeniedError("다른 세션이 이 파일을 수정 중입니다.")
+                db.execute("INSERT OR REPLACE INTO claims VALUES (?,?,?,?,?)",
+                           (name, session, call_id, row["revision"] if row else 0, time.time() + 120))
+        if ask:
+            raise PlanFirst(f"계획을 먼저 저장해 주세요: {_single_line(ask)}")
         return None
 
     def finish_write(self, session: str, call_id: str, success: bool, *, complete: bool = True,
