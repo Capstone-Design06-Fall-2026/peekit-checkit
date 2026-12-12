@@ -456,6 +456,10 @@ def test_guards(tmp: str) -> None:
         server.engine.check, server.preprocess = real_check, real_pre
     check(seen == [("preprocess", DEFAULT_TODAY), ("check", DEFAULT_TODAY), ("check", "2026-11-17")],
           f"판정과 전처리의 오늘 날짜는 작업의 run_date, 없으면 기본 날짜 ({seen})")
+    import rejudge
+    got = [v for _, v in rejudge.verdicts("_smoke", {"plan": PLAN, "observed": observed}, reg)]
+    check(got == ["KEEP", "KEEP", "KEEP", "REFRESH", "REPLAN", "BLOCK"],
+          f"rejudge(F6): 에이전트 없이 등록 하나로 낸 경우 1~6 판정이 answer와 같음 ({' '.join(got)})")
 
 
 def main() -> int:
