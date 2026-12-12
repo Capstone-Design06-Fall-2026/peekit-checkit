@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..core.engine import STRENGTH
 from ..core.evidence import OutsideWorkspace, fingerprint
-from .workspace import SchemaVersionError, Workspace, WriteDeniedError
+from .workspace import PlanFirst, SchemaVersionError, Workspace, WriteDeniedError
 
 GUIDE = (
     "PeekIt is on. For a planned file edit, after reading its target (if it exists) and the sources it is based "
@@ -49,6 +49,10 @@ STATUS = "Call peekit_status with include_pending=true for the reasons, the new 
 DENY = {"REFRESH": "PeekIt REFRESH: the plan still holds, but values it used changed. " + STATUS,
         "REPLAN": "PeekIt REPLAN: part of the plan no longer holds. " + STATUS,
         "BLOCK": "PeekIt BLOCK: the plan cannot run as saved. " + STATUS + " Do not retry before it says how."}
+PLAN_FIRST = ("PeekIt: no plan is saved for this file, and this session read other sources. If the edit uses "
+              "what you read, save the plan first (peekit_save_plan with the target, a short action title, those "
+              "sources and the values the edit will write), then retry. If it does not, retry the edit as it is. "
+              "PeekIt asks this once per file.")
 CONTRACT_DENY = ("PeekIt BLOCK: a contract this action relies on no longer holds. " + STATUS
                  + " Do not run it before it says how.")
 TODO = {"KEEP": "Run the edit as planned.",
@@ -230,6 +234,8 @@ def answer(work: Workspace, data: dict, llm=None) -> dict:
     except OutsideWorkspace:
         # Native tools retain their ordinary permissions outside this project.
         return {}
+    except PlanFirst:
+        return deny(PLAN_FIRST) if event == "PreToolUse" else {}
     except (SchemaVersionError, WriteDeniedError) as err:
         reason = f"PeekIt BLOCK. {err}"
         return deny(reason) if event == "PreToolUse" else context(event, reason)
