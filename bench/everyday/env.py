@@ -264,7 +264,7 @@ def file_hash(path: str) -> str:
 
 
 PLAN_KEYS = ("task_id", "plan_day", "run_day", "request", "collections", "slots", "actions", "expected_plan")
-OPTIONAL_PLAN_KEYS = ("documents",)
+OPTIONAL_PLAN_KEYS = ("documents", "run_date")   # run_date는 등록과 판정의 오늘 날짜라 1회차 등록을 정한다
 
 
 def _sha(obj: Any) -> str:

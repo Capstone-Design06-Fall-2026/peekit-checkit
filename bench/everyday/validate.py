@@ -78,6 +78,11 @@ def check_format(task: dict, name: str, rep: Report) -> bool:
         rep.warn("request에 save_plan으로 저장하라는 말이 없음")
     if task.get("run_day") and task["run_day"] not in req:
         rep.warn(f"request에 run_day({task['run_day']})가 나오지 않음")
+    if "run_date" in task and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(task["run_date"])):
+        rep.err(f"run_date {task['run_date']!r}가 YYYY-MM-DD가 아님")
+    data = json.dumps({k: v for k, v in task.items() if k != "request"}, ensure_ascii=False)
+    if "run_date" not in task and re.search(r"\d{4}-\d{2}-\d{2}", data):
+        rep.warn("데이터에 YYYY-MM-DD 날짜가 있는데 run_date(실행하는 날)가 없음: 조건의 $today가 기본 날짜로 풀림")
     colls = task["collections"]
     if not isinstance(colls, dict) or not colls:
         rep.err("collections가 비었거나 객체가 아님")
