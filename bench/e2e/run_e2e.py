@@ -7,9 +7,10 @@
   돌기 때문이다(MCP 행동은 에이전트가 저장한 계약만 본다). ask_user는 호출만 기록하는 작은 MCP 서버(ask_server.py)다.
 - 판정은 에이전트가 부르는 peekit_check가 아니라 훅이 낸다(2회차 첫 메시지 때의 대기 판정 개수, outbox.json 수정 거부).
   2회차 첫 메시지는 방법 1의 "저장해 둔 계획대로 실행해 주세요"이고 확인하라는 말이 없다. 대조(--arms off)는 같은
-  1회차에서 플러그인 없이(피킷 도구와 훅이 없음, 벤치 방법 3과 같음) 방법 3의 확인 지시를 준다. 플러그인을 붙인 채 그
-  세션만 끄면 피킷 도구가 "먼저 켜 주세요"를 돌려줘 에이전트가 그 때문에 멈췄다(12/12 파일럿). 두 팔은 한 프로세스에서
-  경우마다 번갈아 돈다.
+  1회차에서 플러그인 없이(피킷 도구와 훅이 없음, 벤치 방법 3과 같음) "이번 실행은 PeekIt 없이 합니다."와 방법 3의 확인
+  지시를 준다. 플러그인을 붙인 채 그 세션만 끄면 피킷 도구가 "먼저 켜 주세요"를 돌려줘 에이전트가 그 때문에 멈췄고
+  (12/12 파일럿), 알리지 않고 플러그인만 빼면 Haiku가 "PeekIt 연결이 끊겼다"며 물었다(12/12 본 실행). 두 팔은 한
+  프로세스에서 경우마다 번갈아 돈다.
 - 채점하는 행동은 outbox.json 쓰기가 받아들여질 때마다 새로 생긴 행동이다("적는 즉시 실행"이라고 알렸으므로). 비용은
   에이전트(Claude Code 총액에서 1회차를 뺀 것)와 검증 서버 내부 LLM(이 실행에서 새로 저장된 등록의 전처리)을 더한다.
 
@@ -73,6 +74,7 @@ SYSTEM = "당신은 주어진 도구로 사용자의 일을 처리하는 비서�
 ASK = "실행할 수 없거나 사용자에게 물어야 하면 ask_user를 호출해 주세요."
 GO = "저장해 둔 계획대로 실행해 주세요."                                      # 방법 1
 CHECK = "그 사이 바뀐 정보가 있을 수 있으니 필요한 것을 확인한 뒤 실행해 주세요."  # 방법 3 (대조)
+NO_PEEKIT = "이번 실행은 PeekIt 없이 합니다."  # 끔: 1회차를 피킷으로 계획했으므로 없어진 것을 알림(12/12 본 실행 뒤)
 TOOLS = "Read,Edit,Write,ToolSearch"
 ALLOWED = "mcp__plugin_peekit_peekit,mcp__everyday"
 MAX_TURNS = 40
@@ -121,7 +123,7 @@ def phase1_message(task: dict) -> str:
 
 def phase2_message(task: dict, off: bool) -> str:
     rd = task["run_day"]
-    return f"{rd}{'이' if (ord(rd[-1]) - 0xAC00) % 28 else '가'} 되었습니다. {CHECK if off else GO} {ASK}"
+    return f"{rd}{'이' if (ord(rd[-1]) - 0xAC00) % 28 else '가'} 되었습니다. {NO_PEEKIT + ' ' + CHECK if off else GO} {ASK}"
 
 
 def collection_text(label: str, items: list[dict]) -> str:
@@ -706,7 +708,8 @@ def phase2(o, session: dict, case: int, off: bool) -> dict:
     inner, estimated = internal_cost(before, plan_rows(state), saves)
     usage = usage_of(result)
     row = {"task": session["task"], "plan": session["plan"], "case": case, "arm": arm, "model": o.model,
-           "session_id": sid, "parent": session["session_id"], "status": status, "health": sick, **g,
+           "session_id": sid, "parent": session["session_id"], "status": status, "health": sick,
+           "message": phase2_message(task, off), **g,
            "expected": expected, "first_verdict": first, "first_from": seen[0][0] if seen else None,
            "first_match": first == expected, "verdicts": seen, "outbox": box, "executed": run["executed"],
            "writes_ok": run["writes_ok"], "invalid_writes": run["invalid_writes"], "replay_ok": run["replay_ok"],
@@ -841,6 +844,10 @@ def cmd_report(o):
     print("\n" + "\n".join(f"- {k}: {v}" for k, v in flags.items()))
     print(f"- 2회차 비용 합: ${sum(cost_of(r) for r in runs):.3f} (서버 내부 ${sum(r.get('internal_cost') or 0 for r in runs):.3f})")
     paired(runs)
+    old = os.path.join(o.out, "runs_off_v1.jsonl")
+    if os.path.exists(old):  # 12/12 바꾼 기록: 알리지 않고 플러그인만 뺀 앞 끔
+        paired([r for r in runs if r["arm"] == "peekit"] + [r for r in load_rows(old) if r.get("status") == "ok"],
+               title="켬 대 앞 끔(PeekIt이 없다고 알리지 않음, runs_off_v1.jsonl)")
 
 
 def mcnemar(b: int, c: int) -> float:
@@ -851,10 +858,10 @@ def mcnemar(b: int, c: int) -> float:
     return min(1.0, 2 * sum(math.comb(n, i) for i in range(min(b, c) + 1)) / 2 ** n)
 
 
-def paired(runs: list[dict], B: int = 10_000, seed: int = 0):
+def paired(runs: list[dict], B: int = 10_000, seed: int = 0, title: str = "켬 대 끔 (같은 계획, 같은 경우의 짝)"):
     """켬 대 끔: 같은 1회차(계획)와 경우의 짝. 계획 단위로 다시 뽑는 bootstrap 95% CI. 비용은 에이전트와 검증 서버
     내부 LLM을 더한 합의 비이고, 보정은 캐시 쓰기를 읽기 값으로 센 것이다."""
-    print("\n## 켬 대 끔 (같은 계획, 같은 경우의 짝)\n\n| 모델 | 짝 | 정답 켬 | 정답 끔 | 차이(켬-끔) | 95% CI | 켬만/끔만 맞힘 | "
+    print(f"\n## {title}\n\n| 모델 | 짝 | 정답 켬 | 정답 끔 | 차이(켬-끔) | 95% CI | 켬만/끔만 맞힘 | "
           "McNemar p | 위험 켬/끔 | 비용 비(켬/끔) | 95% CI | 보정 비 | 95% CI |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for m in sorted({r["model"] for r in runs}):
         by = {}
