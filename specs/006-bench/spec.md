@@ -23,7 +23,7 @@
 ### User Story 1 - 다섯 방법을 같은 시나리오에서 비교한다 (Priority: P1)
 
 연구자는 `bench/everyday`에서 `uv run --group bench python run.py all`로 1회차(계획)와 2회차(실행)를 돌린다. 2회차는
-1회차 대화를 복사해 이어 가며, 경우(1~6)마다 세상을 바꾼 뒤 방법(1~5)마다 실행한다.
+1회차 대화를 복사해 이어 가며, 경우(1~6)마다 세상을 바꾼 뒤 방법(1~5, 7)마다 실행한다. `--methods`를 주지 않으면 1~5를 돈다.
 
 | 방법 | 이름 | 2회차에서 에이전트가 받는 것 |
 |---|---|---|
@@ -32,6 +32,7 @@
 | 3 | self_check | 확인 지시 |
 | 4 | changed_list | 바뀐 것 목록 |
 | 5 | peekit | PeekIt CheckIt의 `peekit_check` 도구 |
+| 7 | peekit_plain | 방법 5와 같은 등록과 판정. `peekit_check`의 글은 판정과 바뀐 위치(소스와 필드 경로)만이고, 이유, 새 값, 할 일은 없다(제품이 실행을 막을 때 주는 만큼) |
 
 **Why this priority**: 이 프로젝트의 주장을 뒷받침하는 주 실험이다.
 
@@ -115,10 +116,10 @@
 
 ### Edge Cases
 
-- API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다. 단 HTTP 400, 401, 403, 404는 다시 해도 안 되는 오류로 보고 벤치 실행 전체를 멈춘다(`fatal`).
+- API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다. 단 HTTP 400, 401, 403, 404와 OpenAI의 잔액 부족(429 `insufficient_quota`)은 다시 해도 안 되는 오류로 보고 벤치 실행 전체를 멈춘다(`fatal`).
 - 폭주: 에이전트 시도 한 번의 대화 턴을 `--max-turns`(기본 40)로 자른다. SDK 자체 재시도(`max_retries=8`)와 `--retries`의 새 시도는 이 상한에 들어가지 않으므로 실제 API 요청 수의 상한은 아니다.
 - tiktoken이 없으면 토큰 수를 UTF-8 바이트 수 / 3으로 어림하고 기록에 그 사실을 남긴다. 인코딩 파일은 `tokenizer/`에 함께 둔다.
-- 없는 방법이나 제공자: `--methods`에 1~5 밖의 값이 오면 실행 전에 오류로 끝나고, `--provider`는 `anthropic`, `openai`만 받는다(예전 방법 6과 BAZE 제공자는 0.7.0에서 없앰).
+- 없는 방법이나 제공자: `--methods`에 1~5, 7 밖의 값이 오면 실행 전에 오류로 끝나고, `--provider`는 `anthropic`, `openai`만 받는다(예전 방법 6과 BAZE 제공자는 0.7.0에서 없앰).
 - 예전 실행 기록: 방법 6이 섞인 `runs.jsonl`도 `summarize.py`가 오류 없이 읽고, 이름표가 없는 방법은 번호로 보인다.
 
 ## Requirements *(mandatory)*
@@ -126,7 +127,7 @@
 ### Functional Requirements
 
 - **FR-001**: everyday의 PeekIt 방법은 실제 사용과 같은 입력(요청, 계획, 읽은 소스, 도구 인터페이스)을 같은 코어의 `preprocess()`와 `check()`에 넣어야 한다. 작업 파일에 규칙을 두지 않는다.
-- **FR-002**: 도구 정의는 모든 실행에서 같은 순서와 글이어야 하고, `peekit_check`는 방법 5에서만 보인다. Anthropic 에이전트는 대화 중간 도구 변경으로 앞선 thinking이 무효가 되지 않게 1회차부터 `defer_loading`으로 숨긴 채 선언하고 방법 5에서 `tool_addition`으로 보인다. OpenAI 에이전트는 방법 1~4와 1회차의 도구 목록에서 빼고 방법 5에서만 넣는다.
+- **FR-002**: 도구 정의는 모든 실행에서 같은 순서와 글이어야 하고, `peekit_check`는 방법 5, 7에서만 보인다. Anthropic 에이전트는 대화 중간 도구 변경으로 앞선 thinking이 무효가 되지 않게 1회차부터 `defer_loading`으로 숨긴 채 선언하고 방법 5에서 `tool_addition`으로 보인다. OpenAI 에이전트는 방법 1~4와 1회차의 도구 목록에서 빼고 방법 5, 7에서만 넣는다.
 - **FR-003**: 모든 도구 호출과 결과(글자 수, cl100k 토큰 수)를 JSONL로 남긴다.
 - **FR-004**: 채점기는 PeekIt 코드와 데이터 모델에 기대지 않아야 한다.
 - **FR-005**: 벤치는 의존성 그룹 `bench`로 실행한다(`openai`는 007의 OpenAI 호환 제공자 때문에 기본 의존성이기도 하다). 키는 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`에서 읽는다. 벤치의 PeekIt 내부 LLM은 사용자의 모델 설정(007)을 따르지 않고 Anthropic API의 `claude-haiku-5-5`로 고정한다.
@@ -137,7 +138,8 @@
 
 - **작업 파일**(`tasks/<id>.json`): 분야, 제목, 계획일과 실행일, 사용자의 요청, 월요일 데이터(컬렉션), 도구 인터페이스(슬롯, action 인자), `expected_plan`, 미끼, 경우 1~6(changes, 정답 acts, must_not, must_ask).
 - **실행 기록**(`runs.jsonl`): 작업, 경우, 방법, 반복, 상태, 사용량(주 에이전트, PeekIt 전처리), 시간, 채점.
-- **방법**: 1~5 (위 표).
+- **실행기 기록**(`meta.jsonl`): 실행기를 돌릴 때마다 한 줄. 명령 인자, 커밋, 벤치와 `peekit_checkit`에 커밋 안 한 변경이 있는지, 패키지 버전, 주 에이전트와 내부 모델.
+- **방법**: 1~5, 7 (위 표).
 
 ## Success Criteria *(mandatory)*
 
