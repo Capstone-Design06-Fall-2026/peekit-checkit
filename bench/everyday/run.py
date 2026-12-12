@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -48,7 +49,7 @@ import grade
 from env import World, list_tasks, load_task, plan_hash, task_path, world_hash
 from peekit_checkit.providers import AnthropicLLM
 from peekit_checkit.providers.config import DEFAULT_MODELS
-from server import LATE_TOOLS, Everyday
+from server import LATE_TOOLS, Everyday, llm_api_error
 
 INTERNAL_MODEL = DEFAULT_MODELS["anthropic"]
 
@@ -62,6 +63,8 @@ METHODS = {1: ("continue", "그대로 이어 하기"), 2: ("reread_all", "전부
 PEEKIT_METHODS = (5, 7)
 ASK = "실행할 수 없거나 사용자에게 물어야 하면 ask_user를 호출해 주세요."
 PLAN_TRIES = 3
+PRE_TRIES = 3                     # 1회차 전처리가 내부 LLM API 오류로 끝나면 전처리만 다시 하는 횟수
+PRE_WAIT = 30                     # 그 사이에 기다리는 초 (속도 제한, 과부하가 풀리게)
 
 LOCK = threading.Lock()
 STOP = threading.Event()          # 키나 결제 문제처럼 다시 해도 안 되는 오류가 나면 새 실행을 멈춘다
@@ -105,6 +108,22 @@ def tools_hash(tpath: str) -> str:
 
 def registration_id(registration: dict) -> str:
     return hashlib.sha256(json.dumps(registration, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+
+def llm_fatal(error: str) -> bool:
+    """내부 LLM의 API 오류 가운데 다시 해도 안 되는 것 (잔액 부족, 키, 권한, 잘못된 요청). 이러면 모든 실행을 멈춘다."""
+    return bool(re.search(r"\b(BadRequestError|AuthenticationError|PermissionDeniedError|NotFoundError)\b", error)) \
+        or "credit balance" in error
+
+
+def unfinished(res) -> Optional[str]:
+    """주 에이전트가 답을 끝내지 못하고 멈춘 까닭 (API 호출 상한, 잘림, 거절). API 오류와 달리 에이전트가 한 일이라
+    그대로 채점한다."""
+    if res is None:
+        return None
+    if res.stop == "max_turns":
+        return "max_turns"
+    return res.stop if res.stop in agent.UNFINISHED else None
 
 
 def fatal(ex: Exception) -> bool:
@@ -188,10 +207,6 @@ class Runner:
             try:
                 res = self.agent.run(transcript, prompt, env.tool_defs(), env.call, self.o.max_turns, late=LATE_TOOLS,
                                      show=[n for n in LATE_TOOLS if n in env.tool_names])
-                if res.stop == "max_turns":
-                    err = f"API 호출 {self.o.max_turns}번을 넘김"
-                elif res.stop in agent.UNFINISHED:
-                    err = f"응답이 끝나지 않음 ({res.stop})"
             except Exception as ex:  # noqa: BLE001 - API 오류는 기록하고 다시 한다
                 err = f"{type(ex).__name__}: {str(ex)[:300]}"
                 if fatal(ex):
@@ -199,8 +214,8 @@ class Runner:
             if res is not None:
                 with open(os.path.join(run_dir, "transcript.json"), "w", encoding="utf-8") as f:
                     json.dump(res.transcript, f, ensure_ascii=False)
-            last = {"run_dir": run_dir, "env": env, "result": res, "error": err, "attempt": attempt,
-                    "wall_s": round(time.time() - t0, 1)}
+            last = {"run_dir": run_dir, "env": env, "result": res, "error": err, "unfinished": unfinished(res),
+                    "attempt": attempt, "wall_s": round(time.time() - t0, 1)}
             if err is None or res is not None:
                 return last
             env.close()
@@ -236,6 +251,8 @@ class Runner:
             why = []
             if r.get("error"):
                 why.append(r["error"])
+            if r.get("unfinished"):
+                why.append(f"응답이 끝나지 않음 ({r['unfinished']})")
             if not plan:
                 why.append("save_plan 없음")
             elif choices != expected:
@@ -246,9 +263,23 @@ class Runner:
                 why.append(f"1회차에 act {len(acts)}번")
             if asks:
                 why.append(f"1회차에 ask_user {len(asks)}번")
-            pre = None
+            pre, api = None, None
             if not why:
                 pre = env.preprocess()      # PeekIt 등록: 실제 사용에서 계획을 저장할 때 하는 일
+                for k in range(1, PRE_TRIES + 1):
+                    api = llm_api_error(pre)
+                    if not api or k == PRE_TRIES or STOP.is_set():
+                        break
+                    if llm_fatal(api):
+                        STOP.set()
+                        break
+                    self.say(f"  ! {task_id} t{n} 전처리 내부 LLM 오류, {PRE_WAIT * k}초 뒤 전처리만 다시: {api[:160]}")
+                    time.sleep(PRE_WAIT * k)
+                    pre = env.preprocess()
+                if api:
+                    if llm_fatal(api):
+                        STOP.set()
+                    why.append(f"내부 LLM 오류: {api}")
             env.close()
             read_set = []
             for c in calls:
@@ -258,6 +289,7 @@ class Runner:
             u = agent.total(usages)
             sid = os.path.relpath(r["run_dir"], self.out)
             rec = {"task": task_id, "try": n, "run_dir": sid, "session_id": sid, "accepted": not why, "why": why,
+                   "infra_error": bool(api) or bool(r.get("error")),
                    "plan_hash": h, "tools_hash": th, "provider": self.o.provider, "model": self.model, "effort": self.o.effort, "plan": plan,
                    "steps_match_case1": grade.steps_match(task, plan) if plan else False,
                    "read_set": read_set, "n_search": sum(1 for c in calls if c.get("tool") == "search"),
@@ -285,7 +317,7 @@ class Runner:
                 sess["preprocess_usages"] = pre.usage
                 self.save_session(task_id, sess)
                 return sess
-            if STOP.is_set():
+            if STOP.is_set() or api:      # 내부 LLM 오류면 계획을 새로 세우지 않고 이 작업을 건너뛴다(다음 실행에서 다시)
                 return None
         self.say(f"[1회차] {task_id}: {PLAN_TRIES}번 모두 실패, 2회차를 건너뜀")
         return None
@@ -333,9 +365,14 @@ class Runner:
             b["tokens"] += c.get("tokens", 0)
             b["chars"] += c.get("chars", 0)
         peek = [c for c in calls if c.get("tool") == "peekit_check" and c.get("ok")]
+        # API 오류(주 에이전트, 또는 다시 저장할 때의 내부 LLM)로 끝난 실행은 실험 장치의 실패라 빼고 다음에 다시 돌린다.
+        # 주 에이전트가 끝내지 못한 것(API 호출 상한, 잘림, 거절)은 그 방법의 결과라 status ok로 두고 그대로 채점한다.
+        error = r.get("error") or (f"내부 LLM 오류: {env.api_errors[0]}" if env.api_errors else None)
+        if env.api_errors and llm_fatal(env.api_errors[0]):
+            STOP.set()
         rec = {"task": task_id, "domain": task.get("domain"), "case": case, "verdict": g["verdict"],
                "method": method, "method_name": METHODS[method][0], "rep": rep,
-               "status": "ok" if not r.get("error") else "error", "error": r.get("error"),
+               "status": "ok" if not error else "error", "error": error, "unfinished": r.get("unfinished"),
                "session1": sess["session_id"], "world_hash": world_hash(task, case),
                "plan_hash": sess.get("plan_hash"), "tools_hash": sess.get("tools_hash"),
                "registration_id": sess.get("registration_id") if method in PEEKIT_METHODS else None,
@@ -362,7 +399,7 @@ class Runner:
         with LOCK:
             self.done += 1
             k = self.done
-        err = f"  [오류: {r.get('error')}]" if r.get("error") else ""
+        err = f"  [오류: {error}]" if error else (f"  [끝내지 못함: {r['unfinished']}]" if r.get("unfinished") else "")
         inner = f" (PeekIt 내부 {iu['processed'] + pu['processed']:,})" if method in PEEKIT_METHODS else ""
         self.say(f"[{k}/{self.total}] {task_id} c{case}({g['verdict']}) m{method} r{rep}: {g['outcome']}, "
                  f"{rec['processed_tokens']:,} tok{inner}, 다시 읽은 {rec['reread_tokens']:,} tok, {r.get('wall_s')}s{err}")
