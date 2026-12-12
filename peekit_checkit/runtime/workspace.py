@@ -5,6 +5,7 @@ that), and every check here peeks the plan's dependencies through the same engin
 """
 
 import json
+import re
 import time
 from collections.abc import Sequence
 from contextlib import contextmanager
@@ -25,6 +26,7 @@ from .state import MARK_REFRESH, ProjectState, SessionMarks
 SCHEMA = 6
 SESSION_TTL = 24 * 60 * 60   # per-session reads and request histories expire after a day of inactivity
 SWEEP_INTERVAL = 60 * 60     # periodic in-process session cleanup runs at most this often
+MATCH_MEMORY = 256           # model answers to which targets a call performs, per call text
 CALL_MEMORY = 64             # checked calls remembered until they finish; older ones are forgotten (never released)
 
 
@@ -72,6 +74,34 @@ MATCH_SYSTEM = (
 )
 MATCH_SCHEMA = {"type": "object", "properties": {"targets": {"type": "array", "items": {"type": "string"}}},
                 "required": ["targets"], "additionalProperties": False}
+WORD = re.compile(r"[a-z0-9_.:/@+-]+")
+
+
+def _words(text: str) -> list[str]:
+    return [w.removeprefix("./") for w in WORD.findall(text.lower())]
+
+
+def match_targets(call: dict, targets: Sequence[str]) -> tuple[set[str], list[str]]:
+    """Split saved targets for one call without the model: (picked, unsure). An MCP tool saved under its name is
+    picked when the call is that tool. A command target ("git push", "gh pr create") is unsure only when the call
+    has its first two words (flags dropped), anywhere and in any quoting; else the call cannot perform it. A target
+    with no command words (a label in prose) is always unsure. Only unsure targets go to the model."""
+    tool, args = str(call.get("tool", "")), call.get("input") or {}
+    if tool.startswith("mcp__"):
+        words = set(tool.lower().split("__")) | set(_words(json.dumps(args, ensure_ascii=False)))
+    else:
+        words = set(_words(str(args.get("command", "") if isinstance(args, dict) else args)))
+    picked, unsure = set(), []
+    for target in targets:
+        if target == tool or tool.startswith("mcp__") and tool.endswith("__" + target):
+            picked.add(target)
+            continue
+        if target.startswith("mcp__"):
+            continue
+        keys = [w for w in _words(target) if not w.startswith("-")][:2]
+        if not keys or set(keys) <= words:
+            unsure.append(target)
+    return picked, unsure
 
 
 def _contract_to_dict(contract: ToolContract) -> dict:
@@ -109,6 +139,7 @@ class Workspace:
         self.prompts: dict[str, str] = {}
         # (session, call id) -> {contract target: revision} the pre-call check picked, until the call finishes.
         self.calls: dict[tuple[str, str], dict[str, int]] = {}
+        self.matches: dict[str, set[str]] = {}
         self.marks = marks
         self.current_session = ""  # the session id this process served last
         self.seen: set[str] = set()  # session ids this process has served
@@ -559,9 +590,10 @@ class Workspace:
                 "action": row["label"], "verdict": result["verdict"], "changes": result["changes"]}
 
     def check_contracts(self, llm, call: dict, *, session: str = "", call_id: str = "") -> dict | None:
-        """Right before a shell or external MCP call. The internal model picks which saved contract targets this
-        call is, and only their contracts are checked. Without an answer every saved contract is checked: a
-        contract that still holds lets the call through anyway. Returns the first BLOCK, or None.
+        """Right before a shell or external MCP call. Only the contracts of targets this call performs are checked.
+        match_targets settles most targets by name and command words; the internal model is asked only about the
+        unsure rest, once per call text. Without its answer every unsure target is checked: a contract that still
+        holds lets the call through anyway. Returns the first BLOCK, or None.
         A call that passes with picked targets is remembered under (session, call_id) for finish_action."""
         if not self.db_file.exists():
             return None
@@ -570,18 +602,22 @@ class Workspace:
             rows = db.execute("SELECT * FROM contracts WHERE pending=1 ORDER BY target").fetchall()
         if not rows:
             return None
-        targets = [row["target"] for row in rows]
-        picked = set(targets)
-        answered = False
-        if llm is not None:
-            prompt = json.dumps({"call": call, "targets": targets}, ensure_ascii=False)
-            try:
-                answer, _ = llm.structured(MATCH_SYSTEM, prompt, MATCH_SCHEMA)
-                if isinstance(answer.get("targets"), list):
-                    picked = set(answer["targets"])
-                    answered = True
-            except LLMError:
-                pass
+        picked, unsure = match_targets(call, [row["target"] for row in rows])
+        answered = True
+        if unsure:
+            prompt = json.dumps({"call": call, "targets": unsure}, ensure_ascii=False)
+            said = self.matches.get(prompt)
+            if said is None and llm is not None:
+                try:
+                    answer, _ = llm.structured(MATCH_SYSTEM, prompt, MATCH_SCHEMA)
+                    if isinstance(answer.get("targets"), list):
+                        said = self.matches[prompt] = set(answer["targets"]) & set(unsure)
+                        while len(self.matches) > MATCH_MEMORY:
+                            del self.matches[next(iter(self.matches))]
+                except LLMError:
+                    pass
+            answered = said is not None
+            picked |= set(unsure) if said is None else said
         for row in rows:
             if row["target"] in picked:
                 checked = self._check_contract_row(row)
