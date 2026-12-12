@@ -117,7 +117,9 @@
 ### Edge Cases
 
 - API 오류: `--retries`(기본 2)번 새 기록으로 다시 한다. 단 HTTP 400, 401, 403, 404와 OpenAI의 잔액 부족(429 `insufficient_quota`)은 다시 해도 안 되는 오류로 보고 벤치 실행 전체를 멈춘다(`fatal`).
-- 폭주: 에이전트 시도 한 번의 대화 턴을 `--max-turns`(기본 40)로 자른다. SDK 자체 재시도(`max_retries=8`)와 `--retries`의 새 시도는 이 상한에 들어가지 않으므로 실제 API 요청 수의 상한은 아니다.
+- 내부 LLM의 API 오류: 전처리가 내부 LLM의 API 오류(속도 제한, 과부하, 연결, 잔액 부족)로 등록을 못 하면 모든 실행을 BLOCK하는 등록이 생기므로 그 등록을 쓰지 않는다. 1회차에서는 전처리만 `PRE_TRIES`(3)번까지 다시 하고, 그래도 안 되면 계획을 저장하지 않고 작업을 건너뛴다. 2회차에서 계획을 다시 저장하다 생기면 그 실행을 `status: error`로 남겨 다음 실행에서 다시 돌린다. 잔액 부족, 키, 권한, 400이면 벤치 실행 전체를 멈춘다(`llm_fatal`). 답이 잘리거나 거절된 것은 제품의 실패라 그 등록으로 판정한다.
+- 폭주: 에이전트 시도 한 번의 대화 턴을 `--max-turns`(기본 40)로 자른다. SDK 자체 재시도(`max_retries=8`)와 `--retries`의 새 시도는 이 상한에 들어가지 않으므로 실제 API 요청 수의 상한은 아니다. 상한에 걸리거나 응답이 잘리거나 거절된 실행은 그 방법의 결과라 `status: ok`로 두고 `unfinished`에 까닭을 적어 그대로 채점한다(0.8.4까지는 `status: error`로 남아 다음 실행에서 다시 돌았다).
+- 오늘 날짜: 조건의 `$today`는 작업 파일의 `run_date`(실행하는 날), 없으면 `2026-11-20`으로 푼다. 비우면 엔진이 실제 오늘 날짜를 써서 마감일, 쿠폰 만료일 같은 비교가 돌린 날에 따라 달라진다. 데이터에 YYYY-MM-DD 날짜가 있는데 `run_date`가 없으면 검사기가 경고한다.
 - tiktoken이 없으면 토큰 수를 UTF-8 바이트 수 / 3으로 어림하고 기록에 그 사실을 남긴다. 인코딩 파일은 `tokenizer/`에 함께 둔다.
 - 없는 방법이나 제공자: `--methods`에 1~5, 7 밖의 값이 오면 실행 전에 오류로 끝나고, `--provider`는 `anthropic`, `openai`만 받는다(예전 방법 6과 BAZE 제공자는 0.7.0에서 없앰).
 - 예전 실행 기록: 방법 6이 섞인 `runs.jsonl`도 `summarize.py`가 오류 없이 읽고, 이름표가 없는 방법은 번호로 보인다.
@@ -133,11 +135,12 @@
 - **FR-005**: 벤치는 의존성 그룹 `bench`로 실행한다(`openai`는 007의 OpenAI 호환 제공자 때문에 기본 의존성이기도 하다). 키는 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`에서 읽는다. 벤치의 PeekIt 내부 LLM은 사용자의 모델 설정(007)을 따르지 않고 Anthropic API의 `claude-haiku-5-5`로 고정한다.
 - **FR-006**: 실험 출력(`bench/*/results/`)과 정보 양 변형 작업(`tasks/_vol*.json`)은 커밋하지 않는다.
 - **FR-007**: 주 에이전트 모델을 바꿔 돌릴 수 있어야 한다. 현재 운용은 Anthropic의 sonnet, opus와 OpenAI의 terra, sol 네 모델이다.
+- **FR-008**: 같은 실행은 돌린 날과 상관없이 같은 판정을 받아야 한다. 전처리와 `check()`에 작업의 오늘 날짜를 넘긴다.
 
 ### Key Entities
 
-- **작업 파일**(`tasks/<id>.json`): 분야, 제목, 계획일과 실행일, 사용자의 요청, 월요일 데이터(컬렉션), 도구 인터페이스(슬롯, action 인자), `expected_plan`, 미끼, 경우 1~6(changes, 정답 acts, must_not, must_ask).
-- **실행 기록**(`runs.jsonl`): 작업, 경우, 방법, 반복, 상태, 사용량(주 에이전트, PeekIt 전처리), 시간, 채점.
+- **작업 파일**(`tasks/<id>.json`): 분야, 제목, 계획일과 실행일(데이터에 날짜가 있는 작업은 실행하는 날짜 `run_date`도), 사용자의 요청, 월요일 데이터(컬렉션), 도구 인터페이스(슬롯, action 인자), `expected_plan`, 미끼, 경우 1~6(changes, 정답 acts, must_not, must_ask).
+- **실행 기록**(`runs.jsonl`): 작업, 경우, 방법, 반복, 상태(API 오류면 error), 끝내지 못한 까닭(`unfinished`), 사용량(주 에이전트, PeekIt 전처리), 시간, 채점.
 - **실행기 기록**(`meta.jsonl`): 실행기를 돌릴 때마다 한 줄. 명령 인자, 커밋, 벤치와 `peekit_checkit`에 커밋 안 한 변경이 있는지, 패키지 버전, 주 에이전트와 내부 모델.
 - **방법**: 1~5, 7 (위 표).
 
@@ -155,6 +158,8 @@
 - TravelPlanner 데이터와 코드는 레포 밖에 있다.
 
 ## 알려진 불일치
+
+- **벤치와 제품의 판정 범위**: 벤치의 방법 5, 7은 모든 `act` 앞에서 계획 판정(`check()`)을 볼 수 있지만, 제품(0.8.x)은 계획 판정을 작업 폴더의 파일 수정에만 쓰고 Bash와 외부 MCP 행동은 도구 계약만 본다(`runtime/host.py`, 계약이 어긋나면 늘 "PeekIt BLOCK."). 그래서 경우 4, 5(바뀐 후보, 가격)를 외부 행동 앞에서 잡는 것은 아직 벤치에서만 잰 능력이다. 방법 7의 글은 제품이 파일 수정을 막을 때의 글(판정, 바뀐 위치, 다시 읽고 시도하라는 안내)을 따른다.
 
 - **travelplanner는 보관용 과거 실험(코어 미연동)**: `pilot_shift.py` 등은 TravelPlanner 규칙에 맞춘 자체 확인 코드를 쓰며 constitution VI의 예외다. `bench/travelplanner/change_rules.md`와 `design_v4.md`가 레포에 없어 `llmfree.py`는 현재 실행할 수 없고, `multiprocessing`의 `fork`를 써 Windows 네이티브에서 돌지 않으며 `pandas`/`tiktoken`도 `bench` 그룹에 없다. 현재는 초반 보조 실험 보관 용도로만 둔다.
 - **옛 경로 및 없는 문서 참조**: travelplanner 스크립트의 사용법이 `research/travelplanner/...`, `tp_measure.py` 같은 예전 경로를 적고, `grade.py`, `make_volume.py`, `analyze_volume.py`가 레포에 없는 "SPEC.md"를 가리킨다. `analyze.py` 사용법은 예전 이름(`analyze_reps.py`)과 예전 시나리오 수(72개; 현재 23개 × 6 = 138개)를 적는다.
